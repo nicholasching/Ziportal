@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react';
-import type { DisplayJob } from '../desktop/contract.js';
+import type { CheckView, DisplayJob } from '../desktop/contract.js';
 import { completed, formatDuration } from './timeline.js';
 import './glyphs.css';
 
@@ -29,23 +29,34 @@ export function Mosaic({ items, label }: { items: Dot[]; label: string }) {
 export function Branch({
   state = 'connected',
   label,
+  showTitle,
 }: {
   state?: 'connected' | 'offline' | 'syncing' | 'paused';
   label: string;
+  showTitle?: boolean;
 }) {
   return (
-    <svg className={'glyph branch ' + state} viewBox="0 0 89 26" role="img" aria-label={label}>
-      <path d="M6 20H84" className="base" />
-      <path d="M6 20H13C21 20 20 6 28 6H53C63 6 62 20 72 20H76" className="route" pathLength="1" />
-      <circle cx="6" cy="20" r="4.3" className="start" />
-      <circle cx="32" cy="6" r="4.6" className="beat" style={delay(1, 125)} />
-      <circle cx="46" cy="6" r="4.6" className="beat" style={delay(2, 125)} />
-      <circle cx="74" cy="20" r="5.9" className="beat" style={delay(3, 125)} />
+    <svg className={'glyph branch ' + state} viewBox="0 0 90 28" role="img" aria-label={label}>
+      {showTitle && <title>{label}</title>}
+      <path d="M7 21H83" className="base" />
+      <path d="M7 21H15C25 21 23 7 33 7H57C67 7 65 21 75 21H83" className="route" pathLength="1" />
+      <circle cx="7" cy="21" r="4.6" className="start" />
+      <circle cx="36" cy="7" r="4.6" className="beat" style={delay(1, 125)} />
+      <circle cx="54" cy="7" r="4.6" className="beat" style={delay(2, 125)} />
+      <circle cx="83" cy="21" r="5.9" className="beat" style={delay(3, 125)} />
     </svg>
   );
 }
 
-export function Steps({ status, label }: { status: DisplayJob['status']; label: string }) {
+export function Steps({
+  status,
+  label,
+  showTitle,
+}: {
+  status: DisplayJob['status'];
+  label: string;
+  showTitle?: boolean;
+}) {
   // These dots trace the job lifecycle, not the progress of an opaque npm command.
   const index = { pending: 1, running: 2, exhausted: 2, passed: 3, failed: 3 }[status];
   const error = status === 'failed' || status === 'exhausted';
@@ -53,6 +64,7 @@ export function Steps({ status, label }: { status: DisplayJob['status']; label: 
   const terminal = 5 + 26 * index;
   return (
     <svg className={'glyph steps ' + status} viewBox="-3 0 97 26" role="img" aria-label={label}>
+      {showTitle && <title>{label}</title>}
       <path d="M5 13H83" className="base" />
       <path d={'M5 13H' + terminal} className="route" pathLength="1" />
       {[0, 1, 2, 3].map((i) => (
@@ -80,7 +92,14 @@ export function Bars({ values, good = true, label }: { values: number[]; good?: 
   const shown = values.slice(-8);
   const scale = Math.max(1, ...shown);
   return (
-    <svg className="glyph bars" viewBox="0 0 89 26" role="img" aria-label={label}>
+    <svg
+      className="glyph bars"
+      viewBox="0 0 89 25"
+      preserveAspectRatio="xMidYMax meet"
+      role="img"
+      aria-label={label}
+    >
+      <title>{label}</title>
       {shown.map((v, i) => {
         const height = 4 + (v / scale) * 21;
         return (
@@ -100,8 +119,12 @@ export function Bars({ values, good = true, label }: { values: number[]; good?: 
   );
 }
 
-export function history(job: DisplayJob, jobs: DisplayJob[]) {
+function matchingPasses(job: DisplayJob, jobs: DisplayJob[]) {
+  // The list is newest first. Preserve its tie-break for jobs started together,
+  // so the highlighted last bar always belongs to this card.
+  const index = jobs.findIndex((j) => j.id === job.id);
   return jobs
+    .slice(Math.max(0, index))
     .filter(
       (j) =>
         j.status === 'passed' &&
@@ -113,16 +136,37 @@ export function history(job: DisplayJob, jobs: DisplayJob[]) {
         j.target.toolchain === job.target.toolchain,
     )
     .slice(0, 8)
-    .reverse()
-    .map((j) => Math.max(0, j.updatedAt - j.createdAt));
+    .reverse();
 }
 
-export function JobGlyph({ job, jobs }: { job: DisplayJob; jobs: DisplayJob[] }) {
-  const times = history(job, jobs);
-  if (job.status === 'passed' && job.attemptCount === 1 && times.length >= 3) {
-    return <Bars values={times} label={'Recent elapsed times · ' + times.map(formatDuration).join(', ')} />;
+const elapsed = (job: DisplayJob) => Math.max(0, job.updatedAt - job.createdAt);
+
+export function JobGlyph({ job, jobs, view }: { job: DisplayJob; jobs: DisplayJob[]; view: CheckView }) {
+  const passes = view === 'hybrid' ? matchingPasses(job, jobs) : [];
+  if (job.status === 'passed' && job.attemptCount === 1 && passes.length >= 3) {
+    const times = passes.map(elapsed);
+    const durations = times.map(
+      (ms, index) => formatDuration(ms) + (passes[index].id === job.id ? ' (this run)' : ''),
+    );
+    return (
+      <Bars
+        values={times}
+        label={`Last ${times.length} passes · queue + execution, oldest first\n${durations.join(' → ')}`}
+      />
+    );
   }
-  if (completed(job) && job.attemptCount > 1 && job.status === 'passed')
-    return <Branch label="Passed on retry" />;
-  return <Steps status={job.status} label={'Job ' + job.status} />;
+  if (view === 'hybrid' && completed(job) && job.attemptCount > 1 && job.status === 'passed')
+    return (
+      <Branch
+        showTitle
+        label={`Passed on retry · ${job.attemptCount} attempts\n${formatDuration(elapsed(job))} total, including queue time`}
+      />
+    );
+  return (
+    <Steps
+      showTitle
+      status={job.status}
+      label={`Job ${job.status} · This run\nSubmitted → Queued → Running → Result`}
+    />
+  );
 }

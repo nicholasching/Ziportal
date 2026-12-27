@@ -1,0 +1,155 @@
+import { lstatSync } from 'node:fs';
+import type { Portal } from './portal.js';
+import type { Project } from '../policy/index.js';
+import type { Platform, WorkerInfo } from '../queue/index.js';
+import { hostEnvironment } from '../queue/index.js';
+import { hasCode, keyOf } from '../storage/files.js';
+import type { PreviewProfile, StoreStatus } from '../storage/types.js';
+import { peekGitStatus, sanitizeGitStatus, type GitStatus } from './git-status.js';
+
+export interface LivePreview {
+  sessionId: string;
+  profile: PreviewProfile;
+}
+
+export interface Workspace {
+  git: GitStatus;
+  snapshot?: string;
+  published?: string;
+  recovery: boolean;
+}
+
+export interface DeviceStatus {
+  platform: Platform;
+  arch: string;
+  workspace?: Workspace;
+  active: LivePreview[];
+  accepts: boolean;
+}
+
+const digest = (value: unknown) =>
+  typeof value === 'string' && /^[a-f0-9]{64}$/.test(value) ? value : undefined;
+
+export function visibleDevices(devices: WorkerInfo[], now = Date.now()) {
+  const current = new Set(devices.filter((d) => !d.revoked && d.invitationId).map((d) => d.name));
+  // Only declutter the manager. Job attribution, grants and revocations stay in the registry.
+  const hour = 60 * 60 * 1000;
+  return devices.filter(
+    (d) => !d.revoked || (!current.has(d.name) && !!d.revokedAt && now - d.revokedAt < hour),
+  );
+}
+
+/** Live, per-project reports. Never treat a past request receipt as proof that a window still exists. */
+export class DeviceDirectory {
+  private peers = new Map<string, { at: number; info: DeviceStatus }>();
+  constructor(
+    private portal: Portal,
+    private now = Date.now,
+  ) {}
+
+  // An offline volume or a replaced folder must not break preview close callbacks.
+  // Keep the destination local, and never advertise a cached ID for a missing copy.
+  private storeStatus(projectId: string, destination: string): StoreStatus | undefined {
+    try {
+      const status = this.portal.storage.status(projectId, destination);
+      if (keyOf(status.destination) !== keyOf(destination)) return;
+      if (status.snapshotId && !status.recoveryPending && !lstatSync(destination).isDirectory()) return;
+      return status;
+    } catch (error) {
+      if (hasCode(error, 'ENOENT', 'EACCES', 'EPERM', 'ENOTDIR', 'ELOOP', 'EIO', 'ESTALE', 'ENODEV')) return;
+      if (
+        error instanceof Error &&
+        [
+          'Refusing a linked destination',
+          'Expected a directory',
+          'No accessible parent for destination',
+          'Snapshot folder belongs to another project',
+        ].includes(error.message)
+      )
+        return;
+      throw error;
+    }
+  }
+
+  localWorkspace(p: Project) {
+    const store = p.store ? this.storeStatus(p.id, p.store) : undefined;
+    const unavailable = !!p.store && !store;
+    const workspace: Workspace = {
+      git: peekGitStatus(p.checkout),
+      snapshot: store?.snapshotId,
+      recovery: unavailable || !!store?.recoveryPending,
+      published: p.authority ? this.portal.storage.latest(p.id, false)?.snapshotId : undefined,
+    };
+    return { workspace, store, unavailable };
+  }
+
+  local(projectId: string, scope: 'local' | 'source' | 'fixture'): DeviceStatus {
+    const { platform, arch } = hostEnvironment();
+    const report: DeviceStatus = { platform, arch, accepts: false, active: [] };
+    if (scope === 'fixture') return report;
+    const p = this.portal.project(projectId);
+    if (scope === 'source' && !p.trusted) return report;
+    report.workspace = this.localWorkspace(p).workspace;
+    report.accepts = !p.authority && p.trusted && this.portal.state.get('remote-preview.' + p.id) === true;
+    if (!p.authority || scope === 'local') {
+      report.active = this.portal.previews
+        .active(p.id)
+        .filter((i) => i.state === 'running')
+        .map(({ sessionId, profile }) => ({ sessionId, profile }));
+    }
+    return report;
+  }
+
+  record(project: string, worker: string, value: unknown, shared: boolean) {
+    const input = value as Partial<DeviceStatus> | undefined;
+    if (
+      !input ||
+      !['macos', 'windows', 'linux'].includes(input.platform ?? '') ||
+      typeof input.arch !== 'string' ||
+      !/^[a-z0-9_]{1,24}$/.test(input.arch)
+    )
+      return;
+    const info: DeviceStatus = { platform: input.platform!, arch: input.arch, accepts: false, active: [] };
+    if (shared && input.workspace && !Array.isArray(input.workspace) && typeof input.workspace === 'object') {
+      const { git, snapshot, published, recovery } = input.workspace;
+      info.workspace = {
+        git: sanitizeGitStatus(git),
+        snapshot: digest(snapshot),
+        published: digest(published),
+        recovery: recovery === true,
+      };
+      info.accepts = input.accepts === true;
+      const ids = new Set(this.portal.bridge.sessions(project).map((s) => s.id));
+      if (Array.isArray(input.active)) {
+        for (const i of input.active.slice(0, 128)) {
+          if (ids.has(i?.sessionId) && (i.profile === 'default' || i.profile === 'sandbox'))
+            info.active.push({ sessionId: i.sessionId, profile: i.profile });
+        }
+      }
+    }
+    this.peers.set(JSON.stringify([project, worker]), { at: this.now(), info });
+    // Remember just the paired system label during outages. No workspace state is persisted.
+    if (this.portal.credentials()?.workerId === worker) {
+      this.portal.state.set('coordinator-system', { worker, platform: info.platform, arch: info.arch });
+    }
+  }
+
+  read(project: string, worker: string) {
+    const key = JSON.stringify([project, worker]);
+    const row = this.peers.get(key);
+    if (row && this.now() - row.at < 16_000) return row.info;
+    this.peers.delete(key);
+  }
+
+  system(worker: string): DeviceStatus | undefined {
+    const saved = this.portal.state.get<Pick<DeviceStatus, 'platform' | 'arch'> & { worker: string }>(
+      'coordinator-system',
+    );
+    if (saved?.worker === worker)
+      return { platform: saved.platform, arch: saved.arch, active: [], accepts: false };
+  }
+
+  clear() {
+    this.peers.clear();
+  }
+}

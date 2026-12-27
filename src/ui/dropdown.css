@@ -1,0 +1,165 @@
+/* Use Chromium's customizable select. The list stays in the top layer,
+   anchored to its field even when it opens above a short tray window. */
+select,
+select::picker(select) {
+  appearance: base-select;
+}
+
+select {
+  align-items: center;
+  gap: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 500;
+  transition:
+    border-color 150ms,
+    background-color 150ms;
+}
+
+select > button {
+  all: unset;
+  flex: 1;
+  min-width: 0;
+  pointer-events: none;
+}
+
+selectedcontent {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+details > summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  list-style: none;
+}
+
+details > summary::after,
+select::picker-icon {
+  content: '';
+  flex: none;
+  margin: 0 2px 3px auto;
+  width: 5px;
+  height: 5px;
+  border: solid var(--muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+  transition: transform 180ms cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+
+details[open] > summary::after,
+select:open::picker-icon {
+  transform: translateY(3px) rotate(225deg);
+}
+
+select:not(:disabled):is(:open, :hover) {
+  border-color: color-mix(in srgb, var(--muted) 30%, var(--line));
+}
+
+.inline-select::picker-icon {
+  border-color: currentColor;
+}
+
+.inline-select::picker(select) {
+  position-area: block-end span-inline-start;
+  position-try-fallbacks:
+    flip-block,
+    flip-inline,
+    flip-block flip-inline;
+}
+
+select::picker(select) {
+  min-width: max(anchor-size(width), 158px);
+  max-width: min(368px, 100vw - 36px);
+  max-height: min(310px, 46vh);
+  margin-block: 5px;
+  padding: 5px;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+  background: light-dark(#fff, #222225);
+  color: var(--text);
+  border: 1px solid light-dark(#00000014, #ffffff1a);
+  border-radius: 13px;
+  box-shadow:
+    0 8px 28px light-dark(#16172414, #0004),
+    0 2px 5px light-dark(#1617240a, #0002);
+  font-size: 13px;
+  font-weight: 450;
+  line-height: 1.35;
+  letter-spacing: normal;
+  opacity: 0;
+  transform: scale(0.985);
+  transition:
+    opacity 120ms,
+    transform 150ms cubic-bezier(0.2, 0.8, 0.3, 1),
+    display 120ms allow-discrete,
+    overlay 120ms allow-discrete;
+}
+
+select:open::picker(select) {
+  opacity: 1;
+  transform: scale(1);
+  @starting-style {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+}
+
+option {
+  min-height: 33px;
+  padding: 7px 10px;
+  gap: 11px;
+  border-radius: 8px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  background: transparent;
+  cursor: pointer;
+}
+
+option:checked {
+  color: var(--accent);
+  font-weight: 550;
+}
+
+option::checkmark {
+  content: '';
+  order: 1;
+  margin: -3px 0 0 auto;
+  width: 9px;
+  height: 5px;
+  flex: none;
+  border: solid currentColor;
+  border-width: 0 0 2px 2px;
+  transform: rotate(-45deg);
+}
+
+option:enabled:hover,
+[data-keyboard] option:focus-visible {
+  background: var(--wash);
+}
+
+[data-keyboard] option:focus-visible {
+  outline-offset: -2px;
+}
+
+option:disabled {
+  color: var(--dim);
+  cursor: default;
+}
+
+.inline-select option:disabled[value=''] {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  select,
+  details > summary::after,
+  select::picker-icon,
+  select::picker(select) {
+    transition: none;
+  }
+}

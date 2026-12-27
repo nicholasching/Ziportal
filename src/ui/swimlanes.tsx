@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import type { ViewState } from '../desktop/contract.js';
 import type { Attempt } from '../queue/types.js';
+import { CheckReveal, useCheckHistory } from './check-history.js';
 import { completed, formatDuration as duration, groupJobs, timeline } from './timeline.js';
 import './swimlanes.css';
 
@@ -45,38 +46,43 @@ interface Props {
 export function RunCard({ s, focus, inspect }: Props) {
   const [open, setOpen] = useState(true);
   const [now, setNow] = useState(Date.now);
-  const [trace, setTrace] = useState<{ key: string; attempts: Attempt[]; error?: string }>();
-  const [reload, setReload] = useState(0);
-  const jobs = groupJobs(s.jobs, focus);
+  const group = groupJobs(s.jobs, focus);
+  const projectId = s.project?.id;
+  const offline = !s.project?.authority && (!s.projectPaired || !s.connected);
+  const key = group.map((j) => [j.id, j.status, j.attemptCount, j.updatedAt].join(':')).join('/');
+  const {
+    data: trace,
+    pending,
+    retry,
+  } = useCheckHistory<{
+    jobs: typeof group;
+    attempts: Attempt[];
+    error?: string;
+  }>(
+    offline || !projectId ? undefined : key,
+    async () => {
+      const { attempts } = await window.ziportal.invoke(
+        { kind: 'trace', ids: group.map((j) => j.id) },
+        projectId,
+      );
+      return { jobs: group, attempts: attempts ?? [] };
+    },
+    { jobs: group, attempts: [], error: 'Timing unavailable' },
+    open,
+  );
+  // Switch the heading, totals and chart together once the selected group is ready.
+  const jobs = open && trace ? trace.jobs : group;
   const latest = jobs.at(-1);
   const active = jobs.some((j) => !completed(j));
-  const projectId = s.project?.id;
-  const key = jobs.map((j) => j.id + ':' + j.status + ':' + j.attemptCount).join('/');
-  const offline = !s.project?.authority && !s.connected;
   useEffect(() => {
-    if (!active || offline) return;
+    if (!open || !active || offline) return;
     const timer = window.setInterval(() => {
       if (!document.hidden) setNow(Date.now());
     }, 500);
     return () => window.clearInterval(timer);
-  }, [active, offline]);
-  useEffect(() => {
-    if (!open || !projectId || !key || offline) return;
-    let alive = true;
-    void window.ziportal
-      .invoke({ kind: 'trace', ids: jobs.map((j) => j.id) }, projectId)
-      .then((reply) => {
-        if (alive) setTrace({ key, attempts: reply.attempts ?? [] });
-      })
-      .catch(() => {
-        if (alive) setTrace({ key, attempts: [], error: 'Timing unavailable' });
-      });
-    return () => {
-      alive = false;
-    };
-  }, [open, projectId, key, offline, reload]);
+  }, [active, offline, open]);
   if (!latest) return null;
-  const run = timeline(jobs, trace?.key === key ? trace.attempts : [], offline ? 0 : now);
+  const run = timeline(jobs, trace?.attempts ?? [], offline ? 0 : now);
   const { progress, complete, waiting, errors, elapsed, retries, devices } = run;
   const title = latest.planId ? 'Verification plan' : 'Snapshot checks';
   const snapshot = latest.snapshotId.slice(0, 8);
@@ -116,22 +122,29 @@ export function RunCard({ s, focus, inspect }: Props) {
         <ChevronDown />
       </button>
       <div id={id} className="run-unfold" aria-hidden={!open} inert={!open}>
-        <div className="run-inner">
+        <div className="run-inner" aria-busy={pending}>
           {offline ? (
             <div className="run-fallback">Offline · showing the last known status</div>
-          ) : trace?.key !== key ? (
-            <div className="run-fallback" role="status">
-              Reading attempt history…
-            </div>
-          ) : trace.error ? (
-            <div className="run-fallback">
-              {trace.error}
-              <button className="text" onClick={() => setReload(reload + 1)}>
-                Retry
-              </button>
-            </div>
           ) : (
-            <LaneChart run={run} s={s} inspect={inspect} />
+            <CheckReveal value={trace}>
+              {(shown) =>
+                shown.error ? (
+                  <div className="run-fallback">
+                    {shown.error}
+                    <button className="text" aria-disabled={pending} onClick={pending ? undefined : retry}>
+                      Retry
+                    </button>
+                  </div>
+                ) : (
+                  <LaneChart
+                    key={shown.jobs.at(-1)?.id}
+                    run={shown === trace ? run : timeline(shown.jobs, shown.attempts, now)}
+                    s={s}
+                    inspect={inspect}
+                  />
+                )
+              }
+            </CheckReveal>
           )}
           <div className="run-stats">
             <span>

@@ -2,6 +2,16 @@
 
 The coordinator captures a checkpoint independently of a live preview. A trusted companion can download one publication into its **Local snapshot folder** and start the project from there while disconnected. The folder is a replaceable copy. Keep working files in a separate checkout and application data in a separate profile.
 
+## Compare checkouts and snapshots
+
+Use **Snapshots → Source and snapshots** to compare devices. The verified ID comes from the latest verified publication. **Current** means the installed ID matches that publication. A source checkout can have uncommitted changes after publication. Its current branch and the published snapshot have separate identities.
+
+Ziportal reads Git from the linked checkout. It reports the branch, short commit, staged, modified, untracked and conflicted paths as counts. A partially staged file can contribute to two counts. The branch diagram compares HEAD to the last locally known upstream, with up to six dots per side. Run a fetch in your usual Git client when you want newer tracking information. Ziportal never fetches, pushes or authenticates with GitHub for this view. A recognized GitHub remote on the local device opens its repository page only on click. Unsupported configurations, including executable repository filters, can make status unavailable.
+
+The managed copy excludes Git metadata. To inspect a separate clone on a source-enabled companion, use **Link checkout** and select an existing Git folder outside the managed copy. Changing the checkout for a scripted project resets local script trust. Review the current recipe again before resuming checks.
+
+With source access and trust, the desktops exchange these counts, branch and upstream labels, a recognized remote identity, snapshot IDs and active preview information in the background for each shared project, even when you select another one. File names, local paths, raw remote URLs and Git credentials stay out of status reports. The coordinator and each paired device exchange their own summaries directly. A fixture-only pairing shares system identity and fixture results without workspace status.
+
 ## Publish and use a checkpoint
 
 Run the CLI examples with `node dist/src/cli.js` in place of `ziportal` when working from the source tree. The example assumes a registered project named `sample`, an approved verification plan and a destination that has reviewed the current project revision. Remote devices need a source-sharing invitation.

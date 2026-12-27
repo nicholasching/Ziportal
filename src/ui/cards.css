@@ -6,6 +6,7 @@
   display: flex;
   align-items: center;
   transition:
+    background-color 0.2s,
     box-shadow 0.18s,
     transform 0.18s,
     border-color 0.18s;
@@ -60,9 +61,66 @@
   border-color: var(--line);
   transform: translateY(-1px);
 }
-.mini-card.selected {
-  border-color: var(--focus);
-  box-shadow: 0 0 0 2px var(--tint);
+.recent .mini-card.selected {
+  background-color: color-mix(in srgb, var(--accent) 7%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+.check-reveal {
+  display: flow-root;
+  overflow: clip;
+}
+.check-reveal > .job-detail > *,
+.check-reveal > .lane-chart {
+  animation: check-enter 0.24s cubic-bezier(0.2, 0.78, 0.24, 1) backwards;
+}
+.check-reveal > .job-detail > .timing {
+  animation-delay: 22ms;
+}
+.check-reveal > .job-detail > .history {
+  animation-delay: 38ms;
+}
+.check-reveal[aria-hidden='true'] > .job-detail {
+  animation: check-leave 0.18s ease-out forwards;
+}
+@keyframes check-enter {
+  from {
+    opacity: 0.25;
+    transform: translateY(5px);
+  }
+}
+@keyframes check-leave {
+  to {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+.job[aria-busy='true'],
+.mini-main[aria-busy='true'] {
+  position: relative;
+  cursor: progress;
+}
+.job[aria-busy='true']::after,
+.mini-main[aria-busy='true']::after {
+  content: '';
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  width: 5px;
+  height: 5px;
+  background: var(--accent);
+  border-radius: 50%;
+  animation: awaiting-detail 0.7s 0.2s ease-in-out infinite alternate backwards;
+}
+@keyframes awaiting-detail {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .job[aria-busy='true']::after,
+  .mini-main[aria-busy='true']::after {
+    animation: none;
+  }
 }
 .mini-card .dismiss {
   margin-right: 5px;
@@ -83,12 +141,13 @@
 }
 .outcome {
   position: fixed;
-  bottom: 22px;
-  left: 50%;
+  top: 22px;
+  right: 22px;
   z-index: 4;
-  width: min(390px, 94vw);
-  transform: translateX(-50%);
-  animation: float-in 0.3s cubic-bezier(0.19, 0.83, 0.25, 1.17);
+  width: min(390px, 100vw - 44px);
+  -webkit-app-region: no-drag;
+  transform-origin: top right;
+  animation: float-in 0.24s cubic-bezier(0.2, 0.78, 0.24, 1);
 }
 .outcome .mini-card {
   box-shadow:
@@ -118,7 +177,7 @@
 @keyframes float-in {
   from {
     opacity: 0;
-    transform: translate(-50%, 14px) scale(0.97);
+    transform: translateY(-9px) scale(0.975);
   }
 }
 .recent-heading {
@@ -138,6 +197,13 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px 12px;
+}
+/* Align the bars with the caption's text baseline, keeping the pair centered. */
+.recent-list .mini-main:has(> .bars) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: center;
+  align-items: last baseline;
 }
 .recent .job-detail {
   background: var(--surface);
@@ -159,7 +225,8 @@
 }
 @media (max-width: 470px) {
   .outcome {
-    bottom: 10px;
+    top: 11px;
+    right: 11px;
     width: calc(100% - 22px);
   }
   .mini-card .glyph {

@@ -13,6 +13,7 @@ export function MiniCard({
   click,
   dismiss,
   open,
+  busy,
   alert = false,
 }: {
   symbol: ReactNode;
@@ -22,6 +23,7 @@ export function MiniCard({
   click?: () => void;
   dismiss?: () => void;
   open?: boolean;
+  busy?: boolean;
   alert?: boolean;
 }) {
   const content = (
@@ -37,7 +39,7 @@ export function MiniCard({
   return (
     <div className={'mini-card' + (open ? ' selected' : '') + (alert ? ' alert' : '')}>
       {click ? (
-        <button className="mini-main" aria-expanded={open} onClick={click}>
+        <button className="mini-main" aria-expanded={open} aria-busy={busy} onClick={click}>
           {content}
         </button>
       ) : (
@@ -77,19 +79,22 @@ export function JobCard({
   s,
   job,
   open,
+  busy,
   click,
 }: {
   s: ViewState;
   job: DisplayJob;
   open: boolean;
+  busy: boolean;
   click: () => void;
 }) {
   return (
     <MiniCard
-      symbol={<JobGlyph job={job} jobs={s.jobs} />}
+      symbol={<JobGlyph job={job} jobs={s.jobs} view={s.checkView} />}
       title={job.checkId}
       detail={jobCaption(job, s)}
       open={open}
+      busy={busy}
       click={click}
     />
   );
@@ -121,7 +126,7 @@ export function newOutcome(before: ViewState | undefined, after: ViewState): Upd
     return {
       title,
       detail: job.checkId + ' · ' + duration(job.updatedAt - job.createdAt),
-      symbol: <JobGlyph job={job} jobs={after.jobs} />,
+      symbol: <JobGlyph job={job} jobs={after.jobs} view={after.checkView} />,
     };
   }
   const passed = finished.filter((j) => j.status === 'passed').length;
@@ -168,13 +173,6 @@ export function actionUpdate(action: Action, reply: Reply): Update | undefined {
       title: s.lastPlan?.verified ? 'Plan verified' : 'Check plan saved',
       detail: project,
       symbol: <Steps label="Plan" status={s.lastPlan?.verified ? 'passed' : 'pending'} />,
-    };
-  }
-  if (action.kind === 'preview' && !action.device) {
-    return {
-      title: action.stop ? 'Preview stopped' : 'Preview opened',
-      detail: project + ' · ' + action.profile,
-      symbol: <Branch state={action.stop ? 'offline' : 'connected'} label="Preview" />,
     };
   }
   if (action.kind === 'configure') {

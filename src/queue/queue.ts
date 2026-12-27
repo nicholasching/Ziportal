@@ -215,6 +215,7 @@ export class Queue {
           name: String(row.name),
           pairedAt: Number(row.paired_at),
           revoked,
+          ...(revoked && { revokedAt: Number(row.revoked_at) }),
           snooze: snooze(row, now),
           online: !revoked && !!presence && now - presence.lastSeen < this.#offlineMs,
         };

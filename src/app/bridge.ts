@@ -15,6 +15,7 @@ import type { CatalogItem } from '../policy/index.js';
 import { ProjectNameConflict } from '../policy/registry.js';
 import type { Portal } from './portal.js';
 import { checkoutCommands, matchingCommands } from './script-review.js';
+import { DeviceDirectory } from './device-status.js';
 import { atomic } from './state.js';
 
 interface Catalog {
@@ -62,11 +63,13 @@ function conditional(req: ExtensionRequest, match: unknown, value: View): View |
 
 /** Runs only after transport authentication and the project membership check. */
 export class Bridge {
+  readonly devices: DeviceDirectory;
   preview?: (req: ExtensionRequest) => unknown;
   catalogIssue?: string;
   private retry?: { workerId: string; failures: number; nextAt: number; error: unknown };
 
   constructor(private portal: Portal) {
+    this.devices = new DeviceDirectory(portal);
     portal.state.db.exec(`CREATE TABLE IF NOT EXISTS zp_requests (
       id TEXT PRIMARY KEY, project TEXT NOT NULL, data TEXT NOT NULL
     );
@@ -88,6 +91,10 @@ export class Bridge {
     if (!device) return deny();
     const shared = !!device.invitationId && state.get('source.' + device.invitationId) === true;
     const args = (body || {}) as Record<string, unknown>;
+    if (path === 'device.status') {
+      this.devices.record(projectId, workerId, args.report, shared && p.trusted);
+      return this.devices.local(projectId, shared ? 'source' : 'fixture');
+    }
     if (path === 'catalog')
       return conditional(req, args.ifNoneMatch, {
         item: policy.export(projectId),

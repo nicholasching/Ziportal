@@ -2,7 +2,7 @@
 
 Ziportal queues development checks for your own machines, opens a live preview on a chosen desktop and keeps an optional source copy usable offline. A Mac or PC can coordinate work and run checks at the same time. The CLI, menu bar and system tray share the same local state.
 
-**Development preview · 0.1.2** · [What has been tested](docs/progress.md) · [Desktop builds](docs/packaging.md) · [Try the sample project](examples/README.md)
+**Development preview · 0.1.7** · [What has been tested](docs/progress.md) · [Desktop builds](docs/packaging.md) · [Try the sample project](examples/README.md)
 
 ![Ziportal in dark mode with synthetic waiting, failed, retried and passing checks](docs/images/manager-dark.png)
 
@@ -26,6 +26,16 @@ Closing the manager leaves Ziportal in the menu bar or notification area. Click 
 4. After verification, open **Snapshots** to name and publish the checked snapshot. Link a new or empty **Local snapshot folder** outside any Git checkout, then **Sync verified**. Run `npm run dev` there without a coordinator. Atlas uses local browser storage, so use disposable notes.
 
 For your own project, use **Add project** and select the actual checkout. Review [what gets captured](docs/storage.md) and [what can execute](docs/runner.md) first. Generic live preview supports a self-contained web renderer. A native shell, existing personal profile or custom build pipeline requires a reviewed adapter.
+
+In **Settings → Latest checks**, choose **Status line** for four stages on every check, or **Hybrid** to include elapsed-time bars and retry branches. This choice applies to all projects on the current device. Hover over a symbol to see [what it means](docs/design-references.md#reading-the-cards).
+
+## Compare devices
+
+On **Overview**, choose a source, profile and destination. The preview button changes to **Stop preview** when the chosen window is running, including after a manual launch on the other computer. Remote control requires two updated desktops, source access, trust and permission on the receiving device.
+
+Open **Snapshots → Source and snapshots** for the branch, commit, pending changes, tracking counts and installed snapshot on each reporting device. A GitHub remote on a local checkout opens in your browser when you click its name. The [device status guide](docs/storage.md#compare-checkouts-and-snapshots) explains what stays local and how to link an existing checkout.
+
+![A paired Atlas example with two commits ahead and one behind its tracking branch](docs/images/paired-snapshots.png)
 
 ## Stop tracking a project
 

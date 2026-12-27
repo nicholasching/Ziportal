@@ -2,6 +2,8 @@ import { app, dialog, Notification, powerMonitor, shell } from 'electron';
 import { networkInterfaces } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import { visibleDevices, type DeviceStatus } from '../app/device-status.js';
+import { gitStatus } from '../app/git-status.js';
 import { Portal } from '../app/portal.js';
 import { Companion, liveWorkers, maintenance } from '../app/companion.js';
 import { PreviewRouting } from '../app/preview-routing.js';
@@ -57,11 +59,6 @@ export class Controller {
   private closing = false;
   private inFlight = new Set<Promise<Reply | undefined>>();
   private remoteAt = 0;
-  private sent = new Map<
-    string,
-    { id: string; device: string; action: 'open' | 'stop'; sessionId: string; profile: string; at: number }
-  >();
-
   constructor(
     private windows: WindowActions,
     private hidden = false,
@@ -151,6 +148,7 @@ export class Controller {
         await this.coordinator?.close();
         this.coordinator = undefined;
         await this.routing.close();
+        this.portal.bridge.devices.clear();
         this.routing = new PreviewRouting(this.portal, host);
         this.portal.state.set('listen', host);
         if (host) this.portal.state.set('last-listen', host);
@@ -194,25 +192,28 @@ export class Controller {
         : (state.get<Job[]>('jobs.' + p.id) ?? []);
     const sessions = p ? bridge.sessions(p.id) : [];
     const selected = p && portal.selectedSession(p.id)?.id;
-    const [devices, power] = await Promise.all([
+    const [knownDevices, power] = await Promise.all([
       p?.authority ? liveWorkers(portal, p.id) : [],
       this.power.read(),
     ]);
     // Another window or CLI can remove the selected project while the device probe runs.
     if (this.selected()?.id !== p?.id) return this.view();
+    const devices = visibleDevices(knownDevices);
     const previewDevices = p ? this.previewDevices(devices) : [];
     const selectedDevice = previewDevices.find((id) => id === state.get('device.' + p?.id));
     const profile = state.get<'default' | 'sandbox'>('profile.' + p?.id) ?? 'default';
-    const sent = p && this.sent.get(p.id);
     const previewStatus =
-      p &&
-      sent &&
-      sent.device === selectedDevice &&
-      sent.sessionId === selected &&
-      sent.profile === profile &&
-      Date.now() - sent.at < 60_000
-        ? { action: sent.action, status: this.routing.requests.status(p.id, sent.id) }
+      p && selectedDevice && selected
+        ? this.routing.requests.recent(p.id, selectedDevice, selected, profile)
         : undefined;
+    const reports: Record<string, DeviceStatus> = {};
+    if (p?.authority && p.trusted && this.coordinator) {
+      for (const worker of devices) {
+        if (!worker.online || !previewDevices.includes(worker.id)) continue;
+        const report = bridge.devices.read(p.id, worker.id);
+        if (report) reports[worker.id] = report;
+      }
+    }
     const planId = p?.authority
       ? (state.get<string>('last-plan.' + p.id) ?? jobs.find((j) => j.planId)?.planId)
       : undefined;
@@ -222,11 +223,24 @@ export class Controller {
     const credentials = portal.credentials();
     const denied = !!credentials && portal.bridge.revoked(credentials.workerId);
     const projectPaired = !!p && !p.authority && !!credentials?.projectIds.includes(p.id);
+    const shared = !!p && (p.authority || state.get('shared.' + p.id) === true);
+    const hostReport =
+      projectPaired && p && credentials && this.online && !denied
+        ? bridge.devices.read(p.id, credentials.workerId)
+        : undefined;
+    const local = p && bridge.devices.localWorkspace(p);
+    const host =
+      hostReport && shared && p?.trusted
+        ? hostReport
+        : projectPaired && credentials
+          ? bridge.devices.system(credentials.workerId)
+          : undefined;
     return {
       platform: process.platform,
       projects: policy.list(),
       project: p,
       settings,
+      checkView: state.get('check-view') === 'status' ? 'status' : 'hybrid',
       power,
       runtime: { environment: this.runtime.environment, issue: this.runtime.issue },
       capacity: autoCapacity(sampleHost(), settings),
@@ -236,10 +250,13 @@ export class Controller {
       previewDevices,
       profile,
       previewStatus,
-      shared: !!p && (p.authority || state.get('shared.' + p.id) === true),
+      workspace: local?.workspace,
+      reports,
+      host,
+      shared,
       active: p ? portal.previews.active(p.id).map(({ sessionId, profile }) => ({ sessionId, profile })) : [],
       runningHere: this.companion.activeCount,
-      store: p?.store ? storage.status(p.id, p.store) : undefined,
+      store: local?.store,
       publication: p ? storage.latest(p.id, true) : undefined,
       jobs: jobs
         .slice(0, 200)
@@ -286,6 +303,9 @@ export class Controller {
       error:
         this.listenerError ??
         this.error ??
+        (local?.unavailable
+          ? 'Snapshot folder unavailable. Restore the original folder or link a new one.'
+          : undefined) ??
         (credentials && portal.bridge.catalogIssue) ??
         this.companion.errors[0],
       allowRemote: state.get('remote-preview.' + p?.id) ?? false,
@@ -339,6 +359,7 @@ export class Controller {
         'add',
         'sample',
         'configure',
+        'check-view',
         'interrupt',
         'disconnect',
       ].includes(action.kind) &&
@@ -390,7 +411,6 @@ export class Controller {
       case 'remove-project':
         if (action.id !== project().id) throw new Error('Selection changed. Review the selected project.');
         portal.removeProject(id);
-        this.sent.delete(id);
         this.routing.checkRevocations();
         await this.companion.update();
         break;
@@ -507,6 +527,10 @@ export class Controller {
         data.attempts = info.attempts;
         break;
       }
+      case 'check-view':
+        if (action.view !== 'status' && action.view !== 'hybrid') throw new Error('Select a check display.');
+        state.set('check-view', action.view);
+        break;
       case 'configure':
         setWorkerSettings(state.db, action.settings);
         break;
@@ -514,6 +538,27 @@ export class Controller {
         this.companion.interrupt();
         data.message = 'Active checks requested to requeue';
         break;
+      case 'open-github': {
+        const git = await gitStatus(project().checkout);
+        if (git.state !== 'git' || !git.github || this.selected()?.id !== id)
+          throw new Error('No GitHub remote is available for this checkout.');
+        await shell.openExternal('https://github.com/' + git.github);
+        break;
+      }
+      case 'link-checkout': {
+        const p = project();
+        if (p.authority || p.checkout) throw new Error('Choose an unlinked companion project.');
+        const checkout = await folder('Choose your existing Git checkout');
+        if (checkout) {
+          const git = await gitStatus(checkout);
+          if (git.state !== 'git') throw new Error('Choose a readable Git checkout.');
+          if (this.selected()?.id !== id || portal.project(id).checkout)
+            throw new Error('Project changed. Try again.');
+          portal.link(id, { checkout });
+          data.message = 'Checkout linked';
+        }
+        break;
+      }
       case 'link': {
         const store = await folder('Choose a new or empty local snapshot folder');
         if (store) portal.link(project().id, { store });
@@ -589,9 +634,17 @@ export class Controller {
           ) {
             throw new Error('Choose a connected desktop with source access.');
           }
-          const sent = this.routing.requests.send(request);
-          this.sent.set(id, { ...request, id: sent.id, at: Date.now() });
-          data.message = 'Sent to device. Request expires in 30 seconds.';
+          const remote = portal.bridge.devices.read(id, request.device);
+          if (!this.coordinator || !project().trusted || !remote?.accepts)
+            throw new Error('Check preview access and connection on the other device.');
+          const current = this.routing.requests.recent(id, request.device, action.session, action.profile);
+          if (current && ['pending', 'received'].includes(current.status))
+            throw new Error('A request for this preview is already in progress.');
+          const running = remote.active.some(
+            (i) => i.sessionId === action.session && i.profile === action.profile,
+          );
+          if (running !== action.stop) throw new Error('The preview changed on the other device. Try again.');
+          this.routing.requests.send(request);
         } else {
           await this.previews.execute({ ...request, id: randomUUID(), expiresAt: Date.now() + 30000 });
         }

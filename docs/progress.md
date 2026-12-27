@@ -1,6 +1,30 @@
 # Development status
 
-Ziportal 0.1.2 is a local development build. The generic application, CLI and sample project work together. Packaging and hardware validation are separate. [The setup guide](../README.md) starts with a disposable project.
+Ziportal 0.1.7 is a local development build. The generic application, CLI and sample project work together. Packaging and hardware validation are separate. [The setup guide](../README.md) starts with a disposable project.
+
+## Changes in 0.1.7
+
+Devices shows **Connected to network** only when the selected project has a live connection. The coordinator controls share one button height. On Overview the Devices link changes color and moves its chevron on hover. The connection label stays in place.
+
+## Changes in 0.1.6
+
+Temporary notifications appear in the upper-right corner of the manager and below the project selector in the compact panel. They remain dismissible. Destructive actions still require a centered confirmation.
+
+## Changes in 0.1.5
+
+**Settings → Latest checks** saves a device-wide choice of a consistent status line or a hybrid of status, retry and timing symbols. The bars meet the baseline of the elapsed time. Expandable sections in Test rules use the same chevron as the pickers. The desktop checks verify both preferences, a renderer reload and the chart baseline.
+
+## Changes in 0.1.4
+
+Devices draws a single connection diagram from the local computer to its peers. Hovering over a check explains its stages, retry or elapsed times. The paired desktop test keeps the selected destination in view while the companion exits, its heartbeat expires and it reconnects. It checks the label visible on the closed menu as well as the action button. A missing or replaced managed folder now reports a recovery warning without blocking preview cleanup.
+
+## Changes in 0.1.3
+
+The paired desktops exchange current preview, checkout and snapshot status. The preview button follows the selected device, source and profile, including windows opened or closed on the destination. A companion shows its coordinator in Devices. A replacement pairing hides the revoked entry with the same name immediately. Other revoked entries leave the list after one hour. Offline pairings and historical results remain available.
+
+**Snapshots → Source and snapshots** shows Git status for linked checkouts, a GitHub link for a recognized local remote, and the installed snapshot on each reporting device. The two-companion test uses a temporary repository with divergent tracking refs and confirms that a second device receives the same counts without a network fetch.
+
+The manager and tray use themed dropdowns. Shortcut keys for screenshots no longer trigger keyboard navigation outlines. The desktop checks exercise rapid result changes, keyboard controls, reduced motion and a pending check that finishes after a companion trusts its recipe.
 
 ## Changes in 0.1.2
 
@@ -23,12 +47,12 @@ The desktop and CLI can stop tracking a project without deleting its files. Test
 | Area | Observed behavior | Remaining validation |
 | --- | --- | --- |
 | 1 · Durable queue | The CLI submitted an offline job, restarted the coordinator on its SQLite file and completed after resume. Process races, stale leases, duplicate completion, isolation, failure and bounded retry tests passed. | Keep checks retry-safe. A lease can expire after a worker has begun executing. |
-| 2 · Devices | The installed Windows x64 desktop paired with a Mac over Tailscale. Two targeted fixtures stayed queued during snooze and a sharing outage respectively. Each completed once after resume. Earlier fixture tests covered coordinator restart and revoking an active lease. Loopback tests cover battery policy, pressure, shared budgets and lost replies. | Verify Windows app restart, real sleep, Wi-Fi changes, unplugging and battery cutoff on hardware. |
+| 2 · Devices | The installed Windows x64 desktop paired with a Mac over Tailscale. Two targeted fixtures stayed queued during snooze and a sharing outage respectively. Each completed once after resume. Earlier fixture tests covered coordinator restart and revoking an active lease. Loopback tests cover battery policy, pressure, shared budgets and lost replies. | Verify real sleep, Wi-Fi changes, unplugging and battery cutoff on hardware. |
 | 3 · Projects and policy | Two isolated project registrations, exact script pins, approval, target-specific evidence, simultaneous fallback reservations, renamed paths, persistent review, repaired policies and fresh release attempts passed automated tests. | The owner must review a real project's required scripts, target matrix, examples and exclusions. |
 | 4 · Optional delivery | A physical-worker fixture returned to one disposable idle chat through the native queue. Its idle status was verified separately. A repeat flush caused no second message. Automated tests exercise origin isolation, grouping, consumption, ambiguity, busy status, staleness and hook scope. A native proxy also read synthetic status from a private test socket. | A connected app-server control socket is needed for automatic idle detection. A long idle period, app restart and live busy or unloaded chat were not tested on a real account. |
 | 5 · Preview | A Mac opened and stopped two sandbox previews on the installed Windows desktop. Search and editing worked. The second checkout started with clean notes and received a live JavaScript edit without a manual reload. Automated tests cover CSS updates, shared listeners, single-writer protection, denied requests, revocation and restart. | The generic renderer has no privileged project preload. Applications that need one require a separate reviewed adapter. |
 | 6 · Managed copies | The Windows companion synced all ten Atlas files from a verified Mac publication. With sharing stopped, all four tests passed and the local server returned byte-identical assets. Sync refused to replace a running copy. Automated tests cover incremental transfer, dependency checks, interrupted swaps, locked files, edit detection and rollback. | Exercise interrupted activation and rollback on the installed Windows build. Other applications need a running marker or equivalent adapter for active-use protection. See [measurements](measurements.md) for write-accounting limits. |
-| 7 · Desktop | Checked the Mac development and packaged apps with disposable data, including light and dark appearances, keyboard input, long names, enlarged content, pairing, review, sync, results and device removal. Verified the 0.1.2 per-user installation, launch and duplicate-window handling on a physical Windows x64 laptop. | Windows tray and DPI review, uninstall, physical accessibility checks and distribution signing remain open. The native folder picker is substituted in automation. |
+| 7 · Desktop | Checked the Mac development and packaged apps with disposable data, including light and dark appearances, keyboard input, long names, enlarged content, pairing, review, sync, results and device removal. Verified per-user installation, duplicate-window handling and an in-place upgrade to 0.1.7 on a physical Windows x64 laptop. The paired desktops reconnected after restart and showed the same verified snapshot. | Windows tray and DPI review, uninstall, physical accessibility checks and distribution signing remain open. The native folder picker is substituted in automation. |
 | 8 · First private adapter | Deferred. The public project contains a generic notebook example and no private project bindings, migrations or credentials. | Begin only after the separate Git handoff and owner confirmation. Start with disposable profiles, then validate platform gates, single-writer behavior, rollback, battery and measured overhead. |
 
 ## Reproduce the local checks

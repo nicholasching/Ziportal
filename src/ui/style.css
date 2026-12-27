@@ -141,11 +141,17 @@ button.text:hover:not(:disabled) {
 }
 button.danger {
   color: var(--bad);
+}
+.device-node > button.danger,
+.source-settings .row > button.danger {
   min-height: 30px;
   padding: 4px 8px;
 }
-:focus-visible {
-  outline: 3px solid var(--focus);
+:focus {
+  outline: none;
+}
+:where([data-keyboard]) :focus-visible {
+  outline: 2px solid var(--focus);
   outline-offset: 3px;
 }
 svg {
@@ -241,6 +247,7 @@ code,
   text-align: right;
 }
 .buttons {
+  align-items: stretch;
   flex-wrap: wrap;
   gap: 8px;
 }
@@ -276,8 +283,7 @@ code,
 .picker select {
   width: 100%;
   text-overflow: ellipsis;
-  padding: 8px 28px 8px 37px;
-  appearance: none;
+  padding: 8px 12px 8px 37px;
   font-weight: 500;
   font-size: 13px;
   min-height: 38px;
@@ -287,11 +293,6 @@ code,
   pointer-events: none;
   left: 12px;
   color: var(--muted);
-}
-.picker svg:last-child {
-  left: auto;
-  right: 10px;
-  width: 15px;
 }
 .badge {
   font-size: 12px;
@@ -386,10 +387,6 @@ aside .logo {
 }
 .projects .picker svg {
   left: 9px;
-}
-.projects .picker svg:last-child {
-  left: auto;
-  right: 8px;
 }
 .projects .icon {
   width: 28px;
@@ -586,8 +583,24 @@ input[type='checkbox'] {
   border-right: 0;
   color: var(--muted);
 }
+button.link-row,
+button.link-row:hover:not(:disabled) {
+  background: transparent;
+}
 .link-row .grow {
   font-weight: 400;
+  color: var(--muted);
+}
+.link-row:is(:hover, :focus-visible) {
+  color: var(--accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .link-row > svg:last-child {
+    transition: transform 160ms ease-out;
+  }
+  .link-row:hover > svg:last-child {
+    transform: translateX(2px);
+  }
 }
 .toggle {
   position: relative;
@@ -708,6 +721,28 @@ input[type='checkbox'] {
 }
 .settings-stack > .card {
   flex: 1 0 auto;
+}
+.check-display .segmented {
+  flex: none;
+}
+.check-display button {
+  padding-inline: 12px;
+}
+.check-display button svg {
+  width: 24px;
+  height: 16px;
+}
+.check-display button[aria-pressed='true'] svg {
+  color: var(--accent);
+}
+@media (max-width: 850px) {
+  .check-display {
+    display: grid;
+    grid-template-columns: auto 1fr;
+  }
+  .check-display .segmented {
+    grid-column: 1 / -1;
+  }
 }
 .runner-versions {
   display: flex;
@@ -1012,7 +1047,7 @@ input[type='checkbox'] {
   background: transparent;
 }
 .sample:hover i,
-.sample:focus-visible i {
+:where([data-keyboard]) .sample:focus-visible i {
   height: 23px;
   box-shadow:
     0 0 0 2px var(--surface),
@@ -1321,7 +1356,7 @@ nav button svg {
   max-width: calc(100% - 42px);
 }
 .compact header .picker select {
-  padding: 4px 31px 4px 0;
+  padding: 4px 10px 4px 0;
   field-sizing: content;
   width: auto;
   max-width: 100%;

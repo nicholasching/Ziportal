@@ -1,4 +1,5 @@
 import { assignedTo, JobCard } from './cards.js';
+import { CheckReveal, useCheckHistory } from './check-history.js';
 import { RunCard } from './swimlanes.js';
 import { completed as done, issue as failed, formatDuration as duration } from './timeline.js';
 import { useEffect, useId, useRef, useState } from 'react';
@@ -165,19 +166,33 @@ function JobDetails({ job }: { job: DisplayJob }) {
   );
 }
 
-function Details({ job, s, run }: Screen & { job: DisplayJob }) {
-  const [info, setInfo] = useState<{ attempts: Attempt[]; result?: Result | null }>();
-  useEffect(() => {
-    if (!s.project?.authority && (!s.projectPaired || !s.connected)) return;
-    let alive = true;
-    void run({ kind: 'result', id: job.id }).then((r) => {
-      if (alive && r?.attempts) setInfo({ attempts: r.attempts, result: r.result });
-    });
-    return () => {
-      alive = false;
-    };
-  }, [job.id, job.status, job.attemptCount, s.projectPaired, s.connected]);
-  const result = info?.result;
+interface Inspection {
+  job: DisplayJob;
+  attempts?: Attempt[];
+  result?: Result | null;
+  error?: string;
+}
+
+function useInspection(job: DisplayJob | undefined, s: ViewState) {
+  const offline = !s.project?.authority && (!s.projectPaired || !s.connected);
+  const key = job && [job.id, job.status, job.attemptCount, job.updatedAt, offline].join('/');
+  return useCheckHistory<Inspection | undefined>(
+    key,
+    async () => {
+      if (!job) return;
+      if (offline) return { job };
+      const { attempts, result } = await window.ziportal.invoke(
+        { kind: 'result', id: job.id },
+        s.project?.id,
+      );
+      return { job, attempts, result };
+    },
+    job && { job, error: 'Attempt history unavailable' },
+  );
+}
+
+function Details({ info, s, retry }: { info: Inspection; s: ViewState; retry?: () => void }) {
+  const { job, result, attempts, error } = info;
   return (
     <div className="job-detail">
       <div className="row wide">
@@ -191,16 +206,24 @@ function Details({ job, s, run }: Screen & { job: DisplayJob }) {
         </strong>
         <CopyId label="job" value={job.id} />
       </div>
-      {info && (
+      {error && (
+        <div className="row">
+          {error}{' '}
+          <button className="text" aria-disabled={!retry} onClick={retry}>
+            Retry
+          </button>
+        </div>
+      )}
+      {attempts && (
         <>
-          <Timing job={job} attempts={info.attempts} />
+          <Timing job={job} attempts={attempts} />
           <ol className="history">
             <li>
               <Clock3 />
               <span>Queued for {platform[job.target.platform]}</span>
               <time>{clock(job.createdAt)}</time>
             </li>
-            {info.attempts.map((a, i) => (
+            {attempts.map((a, i) => (
               <li key={a.id}>
                 <History />
                 <span>
@@ -279,7 +302,12 @@ function Tracker({ jobs, select }: { jobs: DisplayJob[]; select: (id: string) =>
   );
 }
 
-export function Checks({ s, run, compact = false }: Screen & { compact?: boolean }) {
+export function Checks(props: Screen & { compact?: boolean }) {
+  // A replacement pairing for the same project must start with a fresh result cache.
+  return <CheckList key={[props.s.project?.id, props.s.workerId].join('/')} {...props} />;
+}
+
+function CheckList({ s, run, compact = false }: Screen & { compact?: boolean }) {
   const [selected, setSelected] = useState('');
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('All');
@@ -287,11 +315,20 @@ export function Checks({ s, run, compact = false }: Screen & { compact?: boolean
   const summary = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if (!compact && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
         e.preventDefault();
         field.current?.focus();
       }
       if (e.key === 'Escape') {
+        if (e.target instanceof Element && e.target.closest('.job-detail')) {
+          const trigger = compact
+            ? e.target
+                .closest('.recent')
+                ?.querySelector<HTMLButtonElement>('.mini-main[aria-expanded="true"]')
+            : summary.current;
+          trigger?.focus({ preventScroll: true });
+        }
         setSelected('');
         setSearch('');
       }
@@ -314,6 +351,11 @@ export function Checks({ s, run, compact = false }: Screen & { compact?: boolean
           .includes(search.trim().toLowerCase()),
       );
   const selection = jobs.find((job) => job.id === selected);
+  const { data, pending, retry } = useInspection(selection, s);
+  const switching = pending && data?.job.id !== selected;
+  const details = (info: Inspection) => (
+    <Details key={info.job.id} info={info} s={s} retry={pending ? undefined : retry} />
+  );
   if (compact)
     return (
       <section className="recent">
@@ -338,13 +380,16 @@ export function Checks({ s, run, compact = false }: Screen & { compact?: boolean
                 key={job.id}
                 s={s}
                 job={job}
-                open={selected === job.id}
+                open={data?.job.id === job.id}
+                busy={pending && selected === job.id}
                 click={() => setSelected(selected === job.id ? '' : job.id)}
               />
             ))}
           </div>
         )}
-        {selection && <Details key={selection.id} s={s} job={selection} run={run} />}
+        <CheckReveal value={data} busy={switching}>
+          {details}
+        </CheckReveal>
       </section>
     );
   const inspect = (id: string) => {
@@ -403,14 +448,15 @@ export function Checks({ s, run, compact = false }: Screen & { compact?: boolean
         )}
         {jobs.map((j) => {
           const [name, tone, Icon] = styles[j.status];
-          const open = selected === j.id;
+          const open = data?.job.id === j.id;
           return (
             <div key={j.id} className={'job-block ' + (open ? 'open' : '')}>
               <button
                 className="job"
                 aria-expanded={open}
-                ref={open ? summary : undefined}
-                onClick={() => setSelected(open ? '' : j.id)}
+                aria-busy={pending && selected === j.id}
+                ref={selected === j.id ? summary : undefined}
+                onClick={() => setSelected(selected === j.id ? '' : j.id)}
               >
                 <Icon className={tone} />
                 <span className="grow clip">
@@ -429,7 +475,9 @@ export function Checks({ s, run, compact = false }: Screen & { compact?: boolean
                 <span className={'badge ' + tone}>{name}</span>
                 <ChevronRight />
               </button>
-              {open && <Details job={j} s={s} run={run} />}
+              <CheckReveal value={open ? data : undefined} busy={switching}>
+                {details}
+              </CheckReveal>
             </div>
           );
         })}

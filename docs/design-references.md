@@ -6,6 +6,7 @@ Every visible item should help someone choose an action, understand a result or 
 
 | Reference | Applied in Ziportal |
 | --- | --- |
+| The [agent observability cards](https://x.com/componest/status/2137098233155379380) and [merge queue](https://x.com/flohoeller/status/2136832567622173094) | Keep the selected details in place as checks change. A compact fork shows the two real tracking distances. Label each side and keep the numeric counts legible independently of color. |
 | The individual status cards in the [light study](https://x.com/benchodev/status/2129270828831297624/video/1) and [dark study](https://x.com/pitus_/status/2128086519260782612) | A short title, one supporting line and an animated symbol inside a quiet, rounded surface. The same proportions carry through to confirmations, quick controls and feedback. The overview keeps each result directly reachable. |
 | Flo Hoeller’s [swimlane study](https://x.com/flohoeller/status/2135661345726947384) and [interactive card](https://www.affectui.com/components/agent-swimlane-card) | An expandable trace connects one coordinator row to actual device attempts, with separate waiting and retry rows. It shows elapsed time and completion counts without estimating how far through a script the worker is. |
 | Linear’s [design refresh](https://linear.app/now/behind-the-latest-design-refresh) and [Dispatch](https://dribbble.com/shots/27419854-Dispatch-macOS-SaaS-Dashboard-UI-UX) | Quiet navigation, a restrained accent and compact controls leave space for the result that needs attention. Device setup and rule editing have their own pages. |
@@ -17,12 +18,24 @@ The application uses original SVG marks, components and motion. The links above 
 
 ## Reading the cards
 
-- A ring marks a pending or running step. An accepted outcome ends the path with a check or cross. An interrupted attempt never displays a success mark.
-- A returning branch on a result marks a successful retry. Once there are three comparable first-pass results, a duration chart can replace the pass mark. Comparison requires the same check, platform, worker, requested architecture and toolchain.
+**Settings → Latest checks** saves a display preference on this computer. **Status line** always shows the four stages, even after a retry. **Hybrid** is the initial setting and also uses the branch and bars below. Neither mode changes how checks run.
+
+- The four dots mean **submitted → queued → running → result**. Queued and running checks always show the line in both modes. The active ring stays on the current stage. A checkmark or cross on the fourth dot shows a returned result. A cross on the third dot means the attempts ran out before a result arrived.
+- A returning branch marks a successful retry. For a first-attempt pass, the card switches to bars once there are three comparable passes including that run. Comparison requires the same check, platform, worker, requested architecture and toolchain. The bars show up to eight elapsed times, including time in the queue, from oldest to newest. Green marks this run. Hover over a symbol for details.
 - The tray grid summarizes the latest 30 jobs in the selected project. The Activity strip covers up to 40 recent jobs. Text and icons identify state independently of hue. The trace shows up to eight jobs from one plan or one standalone snapshot group.
 - A sync summary counts changed and removed paths. Dismissing feedback never marks a verification plan as complete.
 
+## Device connections
+
+![One connected coordinator on the companion](images/paired-devices-dark.png)
+
+Each line starts at **This device**. **Connected to network** means this project has a live Ziportal peer. It does not measure general internet access. Solid links end at online peers, a dashed link with a hollow endpoint means offline, and a broken link with a cross means access has been revoked. A pairing that is offline can reconnect. The sharing address and controls sit below the diagram.
+
 ## Review surfaces
+
+![Custom snooze picker in a dark tray](images/panel-menu-dark.png)
+
+The picker uses Chromium’s customizable select with native keyboard selection. Deliberate keyboard navigation reveals focus outlines. Clicking, leaving the window and taking a screenshot with a modifier shortcut keep the surrounding controls quiet.
 
 ![Compact controls in dark appearance](images/panel-dark.png)
 

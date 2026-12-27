@@ -1,3 +1,5 @@
+import { ProjectStatus, RepoLabel, hostName } from './project-status.js';
+import { PreviewButton } from './preview-button.js';
 import { createRoot } from 'react-dom/client';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
@@ -7,7 +9,6 @@ import {
   ArrowRight,
   Box,
   Check,
-  ChevronDown,
   ChevronRight,
   CircleCheck,
   CircleDashed,
@@ -33,7 +34,6 @@ import {
   Settings2,
   ShieldCheck,
   SlidersHorizontal,
-  Square,
   Wifi,
   WifiOff,
   type LucideIcon,
@@ -44,7 +44,10 @@ import { MiniCard, newOutcome, actionUpdate, type Update } from './cards.js';
 import { Branch, Steps, Mosaic } from './glyphs.js';
 import { Checks, ActivityPage } from './tracking.js';
 import { ScriptReview } from './script-review.js';
+import { Dropdown } from './dropdown.js';
 import './style.css';
+import './dropdown.css';
+import './device-tree.css';
 
 const compact = new URLSearchParams(location.search).has('panel');
 const api = window.ziportal;
@@ -165,7 +168,7 @@ function Projects({ s, run }: Screen) {
   return (
     <div className="picker">
       <Box size={17} />
-      <select
+      <Dropdown
         aria-label="Active project"
         title={s.project?.name}
         value={s.project?.id ?? ''}
@@ -177,8 +180,7 @@ function Projects({ s, run }: Screen) {
             {p.name}
           </option>
         ))}
-      </select>
-      <ChevronDown size={15} />
+      </Dropdown>
     </div>
   );
 }
@@ -216,25 +218,8 @@ function Welcome({ run }: { run: Run }) {
 function Preview({ s, run }: Screen) {
   const p = s.project!;
   const remote = s.devices.filter((w) => s.previewDevices.includes(w.id));
-  const unavailable = !!s.selectedDevice && !remote.some((w) => w.id === s.selectedDevice && w.online);
-  const request = s.previewStatus;
-  const requestText =
-    request &&
-    (
-      {
-        pending: 'Waiting for the device…',
-        received: 'Request received',
-        failed: 'Could not open or close the preview.',
-        unconfirmed: 'No receipt yet. Check the other device.',
-        done: request.action === 'open' ? 'Preview opened on the selected device' : 'Preview stopped',
-        expired: 'Request expired. Check the device and try again.',
-      } as Record<string, string>
-    )[request.status];
-  const isRemote = !!s.selectedDevice;
-  const active = !isRemote && s.active.find((i) => i.profile === s.profile && i.sessionId === s.selected);
   const source = s.sessions.find((a) => a.id === s.selected);
   const inaccessible = !p.authority && (!s.projectPaired || s.denied);
-  const awaiting = request && ['pending', 'received'].includes(request.status);
   if (inaccessible || !s.shared)
     return (
       <section className="preview card">
@@ -260,19 +245,13 @@ function Preview({ s, run }: Screen) {
             <MonitorPlay />
             Live preview
           </div>
-          {active && (
-            <Badge tone="good">
-              <Activity />
-              Running
-            </Badge>
-          )}
         </div>
       )}
       <div className="preview-grid">
         <Field label="Source session">
           <div className="picker">
             <GitBranch />
-            <select
+            <Dropdown
               aria-label="Source session"
               title={source?.name}
               value={s.selected ?? ''}
@@ -286,8 +265,7 @@ function Preview({ s, run }: Screen) {
                   {session.name}
                 </option>
               ))}
-            </select>
-            <ChevronDown />
+            </Dropdown>
           </div>
         </Field>
         <div className="field" role="group" aria-label="Local profile">
@@ -308,79 +286,28 @@ function Preview({ s, run }: Screen) {
       </div>
       {remote.length > 0 && (
         <Field label="Open on">
-          <select
+          <Dropdown
             value={s.selectedDevice ?? ''}
             onChange={(e) => run({ kind: 'preferences', device: e.target.value })}
           >
             <option value="">This device</option>
+            {/* Chromium clones the selected option. Replace it when its label changes
+                so a reconnect updates the face without closing or refocusing the picker. */}
             {remote.map((d) => (
-              <option value={d.id} key={d.id}>
+              <option value={d.id} key={`${d.id}:${d.online}`}>
                 {d.name}
                 {!d.online ? ' · offline' : ''}
               </option>
             ))}
-          </select>
+          </Dropdown>
         </Field>
       )}
-      <div className="preview-actions">
-        <button
-          className={active && !isRemote ? 'secondary' : 'primary'}
-          disabled={!source || unavailable || !p.trusted || (!p.authority && !s.connected) || !!awaiting}
-          onClick={() =>
-            run({
-              kind: 'preview',
-              session: s.selected!,
-              profile: s.profile,
-              device: s.selectedDevice,
-              stop: !!active && !isRemote,
-            })
-          }
-        >
-          {active && !isRemote ? (
-            <>
-              <Square />
-              Stop preview
-            </>
-          ) : (
-            <>
-              <Play />
-              Start preview
-            </>
-          )}
-        </button>
-        {isRemote && (
-          <button
-            disabled={!source || unavailable || !!awaiting}
-            onClick={() =>
-              run({
-                kind: 'preview',
-                session: s.selected!,
-                profile: s.profile,
-                device: s.selectedDevice,
-                stop: true,
-              })
-            }
-          >
-            Stop
-          </button>
-        )}
-      </div>
-      {!p.trusted ? (
+      <PreviewButton key={JSON.stringify([p.id, s.selectedDevice, s.selected, s.profile])} s={s} run={run} />
+      {!p.trusted && (
         <button className="text" onClick={() => run({ kind: 'manage', page: 'rules' })}>
           <ShieldCheck />
           Review project access
         </button>
-      ) : unavailable || (!p.authority && !s.connected) ? (
-        <p className="hint">
-          <WifiOff />
-          Waiting for the other device to reconnect
-        </p>
-      ) : (
-        requestText && (
-          <p className="hint" role="status">
-            {requestText}
-          </p>
-        )
       )}
     </section>
   );
@@ -436,7 +363,7 @@ function Testing({ s, run }: Screen) {
         <div className="row snooze">
           <Moon />
           <div className="grow">Snooze testing</div>
-          <select
+          <Dropdown
             className="inline-select"
             disabled={!settings.enabled}
             aria-label="Snooze duration"
@@ -456,7 +383,7 @@ function Testing({ s, run }: Screen) {
             <option value="60">1 hour</option>
             <option value="plugged">Until plugged in</option>
             <option value="manual">Until resumed</option>
-          </select>
+          </Dropdown>
         </div>
       )}
       {!!s.runningHere && (!settings.enabled || snooze || low || unknown) && (
@@ -536,6 +463,7 @@ function Panel({ s, run, children }: Screen & { children?: ReactNode }) {
           <Settings2 />
         </button>
       </header>
+      {children}
       {s.project ? (
         <>
           <Preview s={s} run={run} />
@@ -567,7 +495,6 @@ function Panel({ s, run, children }: Screen & { children?: ReactNode }) {
       ) : (
         <Welcome run={run} />
       )}
-      {children}
       <footer>
         <button className="text" onClick={() => run({ kind: 'manage', page: 'overview' })}>
           <PanelLeftOpen />
@@ -593,6 +520,7 @@ function Overview({ s, run }: Screen) {
           <p>
             {p.authority ? 'Local project' : s.projectPaired ? 'Paired project' : 'Offline project'} ·{' '}
             {s.rules?.suites.every((s) => !s.script) ? 'Fixture checks only' : 'Policy v' + p.version}
+            <RepoLabel git={s.workspace?.git} />
           </p>
         </div>
         {p.authority && (
@@ -652,6 +580,23 @@ function Overview({ s, run }: Screen) {
 }
 
 function Devices({ s, run }: Screen) {
+  const peers = s.devices.filter((device) => device.invitationId);
+  const onlinePeer = (device: ViewState['devices'][number]) =>
+    !!s.coordinator && device.online && !device.revoked;
+  const connected = (s.projectPaired && s.connected) || peers.some(onlinePeer);
+  const networkLabel = connected
+    ? 'Connected to network'
+    : s.projectPaired
+      ? s.denied
+        ? 'Disconnected'
+        : 'Reconnecting'
+      : s.coordinator
+        ? 'Waiting for devices'
+        : s.listening
+          ? 'Reconnecting'
+          : s.lastAddress
+            ? 'Sharing off'
+            : 'Standalone';
   const [invite, setInvite] = useState<Invite>();
   const [source, setSource] = useState(false);
   const others = s.projects.filter((p) => p.authority && p.id !== s.project?.id);
@@ -683,19 +628,81 @@ function Devices({ s, run }: Screen) {
           <Laptop />
           Connected devices
         </div>
-        <div className="row line">
-          <Branch label="Local connection" />
-          <div className="grow">
-            <strong>This device</strong>
-            <small>
-              {platformName[s.platform]} · {s.coordinator ? 'Coordinator and worker' : 'Local companion'}
-            </small>
-          </div>
-          <Badge tone="good">
-            <Check />
-            Local
-          </Badge>
-        </div>
+        <ul className="device-tree" aria-label="Connections from this device">
+          <li className="row device-node" data-link="local">
+            <span className="device-point" aria-hidden="true" />
+            <div className="grow">
+              <strong>This device</strong>
+              <small>
+                {platformName[s.platform]} ·{' '}
+                {s.project?.authority ? 'Coordinator and worker' : 'Local companion'}
+              </small>
+            </div>
+            <Badge tone={connected ? 'good' : 'quiet'}>{networkLabel}</Badge>
+          </li>
+          {s.projectPaired && (
+            <li
+              className="row device-node"
+              data-coordinator
+              data-link={s.denied ? 'revoked' : s.connected ? 'online' : 'offline'}
+            >
+              <span className="device-point" aria-hidden="true" />
+              <div className="grow">
+                <strong>{hostName(s)}</strong>
+                <small>
+                  {[s.host && platformName[s.host.platform], s.host?.arch, 'Coordinator']
+                    .filter(Boolean)
+                    .join(' · ')}
+                </small>
+              </div>
+              <Badge tone={s.connected ? 'good' : 'quiet'}>
+                {s.connected ? 'Online' : s.denied ? 'Revoked' : 'Offline'}
+              </Badge>
+            </li>
+          )}
+          {peers.map((d) => {
+            const online = onlinePeer(d);
+            return (
+              <li
+                key={d.id}
+                className="row device-node"
+                data-link={d.revoked ? 'revoked' : online ? 'online' : 'offline'}
+              >
+                <span className="device-point" aria-hidden="true" />
+                <div className="grow">
+                  <strong>{d.name}</strong>
+                  <small>
+                    {d.revoked
+                      ? 'Access removed'
+                      : d.capabilities
+                        ? [
+                            platformName[d.capabilities.platform],
+                            d.capabilities.arch,
+                            d.capabilities.unavailable,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')
+                        : 'Awaiting capabilities'}
+                  </small>
+                </div>
+                <Badge tone={online ? 'good' : 'quiet'}>
+                  {d.revoked ? 'Revoked' : online ? 'Online' : 'Offline'}
+                </Badge>
+                {!d.revoked && (
+                  <Confirm
+                    danger
+                    label="Revoke"
+                    title="Revoke device access?"
+                    onConfirm={() => run({ kind: 'revoke', id: d.id })}
+                  >
+                    {d.name} will lose access to all paired projects. Any assigned checks will return to the
+                    queue.
+                  </Confirm>
+                )}
+              </li>
+            );
+          })}
+        </ul>
         {s.lastAddress && (
           <div className="row line">
             <Server />
@@ -719,39 +726,8 @@ function Devices({ s, run }: Screen) {
             )}
           </div>
         )}
-        {s.devices
-          .filter((d) => d.invitationId)
-          .map((d) => (
-            <div key={d.id} className="row line">
-              <Branch state={d.online ? 'connected' : 'offline'} label="Device connection" />
-              <div className="grow">
-                <strong>{d.name}</strong>
-                <small>
-                  {d.capabilities
-                    ? [platformName[d.capabilities.platform], d.capabilities.arch, d.capabilities.unavailable]
-                        .filter(Boolean)
-                        .join(' · ')
-                    : 'Awaiting capabilities'}
-                </small>
-              </div>
-              <Badge tone={d.online ? 'good' : 'quiet'}>
-                {d.revoked ? 'Revoked' : d.online ? 'Online' : 'Offline'}
-              </Badge>
-              {!d.revoked && (
-                <Confirm
-                  danger
-                  label="Revoke"
-                  title="Revoke device access?"
-                  onConfirm={() => run({ kind: 'revoke', id: d.id })}
-                >
-                  {d.name} will lose access to all paired projects. Any assigned checks will return to the
-                  queue.
-                </Confirm>
-              )}
-            </div>
-          ))}
       </section>
-      <div className="columns align-start">
+      <div className={s.project?.authority ? 'columns align-start' : 'companion-settings'}>
         {s.project?.authority && (
           <section className="card form">
             <div className="heading">
@@ -809,7 +785,7 @@ function Devices({ s, run }: Screen) {
             </label>
             <small>
               {source
-                ? 'Allow this device to read project snapshots and run trusted checks.'
+                ? 'Share source, Git and snapshot status. Run approved checks and allow optional remote previews.'
                 : 'Only built-in fixtures and project results are shared.'}
             </small>
             {!openInvite && (
@@ -857,21 +833,27 @@ function Devices({ s, run }: Screen) {
                 Paired coordinator
               </div>
               <p>{s.connected ? 'Catalog connected' : s.denied ? 'Access denied' : 'Waiting to reconnect'}</p>
-              <button onClick={() => run({ kind: 'refresh' })}>
-                <RefreshCw />
-                Refresh projects
-              </button>
-              <Confirm
-                danger
-                label="Disconnect"
-                title="Disconnect this device?"
-                onConfirm={() => run({ kind: 'disconnect' })}
-              >
-                Local snapshot folders will stay on this device. Connecting again requires a new pairing code.
-              </Confirm>
+              <div className="buttons paired-actions">
+                <button onClick={() => run({ kind: 'refresh' })}>
+                  <RefreshCw />
+                  Refresh projects
+                </button>
+                <Confirm
+                  danger
+                  label="Disconnect"
+                  title="Disconnect this device?"
+                  onConfirm={() => run({ kind: 'disconnect' })}
+                >
+                  Local snapshot folders will stay on this device. Connecting again requires a new pairing
+                  code.
+                </Confirm>
+              </div>
               {s.project && !s.project.authority && s.shared && (
                 <div className="row">
-                  <div className="grow">Allow preview requests on this device</div>
+                  <div className="grow">
+                    Allow remote previews
+                    <small>Accept preview requests for {s.project.name} on this device.</small>
+                  </div>
                   <Toggle
                     checked={s.allowRemote}
                     label="Allow remote previews"
@@ -921,6 +903,7 @@ function Snapshots({ s, run }: Screen) {
       <div className="title">
         <h1>Snapshots</h1>
       </div>
+      <ProjectStatus s={s} run={run} />
       <section className="card form">
         <div className="heading">
           <Folder />
@@ -1103,14 +1086,14 @@ function Rules({ s, run }: Screen) {
               source change.
             </p>
             <Field label="Script in package.json">
-              <select value={pin} onChange={(e) => setPin(e.target.value)}>
+              <Dropdown value={pin} onChange={(e) => setPin(e.target.value)}>
                 <option value="">Choose a script</option>
                 {s.project.scripts.map((script) => (
                   <option key={script} value={script}>
                     {script}
                   </option>
                 ))}
-              </select>
+              </Dropdown>
             </Field>
             <label className="checkbox">
               <input type="checkbox" checked={smoke} onChange={(e) => setSmoke(e.target.checked)} />
@@ -1420,6 +1403,44 @@ function Settings({ s, run }: Screen) {
           <button type="submit">Save limits</button>
         </form>
       </div>
+      <section className="card row check-display">
+        <Activity aria-hidden="true" />
+        <div className="grow">
+          <strong>Latest checks</strong>
+          <small id="check-view-description">Hybrid adds bars after three passes and marks retries.</small>
+        </div>
+        <div
+          className="segmented"
+          role="group"
+          aria-label="Check display on this device"
+          aria-describedby="check-view-description"
+        >
+          {(['status', 'hybrid'] as const).map((view) => (
+            <button
+              key={view}
+              type="button"
+              aria-pressed={s.checkView === view}
+              onClick={() => run({ kind: 'check-view', view })}
+            >
+              <svg aria-hidden="true" viewBox="0 0 26 16" fill="currentColor">
+                {view === 'status' ? (
+                  <>
+                    <path d="M3 8H23" stroke="currentColor" strokeWidth="1.4" />
+                    {[3, 9, 15, 22].map((x) => (
+                      <circle key={x} cx={x} cy="8" r={x === 22 ? 3.2 : 1.85} />
+                    ))}
+                  </>
+                ) : (
+                  [5, 12, 8, 4].map((height, i) => (
+                    <rect key={i} x={2 + i * 6} y={14 - height} width={4} height={height} rx={1.2} />
+                  ))
+                )}
+              </svg>
+              {view === 'status' ? 'Status line' : 'Hybrid'}
+            </button>
+          ))}
+        </div>
+      </section>
       {project && (
         <section className="card row project-settings">
           <Box />
@@ -1444,7 +1465,39 @@ function Settings({ s, run }: Screen) {
   );
 }
 
+// Chromium can switch :focus-visible on for a focused control when a global
+// shortcut starts with Shift. Only deliberate navigation should reveal rings.
+function useKeyboardNavigation() {
+  useEffect(() => {
+    const root = document.documentElement;
+    const clear = () => root.removeAttribute('data-keyboard');
+    const key = (event: KeyboardEvent) => {
+      const inMenu = event.target instanceof HTMLOptionElement;
+      if (event.key === 'Escape' && inMenu) {
+        // Let the picker dismiss itself without closing the surrounding tray.
+        event.stopPropagation();
+        return;
+      }
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      if (
+        /^(Tab|Arrow(Up|Down|Left|Right)|Home|End|PageUp|PageDown)$/.test(event.key) ||
+        (inMenu && event.key.length === 1)
+      )
+        root.setAttribute('data-keyboard', '');
+    };
+    window.addEventListener('keydown', key, true);
+    window.addEventListener('pointerdown', clear, true);
+    window.addEventListener('blur', clear);
+    return () => {
+      window.removeEventListener('keydown', key, true);
+      window.removeEventListener('pointerdown', clear, true);
+      window.removeEventListener('blur', clear);
+    };
+  }, []);
+}
+
 function App() {
+  useKeyboardNavigation();
   const [view, setView] = useState<ViewState>();
   const [page, setPage] = useState<Page>('overview');
   const [error, setError] = useState('');
@@ -1466,7 +1519,7 @@ function App() {
       const reply = await api.invoke(action, view?.project?.id);
       if (!reply || seq !== version.current) return;
       const changed = last.current?.project?.id !== reply.state.project?.id;
-      const redundant = compact && (action.kind === 'configure' || action.kind === 'preview');
+      const redundant = action.kind === 'preview' || (compact && action.kind === 'configure');
       const update =
         (redundant ? undefined : actionUpdate(action, reply)) ?? newOutcome(last.current, reply.state);
       last.current = reply.state;

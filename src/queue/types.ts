@@ -166,6 +166,7 @@ export interface WorkerInfo {
   pairedAt: number;
   invitationId?: string;
   revoked: boolean;
+  revokedAt?: number;
   snooze: Snooze | null;
   online: boolean;
   capabilities?: Capabilities;

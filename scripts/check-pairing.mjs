@@ -3,7 +3,8 @@
 import { _electron as electron } from 'playwright';
 import assert from 'node:assert/strict';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { execFileSync } from 'node:child_process';
+import { tmpdir, devNull } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Portal } from '../dist/src/app/portal.js';
@@ -23,7 +24,7 @@ const go = async (page, name) => {
   await button(page.locator('nav'), name).click();
   await page.getByRole('heading', { name: name === 'Overview' ? 'Atlas' : name, exact: true }).waitFor();
 };
-async function open(home, folders) {
+async function open(home, folders, returning = false) {
   const env = { ...process.env, ZIPORTAL_DESKTOP_TEST: '1', ZIPORTAL_HOME: join(root, home) };
   delete env.CODEX_THREAD_ID;
   delete env.ELECTRON_RUN_AS_NODE;
@@ -55,7 +56,9 @@ async function open(home, folders) {
   assert.ok(page, 'Expected the management window');
   page.setDefaultTimeout(12500);
   page.on('pageerror', (error) => errors.push(error.message));
-  await page.getByRole('heading', { name: 'Connect your first project' }).waitFor();
+  await page
+    .getByRole('heading', { name: returning ? 'Atlas' : 'Connect your first project', exact: true })
+    .waitFor();
   return { app, page };
 }
 async function poll(page, condition, label, timeout = 22_000) {
@@ -119,8 +122,44 @@ try {
   assert.notEqual(await sample.page.getByLabel('Active project').inputValue(), oldId);
   await sample.app.close();
   applications.pop();
+  // Divergent local refs. Never contact the example remote or use personal Git configuration.
+  const git = (...args) =>
+    execFileSync(
+      'git',
+      [
+        '-C',
+        source,
+        '-c',
+        'user.name=Atlas',
+        '-c',
+        'user.email=qa@example.invalid',
+        '-c',
+        'core.hooksPath=' + devNull,
+        ...args,
+      ],
+      {
+        encoding: 'utf8',
+        windowsHide: true,
+        env: {
+          PATH: process.env.PATH,
+          SystemRoot: process.env.SystemRoot,
+          GIT_CONFIG_GLOBAL: devNull,
+          GIT_CONFIG_NOSYSTEM: '1',
+          GIT_ALLOW_PROTOCOL: '',
+        },
+      },
+    ).trim();
+  git('init', '-q', '-b', 'notes');
+  git('add', '.');
+  git('commit', '-qm', 'Start notebook');
+  git('remote', 'add', 'origin', 'https://github.com/example/atlas.git');
+  const upstream = git('commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'Remote change');
+  git('update-ref', 'refs/remotes/origin/main', upstream);
+  git('branch', '--set-upstream-to=origin/main');
+  git('commit', '--allow-empty', '-qm', 'Local change');
+  git('commit', '--allow-empty', '-qm', 'Second local change');
   const { page: host } = await open('host', [source, feature]);
-  const { page: peer, app: peerApp } = await open('peer', [store]);
+  let { page: peer, app: peerApp } = await open('peer', [store]);
   await screenshot(host, 'empty');
   await host.getByRole('main').getByRole('button', { name: 'Add project' }).click();
   await host.getByRole('heading', { name: 'Atlas', exact: true }).waitFor();
@@ -176,6 +215,54 @@ try {
   await button(peer, 'Trust revision 2').click();
   await button(peer, 'Trust revision 2').waitFor({ state: 'detached' });
   await go(peer, 'Devices');
+  await poll(
+    peer,
+    () => peer.locator('[data-coordinator]').getByText('Online', { exact: true }).isVisible(),
+    'coordinator on the companion',
+  );
+  await poll(
+    peer,
+    () =>
+      peer
+        .locator('[data-coordinator]')
+        .getByText(/· Coordinator/)
+        .isVisible(),
+    'coordinator system identity',
+  );
+  await peer.keyboard.press('Escape');
+  const links = (page) =>
+    page.locator('.device-tree [data-link]').evaluateAll((rows) =>
+      rows.map((row) => {
+        const dot = row.querySelector('.device-point').getBoundingClientRect();
+        const bounds = row.getBoundingClientRect();
+        const line = getComputedStyle(row, '::after');
+        return [
+          row.dataset.link,
+          line.borderBottomStyle,
+          Math.round(dot.y + dot.height / 2 - bounds.y - bounds.height / 2),
+        ];
+      }),
+    );
+  assert.deepEqual(await links(peer), [
+    ['local', 'none', 0],
+    ['online', 'solid', 0],
+  ]);
+  const connection = (page) => page.locator('[data-link="local"] .badge');
+  assert.equal(await connection(peer).innerText(), 'Connected to network');
+  const actions = peer.locator('.paired-actions > button');
+  const bounds = await actions.evaluateAll((buttons) =>
+    buttons.map((button) => {
+      const { top, height } = button.getBoundingClientRect();
+      return [top, height];
+    }),
+  );
+  assert.equal(bounds.length, 2);
+  assert.ok(bounds[0][1] >= 36);
+  assert.deepEqual(bounds[0], bounds[1], 'Refresh and Disconnect share the same top and height');
+  await peer.emulateMedia({ colorScheme: 'dark' });
+  await screenshot(peer, 'paired-devices-dark');
+  await peer.emulateMedia({ colorScheme: 'light' });
+  await screenshot(peer, 'paired-devices');
   await peer.getByRole('switch', { name: 'Allow remote previews' }).click();
   await peer.locator('[role=switch][aria-checked=true]').waitFor();
   await poll(host, () => host.getByText(/Plan verified/).isVisible(), 'an accepted peer check');
@@ -205,25 +292,87 @@ try {
     readFileSync(join(source, 'renderer/app.js'), 'utf8'),
   );
   assert.ok(!existsSync(join(store, '.git')));
+  await go(host, 'Snapshots');
+  await poll(
+    host,
+    () => host.getByLabel('Source and snapshots').getByText('Current', { exact: true }).isVisible(),
+    'companion snapshot',
+  );
+  await host.keyboard.press('Escape');
+  const status = host.getByLabel('Source and snapshots');
+  await status.getByText('2 ahead', { exact: true }).waitFor();
+  await status.getByText('1 behind', { exact: true }).waitFor();
+  await status.getByRole('button', { name: 'github.com/example/atlas' }).waitFor();
+  await screenshot(host, 'paired-snapshots');
+  await peer.keyboard.press('Escape');
+  await poll(
+    peer,
+    () => peer.getByLabel('Source and snapshots').getByText('2 ahead', { exact: true }).isVisible(),
+    'shared Git status',
+  );
+  await peer.keyboard.press('Escape');
+  await peer.emulateMedia({ colorScheme: 'dark' });
+  await screenshot(peer, 'companion-snapshots-dark');
+  await peer.emulateMedia({ colorScheme: 'light' });
   await go(host, 'Overview');
   await host.getByLabel('Source session').selectOption({ label: 'Main checkout' });
   await host.getByLabel('Open on').selectOption({ label: 'Test companion' });
   await button(host, 'Sandbox').click();
-  await button(host, 'Start preview').click();
+  // Keep the target selected through a real disconnection. Inspect the visible face, since
+  // Chromium can keep an outdated clone of an option when its value stays the same.
+  await button(host, 'Start preview').waitFor();
+  await peerApp.close();
+  applications.splice(applications.indexOf(peerApp), 1);
+  const targetLabel = host.getByLabel('Open on').locator('selectedcontent');
+  await poll(host, () => button(host, 'Offline').isVisible(), 'heartbeat expiry', 40_000);
+  assert.equal(await targetLabel.textContent(), 'Test companion · offline');
+  ({ page: peer, app: peerApp } = await open('peer', [], true));
+  const action = host.locator('.preview-actions button');
+  await poll(
+    host,
+    () =>
+      button(host, 'Start preview')
+        .isEnabled({ timeout: 300 })
+        .catch(() => false),
+    'incoming previews enabled',
+  );
+  assert.equal(await targetLabel.textContent(), 'Test companion');
+  assert.equal(await action.count(), 1);
+  await action.click();
   const visiblePreview = () => peerApp.windows().find((w) => w.url().startsWith('http://127.0.0.1:'));
   await poll(host, () => visiblePreview()?.locator('#title').isVisible() ?? false, 'a remote preview');
-  await poll(host, () => host.getByText('Preview opened on the selected device').isVisible(), 'its receipt');
+  await poll(host, () => action.evaluate((el) => el.dataset.phase === 'success'), 'button success');
+  await button(host, 'Stop preview').waitFor();
+  assert.equal(await action.count(), 1);
+  assert.equal(await host.locator('.preview .hint').count(), 0);
   await host.keyboard.press('Escape');
   await screenshot(host, 'paired-preview');
-  await button(host, 'Stop').click();
+  await button(host, 'Default').click();
+  await button(host, 'Start preview').waitFor();
+  await button(host, 'Sandbox').click();
+  await button(host, 'Stop preview').click();
   await poll(host, () => !visiblePreview(), 'remote close');
+  await poll(host, () => button(host, 'Start preview').isVisible(), 'stop reflected on the controller');
   await go(peer, 'Overview');
   await peer.getByLabel('Source session').selectOption({ label: 'Main checkout' });
   await button(peer, 'Sandbox').click();
   await button(peer, 'Start preview').click();
   await poll(peer, () => visiblePreview()?.locator('#title').isVisible() ?? false, 'a paired sandbox');
+  await poll(host, () => button(host, 'Stop preview').isVisible(), 'independent launch on companion');
+  await visiblePreview().close();
+  await poll(host, () => button(host, 'Start preview').isVisible(), 'manual window close on companion');
+  await poll(peer, () => button(peer, 'Start preview').isVisible(), 'local stopped state');
+  await button(peer, 'Start preview').click();
+  await poll(peer, () => visiblePreview()?.locator('#title').isVisible() ?? false, 'another paired sandbox');
   await go(peer, 'Test rules');
-  await peer.getByText('Trusted on this device · Revision 2').click();
+  const trust = peer.getByText('Trusted on this device · Revision 2');
+  assert.equal(await trust.evaluate((summary) => getComputedStyle(summary).listStyleType), 'none');
+  assert.equal(
+    await trust.evaluate((summary) => getComputedStyle(summary, '::after').borderRightStyle),
+    'solid',
+  );
+  await screenshot(peer, 'trusted-rules');
+  await trust.click();
   await script(peer).waitFor();
   await button(peer, 'Remove trust').click();
   await button(peer.getByRole('dialog'), 'Remove trust').click();
@@ -242,6 +391,12 @@ try {
   );
   assert.ok(existsSync(join(store, 'dev.js')));
   await go(host, 'Devices');
+  assert.deepEqual(await links(host), [
+    ['local', 'none', 0],
+    ['online', 'solid', 0],
+  ]);
+  assert.equal(await connection(host).innerText(), 'Connected to network');
+  await screenshot(host, 'devices');
   await button(host, 'Revoke').click();
   await host.emulateMedia({ colorScheme: 'dark' });
   await screenshot(host, 'confirm-dark');
@@ -250,6 +405,11 @@ try {
   await button(host, 'Revoke').click();
   await button(host.getByRole('dialog'), 'Revoke').click();
   await host.getByText('Revoked', { exact: true }).waitFor();
+  assert.equal(await connection(host).innerText(), 'Waiting for devices');
+  assert.deepEqual(await links(host), [
+    ['local', 'none', 0],
+    ['revoked', 'dashed', 0],
+  ]);
   await poll(peer, () => peer.getByText('Offline', { exact: true }).isVisible(), 'revocation');
   assert.ok(existsSync(join(store, 'dev.js')));
   await go(peer, 'Overview');

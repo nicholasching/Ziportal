@@ -1,3 +1,4 @@
+import type { DeviceStatus, Workspace } from '../app/device-status.js';
 import type { Project, Proposal, Recipe, Review } from '../policy/index.js';
 import type {
   Attempt,
@@ -11,6 +12,7 @@ import type {
 } from '../queue/index.js';
 import type { PreviewProfile, PreviewSession, Publication, StoreStatus } from '../storage/index.js';
 
+export type CheckView = 'status' | 'hybrid';
 export type Page = 'overview' | 'activity' | 'devices' | 'snapshots' | 'rules' | 'settings';
 export type DisplayJob = Pick<
   Job,
@@ -32,6 +34,8 @@ export type Action =
         | 'state'
         | 'rollback'
         | 'open-folder'
+        | 'link-checkout'
+        | 'open-github'
         | 'quit'
         | 'link'
         | 'add'
@@ -55,6 +59,7 @@ export type Action =
   | { kind: 'revoke' | 'approve' | 'result' | 'retire' | 'confirm' | 'remove-session'; id: string }
   | { kind: 'propose'; recipe: Recipe }
   | { kind: 'starter'; script: string; smoke: boolean }
+  | { kind: 'check-view'; view: CheckView }
   | { kind: 'configure'; settings: Partial<WorkerSettings> }
   | { kind: 'invite'; source: boolean; tailnet: boolean; also?: string[] }
   | { kind: 'pair'; name: string; code: string; url: string }
@@ -83,10 +88,14 @@ export interface ViewState {
   selectedDevice?: string;
   previewDevices: string[];
   shared: boolean;
-  previewStatus?: { action: 'open' | 'stop'; status: string };
+  workspace?: Workspace;
+  host?: DeviceStatus;
+  reports: Record<string, DeviceStatus>;
+  previewStatus?: { id: string; action: 'open' | 'stop'; status: string };
   active: Array<{ sessionId: string; profile: PreviewProfile }>;
   runningHere: number;
   settings: WorkerSettings;
+  checkView: CheckView;
   power: Power;
   capacity: Capacity;
   runtime: { environment: Environment; issue?: string };

@@ -36,6 +36,20 @@ export class Requests {
     return req;
   }
 
+  recent(project: string, device: string, session: string, profile: PreviewProfile) {
+    const row = this.state.db
+      .prepare(
+        `SELECT id, json_extract(request,'$.action') action
+      FROM zp_open WHERE project=? AND device=? AND expires>?
+      AND json_extract(request,'$.sessionId')=? AND json_extract(request,'$.profile')=?
+      ORDER BY rowid DESC LIMIT 1`,
+      )
+      .get(project, device, this.now() - 30_000, session, profile);
+    if (!row || (row.action !== 'open' && row.action !== 'stop')) return;
+    const id = String(row.id);
+    return { id, action: row.action as 'open' | 'stop', status: this.status(project, id) };
+  }
+
   take(project: string, device: string): OpenRequest | null {
     return atomic(this.state.db, () => {
       const row = this.state.db

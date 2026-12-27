@@ -18,6 +18,12 @@ A remote preview needs a paired device authorized for source access and an expli
 
 The `default` profile is local and persistent. The generic shell uses a dedicated Ziportal browser profile. `sandbox` uses isolated disposable state. A matching running preview receives focus. Another session sharing the same default profile must wait for it to close or use a sandbox. Testing availability and snooze do not change preview availability.
 
+## Remote control
+
+Use version 0.1.3 or later on both desktops for the single preview button. Choose **Open on** and a profile. The button shows the action available for that particular window, acknowledges successful requests briefly, then offers the next action. A pending request is scoped to one project, destination, session and profile. A receipt alone cannot keep a closed preview marked as running.
+
+Incoming previews require both trust and the local **Allow remote previews** switch in Devices. The desktop reports current windows on its periodic connection check and on remote receipts and final window release. Changes made on the other device can take several seconds to appear. A status report expires after 16 seconds. While status is unknown, the button waits for a fresh report. Local and remote previews continue to use the same profile isolation rules.
+
 ## What is served
 
 Prefer a dedicated `renderer/index.html` with browser-ready JavaScript, CSS and local assets. A standalone root `index.html` is supported with a narrower set of web entry files and front-end directories. The [Vite JavaScript API](https://vite.dev/guide/api-javascript.html) transforms the selected renderer and delivers JavaScript and CSS hot updates. Self-accepting JavaScript modules can retain state. Other edits may trigger a page reload.

@@ -166,7 +166,10 @@ export class PreviewWindows implements PreviewAdapter {
         !this.portal.bridge.revoked(client.workerId)
       ) {
         const releasing = client
-          .request(req.projectId, 'preview.release', { id: req.sessionId })
+          .request(req.projectId, 'preview.release', {
+            id: req.sessionId,
+            report: this.portal.bridge.devices.local(req.projectId, 'source'),
+          })
           .then(
             () => {},
             () => {},
@@ -279,7 +282,21 @@ export class PreviewWindows implements PreviewAdapter {
     for (const project of this.portal.policy.list()) {
       const id = project.id;
       if (this.closing || (client && generation !== this.generation)) return;
-      if (client && !this.shared(id, device, true)) continue;
+      if (client) {
+        if (project.authority || !client.projectIds.includes(id)) continue;
+        const directory = this.portal.bridge.devices;
+        const shared = this.shared(id, device);
+        // Older coordinators do not implement status exchange. Keep their existing request flow working.
+        const report = await client
+          .request(id, 'device.status', {
+            report: directory.local(id, shared ? 'source' : 'fixture'),
+          })
+          .catch(() => undefined);
+        if (this.closing || generation !== this.generation || this.portal.credentials()?.workerId !== device)
+          return;
+        if (report) directory.record(id, device, report, shared && this.shared(id, device));
+        if (!this.shared(id, device, true)) continue;
+      }
       // Maintenance checks connectivity and revocation separately. Failure of one
       // request must leave previews of other projects running.
       const req: OpenRequest | null = client
@@ -303,7 +320,13 @@ export class PreviewWindows implements PreviewAdapter {
       } finally {
         if (!client) queue.finish(id, device, req.id, ok);
         else if (this.shared(id, device)) {
-          await client.request(id, 'preview.receipt', { id: req.id, ok }).catch(() => {});
+          await client
+            .request(id, 'preview.receipt', {
+              id: req.id,
+              ok,
+              report: this.portal.bridge.devices.local(id, 'source'),
+            })
+            .catch(() => {});
         }
       }
     }

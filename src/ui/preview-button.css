@@ -1,0 +1,64 @@
+.preview-actions .preview-trigger {
+  width: 143px;
+  transition:
+    background-color 180ms,
+    border-color 180ms,
+    color 180ms;
+  font-variant-numeric: tabular-nums;
+}
+.preview-trigger .preview-face {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  vertical-align: middle;
+  animation: preview-face-in 210ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.preview-trigger .lucide-square,
+.preview-trigger .lucide-play {
+  fill: currentColor;
+  width: 13px;
+}
+.preview-trigger .lucide-loader-circle {
+  animation: preview-spin 1s linear infinite;
+  fill: none !important;
+}
+.preview-actions .preview-trigger:disabled:is([aria-busy='true'], .accepted) {
+  opacity: 1;
+}
+.preview-actions .preview-trigger.secondary {
+  color: var(--bad);
+  background: var(--bad-bg);
+  border-color: transparent;
+}
+.preview-actions .preview-trigger.secondary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--bad) 9%, var(--bad-bg));
+}
+.preview-actions .preview-trigger.accepted {
+  background: var(--good-bg);
+  color: var(--good);
+  border-color: transparent;
+}
+.preview-trigger.accepted svg {
+  stroke-width: 2.4;
+  animation: preview-check 300ms cubic-bezier(0.2, 1.6, 0.38, 1);
+}
+.preview-trigger.retry {
+  color: var(--bad);
+}
+@keyframes preview-face-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+}
+@keyframes preview-check {
+  from {
+    transform: scale(0.65);
+  }
+}
+@keyframes preview-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

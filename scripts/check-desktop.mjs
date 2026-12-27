@@ -134,14 +134,61 @@ try {
       await capture(page, key + '-' + mode);
     }
   }
+  const deviceLink = manager.locator('.link-row');
+  await deviceLink.hover();
+  await capture(manager, 'device-link-hover-dark');
+  assert.equal(
+    await deviceLink.evaluate((button) => getComputedStyle(button).backgroundColor),
+    'rgba(0, 0, 0, 0)',
+  );
   const theme = async (mode) => {
     await application.evaluate(({ nativeTheme }, v) => {
       nativeTheme.themeSource = v;
     }, mode);
     await Promise.all([manager, panel].map((page) => page.emulateMedia({ colorScheme: mode })));
   };
+  // A screenshot chord can independently switch Chromium's :focus-visible
+  // heuristic on. Only explicit navigation should show a focus outline.
+  const overview = manager.locator('nav').getByRole('button', { name: 'Overview' });
+  const outline = (page) => page.evaluate(() => getComputedStyle(document.activeElement).outlineStyle);
+  const checkShortcuts = async (page) => {
+    // Playwright's Meta maps to Command on macOS and the Windows key on Windows.
+    for (const chord of ['Shift', 'Meta+Shift+4', 'Meta+Shift+s', 'PrintScreen']) {
+      await page.keyboard.press(chord);
+      assert.equal(await outline(page), 'none');
+    }
+  };
+  await overview.click();
+  await checkShortcuts(manager);
+  await manager.keyboard.press('Tab');
+  assert.equal(await outline(manager), 'solid');
+  await overview.click();
+  assert.equal(await outline(manager), 'none');
+
+  const duration = panel.getByLabel('Snooze duration');
+  await duration.click();
+  assert.equal(await duration.evaluate((el) => el.matches(':open')), true);
+  assert.equal(await duration.evaluate((el) => getComputedStyle(el).appearance), 'base-select');
+  const choices = duration.locator('option:enabled');
+  await choices.last().hover();
+  await capture(panel, 'panel-menu-dark');
+  assert.ok(
+    await choices.evaluateAll((items) =>
+      items.every((item) => {
+        const { top, bottom, left, right } = item.getBoundingClientRect();
+        return top >= 0 && bottom <= innerHeight && left >= 0 && right <= innerWidth;
+      }),
+    ),
+    'Snooze menu exceeds the tray viewport',
+  );
+  await panel.keyboard.press('Escape');
+  assert.equal(await duration.evaluate((el) => el.matches(':open')), false);
+  assert.equal(await duration.inputValue(), '');
+  await checkShortcuts(panel);
   await theme('light');
-  await panel.getByLabel('Snooze duration').selectOption('manual');
+  await duration.click();
+  await panel.keyboard.press('End');
+  await panel.keyboard.press('Enter');
   await panel.getByRole('button', { name: 'Resume' }).waitFor();
   await capture(panel, 'panel-snoozed');
   assert.equal(await panel.locator('.outcome').count(), 0);
@@ -154,9 +201,61 @@ try {
   assert.equal(await panel.getByRole('button', { name: 'Sandbox' }).getAttribute('aria-pressed'), 'true');
   await panel.getByRole('button', { name: 'Stop preview' }).click();
   await panel.getByRole('button', { name: 'Start preview' }).waitFor();
+  // Observe commits rather than sleeping for a particular frame on a hidden window.
+  await manager.emulateMedia({ reducedMotion: 'no-preference' });
+  await manager.evaluate(() => {
+    const seen = new Set();
+    const observer = new MutationObserver(() => {
+      if (document.querySelector('.progress,.run-fallback')) seen.add('loading');
+      for (const panel of document.querySelectorAll('.check-reveal:has(.job-detail)')) {
+        if (!panel.querySelector('.history')) seen.add('partial');
+        if (panel.getAnimations().length)
+          seen.add(panel.inert ? 'closing' : panel.closest('.recent') ? 'recent' : 'activity');
+      }
+    });
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributeFilter: ['inert', 'aria-hidden'],
+    });
+    window.finishMotionCheck = () => {
+      observer.disconnect();
+      return [...seen].sort();
+    };
+  });
+  const recent = manager.locator('.recent');
+  const baselineGap = await recent.locator('.mini-main:has(.bars)').evaluate(async (card) => {
+    await Promise.allSettled(card.getAnimations({ subtree: true }).map((animation) => animation.finished));
+    const baseline = document.createElement('span');
+    baseline.style.cssText = 'display:inline-block; width:0; height:0; vertical-align:baseline';
+    card.querySelector('.copy > span').append(baseline);
+    const gap =
+      baseline.getBoundingClientRect().bottom -
+      card.querySelector('.bars rect').getBoundingClientRect().bottom;
+    baseline.remove();
+    return gap;
+  });
+  assert.ok(Math.abs(baselineGap) < 1, 'Bar chart does not align with caption: ' + baselineGap);
+  assert.match(
+    await recent.locator('.bars title').textContent(),
+    /queue .* execution, oldest first.*\(this run\)$/s,
+  );
+  assert.match(await recent.locator('.branch title').textContent(), /Passed on retry · 2 attempts/);
+  assert.match(
+    await recent.locator('.steps.failed title').textContent(),
+    /Submitted → Queued → Running → Result/,
+  );
   await manager.getByRole('button', { name: /fixture.fail/ }).click();
   await manager.getByText('Fixture failed as requested').waitFor();
   await capture(manager, 'manager-result');
+  const panelBox = await manager.locator('.recent .check-reveal').elementHandle();
+  await manager.getByRole('button', { name: /sync.recovery/ }).click();
+  await manager.getByText(/Attempt 2 ·/).waitFor();
+  await manager.getByRole('button', { name: /core.notes/ }).click();
+  await manager.getByRole('button', { name: /fixture.fail/ }).click();
+  await manager.getByText('Fixture failed as requested').waitFor();
+  assert.ok(await panelBox.evaluate((el) => el.isConnected), 'Switching checks removed the shared panel');
+  await panelBox.dispose();
   await manager.locator('nav').getByRole('button', { name: 'Activity', exact: true }).click();
   await manager.locator('.run-card.expanded .lane').first().waitFor();
   assert.equal(await manager.locator('.lane-chart button').count(), 5);
@@ -243,6 +342,25 @@ try {
   await manager.emulateMedia({ reducedMotion: 'no-preference' });
   await capture(manager, 'job-summary-light');
   await manager.keyboard.press('Escape');
+  await manager.locator('.job-detail').waitFor({ state: 'detached' });
+  await manager.locator('button.job').nth(5).click();
+  await manager.locator('.job-block.open .history').waitFor();
+  await manager.waitForFunction(
+    () => document.querySelectorAll('.lane-chart button').length === 1,
+    undefined,
+    {
+      polling: 50,
+    },
+  );
+  assert.deepEqual(await manager.evaluate(() => window.finishMotionCheck()), [
+    'activity',
+    'closing',
+    'recent',
+  ]);
+  await manager.emulateMedia({ reducedMotion: 'reduce' });
+  await manager.keyboard.press('Escape');
+  assert.equal(await manager.locator('.job-detail').count(), 0);
+  await manager.emulateMedia({ reducedMotion: 'no-preference' });
   await manager.getByRole('button', { name: /^Issues/ }).click();
   await manager.getByLabel('Search checks').fill('fixture');
   assert.equal(await manager.locator('button.job').count(), 1);
@@ -268,6 +386,36 @@ try {
   );
   await theme('dark');
   await capture(manager, 'settings-dark');
+  await manager.getByRole('button', { name: 'Save limits' }).click();
+  const feedback = manager.locator('.outcome[role="status"]');
+  await feedback.getByText('Limits saved').waitFor();
+  await capture(manager, 'notification-dark');
+  const insets = await feedback.evaluate((card) => {
+    const bounds = card.getBoundingClientRect();
+    return [bounds.top, innerWidth - bounds.right];
+  });
+  assert.deepEqual(insets, [22, 22], 'Notification hugs the top right');
+  await feedback.getByRole('button', { name: 'Dismiss Limits saved' }).click();
+  await feedback.waitFor({ state: 'detached' });
+  const display = (name, pressed) => manager.getByRole('button', { name, exact: true, pressed });
+  await display('Hybrid', true).waitFor();
+  await display('Status line', false).click();
+  await display('Status line', true).waitFor();
+  // Discard the renderer and read the saved device setting on a fresh Overview.
+  await manager.reload();
+  audited.delete(manager);
+  await recent.locator('.steps').first().waitFor();
+  assert.equal(await recent.locator('.steps').count(), 4);
+  assert.equal(await recent.locator('.bars,.branch').count(), 0);
+  await capture(manager, 'all-status-lines');
+  await manager.locator('nav').getByRole('button', { name: 'Settings' }).click();
+  await display('Status line', true).waitFor();
+  await display('Hybrid', false).click();
+  await display('Hybrid', true).waitFor();
+  await manager.locator('nav').getByRole('button', { name: 'Overview', exact: true }).click();
+  await recent.locator('.bars').waitFor();
+  await recent.locator('.branch').waitFor();
+  await manager.locator('nav').getByRole('button', { name: 'Settings' }).click();
   await manager.getByRole('button', { name: 'Remove project' }).click();
   const dialog = manager.getByRole('dialog', { name: 'Remove Project Atlas from Ziportal?' });
   await dialog.waitFor();
@@ -275,8 +423,14 @@ try {
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await theme('light');
   await manager.getByRole('button', { name: 'Overview', exact: true }).click();
-  await manager.getByLabel('Active project').selectOption(longProject.id);
+  const projects = manager.getByLabel('Active project');
+  await projects.click();
+  await manager.keyboard.press('d');
+  assert.equal(await outline(manager), 'solid');
+  await manager.keyboard.press('Enter');
   await manager.getByRole('heading', { name: longProject.name }).waitFor();
+  assert.equal(await projects.inputValue(), longProject.id);
+  assert.equal(await projects.locator('selectedcontent').textContent(), longProject.name);
   await application.evaluate(({ BrowserWindow }) => {
     for (const win of BrowserWindow.getAllWindows())
       if (!win.webContents.getURL().includes('panel=1')) win.webContents.setZoomFactor(1.25);

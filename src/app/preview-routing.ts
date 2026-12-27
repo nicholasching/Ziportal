@@ -25,6 +25,13 @@ export class PreviewRouting {
       case 'preview.take':
         return this.requests.take(projectId, workerId);
       case 'preview.receipt': {
+        if (args?.report)
+          this.portal.bridge.devices.record(
+            projectId,
+            workerId,
+            args.report,
+            this.portal.project(projectId).trusted,
+          );
         this.requests.finish(projectId, workerId, String(args?.id), args?.ok === true);
         return true;
       }
@@ -42,6 +49,13 @@ export class PreviewRouting {
         return target;
       }
       case 'preview.release': {
+        if (args?.report)
+          this.portal.bridge.devices.record(
+            projectId,
+            workerId,
+            args.report,
+            this.portal.project(projectId).trusted,
+          );
         const sessionId = String(args?.id);
         if (this.peers.get(workerId)?.get(sessionId) === projectId) this.release(workerId, sessionId);
         return true;

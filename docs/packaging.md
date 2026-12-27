@@ -50,6 +50,8 @@ The 0.1.2 Windows x64 NSIS installer was built on macOS. Its byte count and SHA-
 
 The installed Windows desktop ran the pinned Atlas test twice over Tailscale, including a run queued during a coordinator outage. It opened and closed sandbox previews from two Mac checkouts and applied a live JavaScript edit. The Windows CLI activated the verified offline copy and checked active-use protection in the [Atlas workflow](hardware-checks.md#run-atlas-on-the-windows-companion). The outage paused only Ziportal sharing. Both machines kept their network connections.
 
+Mac arm64 and Windows x64 desktops were also updated in place to 0.1.7. Both retained the existing pairing, source permissions and verified Atlas snapshot. The installed Windows app passed the pinned check on its first attempt. The Mac observed the picker reconnect without navigation, opened and stopped a Windows sandbox with one button, and saw confirmation inside that button. Both desktops showed the other computer in Devices and displayed Hybrid check cards.
+
 ## Command-line archive
 
 `npm run package:cli` stages the runtime using the lockfile, bundles its dependencies, verifies the target-specific binaries and installs the result into a disposable prefix in offline mode. It runs the restart demo against that installation. The archive requires Node and npm on the destination. It has no Electron dependency, post-install script or registry publication.
@@ -58,7 +60,7 @@ On an Apple silicon Mac with a user-owned npm prefix, install the local file fro
 
 ```sh
 npm run package:cli
-npm install --global --offline --ignore-scripts --no-fund --no-audit ./release/ziportal-0.1.2-cli-darwin-arm64.tgz
+npm install --global --offline --ignore-scripts --no-fund --no-audit ./release/ziportal-0.1.7-cli-darwin-arm64.tgz
 ziportal --version
 ```
 
@@ -67,7 +69,7 @@ For an Intel Mac use the corresponding x64 file. With a Node version manager the
 `npm run package:cli:windows` produces the Windows x64 CLI even on a Mac. A cross-build checks the archive's native dependencies but cannot execute the Windows program. In PowerShell on the target, use the following after verifying its checksum.
 
 ```powershell
-npm.cmd install --global --offline --ignore-scripts --no-fund --no-audit .\release\ziportal-0.1.2-cli-win32-x64.tgz
+npm.cmd install --global --offline --ignore-scripts --no-fund --no-audit .\release\ziportal-0.1.7-cli-win32-x64.tgz
 ziportal.cmd --version
 ```
 

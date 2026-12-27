@@ -72,7 +72,7 @@ Run these commands from the enrolled checkout or add `-p sample`. A result exits
 
 ## Pair a companion
 
-For a Mac and a Windows laptop, follow the [Windows installation and connection check](docs/hardware-checks.md#connect-a-windows-desktop-to-a-mac). It targets one specific desktop and verifies the result on the Mac.
+For a Mac and a Windows laptop, start with the [Windows installation and connection check](docs/hardware-checks.md#connect-a-windows-desktop-to-a-mac). To test the application itself, follow [Run Atlas on the Windows companion](docs/hardware-checks.md#run-atlas-on-the-windows-companion) for source access, a targeted test, sandbox previews and a verified offline copy.
 
 1. Put both devices on the same trusted private network. On the coordinator select the project, open **Devices** and choose **Use Tailscale**. Confirm the interface belongs to your tailnet. Keep loopback selected for a same-machine test.
 2. Decide which projects to share. A default grant allows built-in fixtures and reading project results. **Share source, checks and previews** also gives the paired device access to snapshots and the trusted task path. Create a single-use code and enter it with the coordinator address on the companion within five minutes.

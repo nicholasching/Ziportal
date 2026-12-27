@@ -638,7 +638,7 @@ function Overview({ s, run }: Screen) {
                   ? plan.failed + ' failed'
                   : plan.manualPending
                     ? 'Visual review required'
-                    : plan.pending + ' checks pending'))}{' '}
+                    : plan.pending + (plan.pending === 1 ? ' check pending' : ' checks pending')))}{' '}
             · {short(plan.snapshotId)}
           </span>
           {plan.manualPending && (

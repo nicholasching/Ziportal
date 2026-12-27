@@ -18,6 +18,46 @@ Check for a passed result from the selected worker with `windows`, `x64` and `de
 
 The Mac remembers the sharing address. The Windows app reconnects when reopened. Use **Devices → Revoke** on the Mac to withdraw that device's access, or **Stop sharing** to pause all connections.
 
+## Run Atlas on the Windows companion
+
+Use the bundled [Atlas example](../examples/README.md) and review its source, including the tests and their imports. These commands assume the CLI on both devices, the desktop apps running and a project named `Atlas`. Substitute the IDs returned by your own devices.
+
+1. On the Mac, compare `ziportal -p Atlas rules inventory` with [the sample policy](../examples/atlas-policy.json). If Atlas still uses the fixture policy, run `ziportal -p Atlas rules propose examples/atlas-policy.json` from this repository. Check the examples and the pinned `test` script before running `ziportal -p Atlas rules approve PROPOSAL_ID` and `ziportal project trust Atlas --revision REVISION`.
+2. Create a new pairing code for Atlas with **Share source, checks and previews** enabled. A fixture grant cannot run project scripts. If replacing an Atlas-only fixture pairing, disconnect the companion, pair again and revoke the old device entry on the Mac. Check for other projects before disconnecting a shared companion.
+3. On Windows, review `ziportal -p Atlas rules show` and trust that same revision with `ziportal project trust Atlas --revision REVISION`. To allow the Mac to request previews for Atlas, run `ziportal -p Atlas sessions --requests on`. Use `off` to withdraw permission.
+4. On the Mac, get the new device ID and the main source session ID. Inspect the plan before dispatch. Use the plan and job IDs returned by **the run** when checking results.
+
+```sh
+ziportal -p Atlas devices
+ziportal -p Atlas sessions
+ziportal -p Atlas plan --milestone full --target windows --arch x64 --desktop --device WORKER_ID
+ziportal -p Atlas plan --milestone full --target windows --arch x64 --desktop --device WORKER_ID --run
+ziportal -p Atlas result JOB_ID --wait 30
+ziportal -p Atlas inspect JOB_ID
+ziportal -p Atlas gate PLAN_ID
+```
+
+Confirm the installed Windows desktop ran `atlas.notes` for the intended snapshot. Publish only after the gate reports `verified: true`.
+
+```sh
+ziportal -p Atlas publish reviewed --plan PLAN_ID
+ziportal -p Atlas preview windows --device WORKER_ID --session SESSION_ID --profile sandbox
+ziportal -p Atlas preview-status OPEN_REQUEST_ID
+```
+
+When the request reports `done`, search for `books` on Windows. “Books for the cabin” should be the only match. Clear search and add a temporary sixth note. Stop the preview from the Mac and check the receipt.
+
+```sh
+ziportal -p Atlas preview windows --device WORKER_ID --session SESSION_ID --profile sandbox --stop
+ziportal -p Atlas preview-status STOP_REQUEST_ID
+```
+
+Reopening a sandbox should show the five starter notes. To try a live edit, register a disposable second checkout under **Settings → Preview sources**, explicitly select its session and change a heading in its renderer. Confirm the change appears without a manual refresh. Stop the sandbox and unregister the temporary source.
+
+On Windows, link a new empty [snapshot folder](storage.md) outside Git. Use **Sync verified**, then compare `ziportal -p Atlas snapshot` with the exact ID in the passed job. If no other work uses the coordinator, temporarily choose **Stop sharing** on the Mac. Run `npm.cmd test` and `npm.cmd run dev` in the synced folder. Open the printed loopback address, check the notebook and type `q` in the terminal to stop the server. Resume sharing on the Mac and verify the same companion reconnects. Snapshots carry source and starter notes. Personal notebook edits stay in the local browser profile.
+
+To check active-use protection, run `npm.cmd run dev` again while connected. In a second terminal run `ziportal -p Atlas --json sync`. It should ask you to close the running application. Stop Atlas with `q` and retry the sync. With the same publication and toolchain, `changedFiles`, `removedFiles` and `writtenBytes` should all be zero.
+
 ## Extended hardware checklist
 
 Use a disposable source and separate application data on each device. Do not run power, network or shutdown tests while another task depends on the machine. Keep all results private.

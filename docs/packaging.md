@@ -48,6 +48,8 @@ The complete macOS arm64 application passed the desktop checks and a two-compani
 
 The 0.1.2 Windows x64 NSIS installer was built on macOS. Its byte count and SHA-256 matched on a physical Windows laptop. The per-user installation succeeded, the installed executable reported the expected version and the first launch opened a responsive window. A second launch returned focus to the existing window and exited. See the [Windows connection and verification steps](hardware-checks.md) to test a specific desktop.
 
+The installed Windows desktop ran the pinned Atlas test twice over Tailscale, including a run queued during a coordinator outage. It opened and closed sandbox previews from two Mac checkouts and applied a live JavaScript edit. The Windows CLI activated the verified offline copy and checked active-use protection in the [Atlas workflow](hardware-checks.md#run-atlas-on-the-windows-companion). The outage paused only Ziportal sharing. Both machines kept their network connections.
+
 ## Command-line archive
 
 `npm run package:cli` stages the runtime using the lockfile, bundles its dependencies, verifies the target-specific binaries and installs the result into a disposable prefix in offline mode. It runs the restart demo against that installation. The archive requires Node and npm on the destination. It has no Electron dependency, post-install script or registry publication.

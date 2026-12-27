@@ -169,13 +169,15 @@ try {
   await script(peer).waitFor();
   assert.equal(await peer.getByText('node dev.js').count(), 0);
   await screenshot(peer, 'local-trust');
+  // The host is paused and the peer has yet to approve the script.
+  await go(host, 'Overview');
+  await button(host, 'Run checks').click();
+  await host.getByText(/^1 check pending ·/).waitFor();
   await button(peer, 'Trust revision 2').click();
   await button(peer, 'Trust revision 2').waitFor({ state: 'detached' });
   await go(peer, 'Devices');
   await peer.getByRole('switch', { name: 'Allow remote previews' }).click();
   await peer.locator('[role=switch][aria-checked=true]').waitFor();
-  await go(host, 'Overview');
-  await button(host, 'Run checks').click();
   await poll(host, () => host.getByText(/Plan verified/).isVisible(), 'an accepted peer check');
   const evidence = new Portal(join(root, 'host'));
   try {

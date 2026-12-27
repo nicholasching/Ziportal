@@ -303,6 +303,7 @@ try {
   await status.getByText('2 ahead', { exact: true }).waitFor();
   await status.getByText('1 behind', { exact: true }).waitFor();
   await status.getByRole('button', { name: 'github.com/example/atlas' }).waitFor();
+  assert.equal(await status.locator('.git-line .git-origin').count(), 1);
   await screenshot(host, 'paired-snapshots');
   await peer.keyboard.press('Escape');
   await poll(
@@ -314,6 +315,15 @@ try {
   await peer.emulateMedia({ colorScheme: 'dark' });
   await screenshot(peer, 'companion-snapshots-dark');
   await peer.emulateMedia({ colorScheme: 'light' });
+  // A matching tracking ref should take up no more vertical space than the branch itself.
+  git('update-ref', 'refs/remotes/origin/main', git('rev-parse', 'HEAD'));
+  const synced = status.locator('.git-line .in-sync[title*="origin/main"]');
+  await poll(host, () => synced.isVisible(), 'inline upstream status');
+  assert.equal(await status.locator('.comparison').count(), 0);
+  const branchBox = await status.locator('.git-line .repo-label').boundingBox();
+  const syncBox = await synced.boundingBox();
+  assert.ok(Math.abs(branchBox.y - syncBox.y) < 3, 'sync state shares the branch row');
+  git('update-ref', 'refs/remotes/origin/main', upstream);
   await go(host, 'Overview');
   await host.getByLabel('Source session').selectOption({ label: 'Main checkout' });
   await host.getByLabel('Open on').selectOption({ label: 'Test companion' });

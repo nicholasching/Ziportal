@@ -46,7 +46,7 @@ export function RepoLabel({ git }: { git?: GitStatus }) {
 function Comparison({ git }: { git: Repo }) {
   const { ahead, behind, upstream, branch } = git;
   if (!upstream || ahead === undefined || behind === undefined) return null;
-  if (!ahead && !behind) return <small>In sync with {upstream}</small>;
+  if (!ahead && !behind) return null;
   return (
     <div className="comparison" title="Compared with locally stored Git refs">
       <svg viewBox="0 0 140 54" aria-hidden="true">
@@ -77,7 +77,19 @@ function Comparison({ git }: { git: Repo }) {
   );
 }
 
-function Source({ git, open }: { git: Repo; open?: () => void }) {
+function Tracking({ git }: { git: Repo }) {
+  if (!git.upstream) return git.detached ? null : <span>No upstream</span>;
+  if (git.ahead === undefined || git.behind === undefined)
+    return <span title={git.upstream}>Tracking ref unavailable</span>;
+  if (git.ahead || git.behind) return null;
+  return (
+    <span className="in-sync" title={'In sync with ' + git.upstream + ' · Local tracking ref'}>
+      In sync<span className="sr-only"> with {git.upstream}</span>
+    </span>
+  );
+}
+
+function Source({ git, showRemote, open }: { git: Repo; showRemote: boolean; open?: () => void }) {
   const counts = [
     [git.conflicts, 'conflicted'],
     [git.staged, 'staged'],
@@ -86,8 +98,9 @@ function Source({ git, open }: { git: Repo; open?: () => void }) {
   ] as const;
   return (
     <div className="git-details">
-      <div className="git-line">
+      <div className="git-line" role="group" aria-label="Git status from local tracking refs">
         <RepoLabel git={git} />
+        {!showRemote && git.remote && <span className="sr-only">Repository {git.remote}</span>}
         {git.commit && (
           <code>
             <GitCommitHorizontal />
@@ -107,22 +120,21 @@ function Source({ git, open }: { git: Repo; open?: () => void }) {
         ) : (
           <span className="good">Clean</span>
         )}
+        <Tracking git={git} />
+        {showRemote && git.remote && (
+          <span className="git-origin">
+            {git.github && open ? (
+              <button className="text" title={'Open ' + git.remote} aria-label={git.remote} onClick={open}>
+                <span>{git.github}</span>
+                <ArrowUpRight aria-hidden="true" />
+              </button>
+            ) : (
+              <span title={git.remote}>{git.remote}</span>
+            )}
+          </span>
+        )}
       </div>
       <Comparison git={git} />
-      {git.remote && (
-        <div className="git-origin">
-          {git.github && open ? (
-            <button className="text" title="Open repository on GitHub" onClick={open}>
-              <span>{git.remote}</span>
-              <ArrowUpRight />
-            </button>
-          ) : (
-            <small>{git.remote}</small>
-          )}
-        </div>
-      )}
-      {git.upstream && git.ahead === undefined && <small>{git.upstream} · Tracking ref unavailable</small>}
-      {!git.upstream && !git.detached && <small>No upstream configured</small>}
     </div>
   );
 }
@@ -159,6 +171,11 @@ export function ProjectStatus({ s, run }: { s: ViewState; run: (action: Action) 
   } else if (s.projectPaired && s.shared) {
     devices.push({ name: hostName(s), coordinator: true, online: s.connected, workspace: s.host?.workspace });
   }
+  // The local checkout comes first so a common origin keeps its trusted local link.
+  const repositories = devices.flatMap(({ workspace }) =>
+    workspace?.git.state === 'git' ? [workspace.git] : [],
+  );
+  const sharedRemote = repositories.every((repo) => repo.remote === repositories[0].remote);
   const published = (p.authority ? s.workspace : s.host?.workspace)?.published;
   const canLink = !p.authority && !p.checkout && s.projectPaired && s.shared;
   if (devices.length === 1 && !canLink && s.workspace?.git.state === 'not-git') return null;
@@ -200,7 +217,11 @@ export function ProjectStatus({ s, run }: { s: ViewState; run: (action: Action) 
               <CopyState device={device} published={published} />
             </div>
             {git?.state === 'git' && (
-              <Source git={git} open={device.local ? () => run({ kind: 'open-github' }) : undefined} />
+              <Source
+                git={git}
+                showRemote={!sharedRemote || git === repositories[0]}
+                open={device.local ? () => run({ kind: 'open-github' }) : undefined}
+              />
             )}
           </div>
         );
@@ -216,9 +237,6 @@ export function ProjectStatus({ s, run }: { s: ViewState; run: (action: Action) 
             Link checkout
           </button>
         </div>
-      )}
-      {devices.some((d) => d.workspace?.git.state === 'git') && (
-        <small className="source-row">Git compares local tracking refs. No automatic fetch.</small>
       )}
     </section>
   );

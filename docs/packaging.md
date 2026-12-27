@@ -54,7 +54,7 @@ On an Apple silicon Mac with a user-owned npm prefix, install the local file fro
 
 ```sh
 npm run package:cli
-npm install --global --offline --ignore-scripts --no-fund --no-audit ./release/ziportal-0.1.1-cli-darwin-arm64.tgz
+npm install --global --offline --ignore-scripts --no-fund --no-audit ./release/ziportal-0.1.2-cli-darwin-arm64.tgz
 ziportal --version
 ```
 
@@ -63,7 +63,7 @@ For an Intel Mac use the corresponding x64 file. With a Node version manager the
 `npm run package:cli:windows` produces the Windows x64 CLI even on a Mac. A cross-build checks the archive's native dependencies but cannot execute the Windows program. In PowerShell on the target, use the following after verifying its checksum.
 
 ```powershell
-npm.cmd install --global --offline --ignore-scripts --no-fund --no-audit .\release\ziportal-0.1.1-cli-win32-x64.tgz
+npm.cmd install --global --offline --ignore-scripts --no-fund --no-audit .\release\ziportal-0.1.2-cli-win32-x64.tgz
 ziportal.cmd --version
 ```
 
@@ -74,6 +74,7 @@ After building the project, the same desktop tests can launch the packaged execu
 ```sh
 export ZIPORTAL_EXECUTABLE="$PWD/release/mac-arm64/Ziportal.app/Contents/MacOS/Ziportal"
 node scripts/check-desktop.mjs
+node scripts/check-lifecycle.mjs
 node scripts/check-pairing.mjs
 unset ZIPORTAL_EXECUTABLE
 ```
@@ -85,6 +86,8 @@ $env:ZIPORTAL_EXECUTABLE = (Resolve-Path .\release\win-unpacked\Ziportal.exe).Pa
 try {
   node scripts/check-desktop.mjs
   if ($LASTEXITCODE -ne 0) { throw "Desktop checks failed" }
+  node scripts/check-lifecycle.mjs
+  if ($LASTEXITCODE -ne 0) { throw "Desktop lifecycle checks failed" }
   node scripts/check-pairing.mjs
   if ($LASTEXITCODE -ne 0) { throw "Pairing checks failed" }
 } finally {

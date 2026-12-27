@@ -15,15 +15,27 @@ app.setPath('userData', userData);
 app.setName('Ziportal');
 const renderer = join(app.getAppPath(), 'dist', 'ui', 'index.html');
 const icon = join(app.getAppPath(), 'assets', 'icon.png');
+type Surface = 'manager' | 'panel';
+const windows: Partial<Record<Surface, { window: BrowserWindow; loaded: Promise<void> }>> = {};
 let tray: Tray;
-let panel: BrowserWindow;
-let manager: BrowserWindow;
 let controller: Controller;
-let quitting = false;
+let starting: Promise<void>;
+let ready = false;
 let closing = false;
+let openOnReady = !hidden && !process.argv.includes('--tray');
+let reopenAfterQuit = false;
 let contentHeight = 486;
 
-function createWindow(compact: boolean) {
+function live(window: BrowserWindow | undefined): window is BrowserWindow {
+  return !!window && !window.isDestroyed() && !window.webContents.isDestroyed();
+}
+
+// A native window can disappear independently of the tray or its sibling.
+// Cache the load as well, so simultaneous reopen requests share one renderer.
+function windowFor(name: Surface) {
+  const existing = windows[name];
+  if (existing && live(existing.window)) return existing;
+  const compact = name === 'panel';
   const window = new BrowserWindow({
     show: false,
     width: compact ? 374 : 1040,
@@ -53,19 +65,44 @@ function createWindow(compact: boolean) {
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event) => event.preventDefault());
   window.on('close', (event) => {
-    if (!quitting) {
-      event.preventDefault();
-      window.hide();
-    }
+    if (closing) return;
+    event.preventDefault();
+    window.hide();
+  });
+  window.once('closed', () => {
+    if (windows[name]?.window === window) delete windows[name];
+  });
+  window.webContents.on('render-process-gone', () => {
+    if (!closing && !window.isDestroyed()) window.destroy();
   });
   if (compact)
     window.on('blur', () => {
-      if (!hidden && !quitting) window.hide();
+      if (!hidden && !closing && live(window)) window.hide();
     });
-  return window;
+  const loaded = window.loadFile(renderer, compact ? { query: { panel: '1' } } : {}).catch((error) => {
+    if (!closing && live(window)) throw error;
+  });
+  windows[name] = { window, loaded };
+  return windows[name];
 }
 
-function fitPanel() {
+function present(name: Surface, show: (window: BrowserWindow) => void) {
+  if (closing || !ready) return;
+  const { window, loaded } = windowFor(name);
+  void loaded
+    .then(() => {
+      if (!closing && live(window)) show(window);
+    })
+    .catch(fail);
+}
+
+function closePanel() {
+  const panel = windows.panel?.window;
+  if (!closing && live(panel)) panel.hide();
+}
+
+function fitPanel(panel: BrowserWindow) {
+  if (closing || tray.isDestroyed()) return;
   const iconBounds = tray.getBounds();
   const cursor = screen.getCursorScreenPoint();
   const anchor: Rectangle =
@@ -76,35 +113,36 @@ function fitPanel() {
 }
 
 function quick() {
-  if (panel.isVisible()) {
-    panel.hide();
-    return;
-  }
-  fitPanel();
-  panel.show();
-  panel.focus();
+  present('panel', (panel) => {
+    if (panel.isVisible()) return panel.hide();
+    fitPanel(panel);
+    panel.show();
+    panel.focus();
+  });
 }
 
 function manage(page: Page = 'overview') {
-  panel.hide();
-  manager.webContents.send('page', page);
-  if (hidden) return;
-  if (manager.isMinimized()) manager.restore();
-  manager.show();
-  manager.focus();
+  closePanel();
+  present('manager', (manager) => {
+    manager.webContents.send('page', page);
+    if (hidden) return;
+    if (manager.isMinimized()) manager.restore();
+    manager.show();
+    manager.focus();
+  });
 }
 
 async function launch() {
   if (darwin) app.dock?.hide();
-  controller = new Controller(
-    { manage, closePanel: () => panel.hide(), quit: () => setImmediate(() => app.quit()) },
-    hidden,
-  );
-  await controller.start();
-  manager = createWindow(false);
-  panel = createWindow(true);
+  controller = new Controller({ manage, closePanel, quit: () => setImmediate(() => app.quit()) }, hidden);
+  starting = controller.start();
+  await starting;
+  if (closing) return;
   ipcMain.on('ziportal:fit', (event, height: unknown) => {
+    const panel = windows.panel?.window;
     if (
+      closing ||
+      !live(panel) ||
       event.sender !== panel.webContents ||
       event.senderFrame !== event.sender.mainFrame ||
       typeof height !== 'number' ||
@@ -113,12 +151,15 @@ async function launch() {
     )
       return;
     contentHeight = Math.min(2000, height);
-    fitPanel();
+    fitPanel(panel);
   });
   ipcMain.handle('ziportal', async (event, action: Action, projectId?: string) => {
+    if (closing || event.sender.isDestroyed()) throw new Error('Ziportal is closing.');
     const owner = BrowserWindow.fromWebContents(event.sender);
     if (
-      (owner !== manager && owner !== panel) ||
+      !owner ||
+      !live(owner) ||
+      (owner !== windows.manager?.window && owner !== windows.panel?.window) ||
       event.senderFrame !== event.sender.mainFrame ||
       event.senderFrame.url.split('?')[0] !== pathToFileURL(renderer).href
     )
@@ -132,7 +173,8 @@ async function launch() {
   tray = new Tray(darwin ? image : image.resize({ width: 32, height: 32 }));
   tray.setToolTip('Ziportal');
   tray.on('click', quick);
-  tray.on('right-click', () =>
+  tray.on('right-click', () => {
+    if (closing || tray.isDestroyed()) return;
     tray.popUpContextMenu(
       Menu.buildFromTemplate([
         { label: 'Open Ziportal', click: () => manage() },
@@ -140,8 +182,8 @@ async function launch() {
         { type: 'separator' },
         { role: 'quit' },
       ]),
-    ),
-  );
+    );
+  });
   const edit: Electron.MenuItemConstructorOptions = { role: 'editMenu' };
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
@@ -151,31 +193,55 @@ async function launch() {
       { role: 'windowMenu' },
     ]),
   );
-  await Promise.all([manager.loadFile(renderer), panel.loadFile(renderer, { query: { panel: '1' } })]);
-  if (!hidden && !process.argv.includes('--tray')) manage();
-  app.on('activate', () => manage());
-  app.on('second-instance', () => manage());
+  await Promise.all([windowFor('manager').loaded, windowFor('panel').loaded]);
+  if (closing) return;
+  ready = true;
+  if (openOnReady) manage();
+}
+
+function fail(error: unknown) {
+  console.error(error);
+  void shutdown(1);
+}
+
+async function shutdown(code = 0) {
+  if (closing) return;
+  closing = true;
+  try {
+    // Don't race listener startup or let a second quit close the controller twice.
+    await starting?.catch(() => {});
+    await controller?.close();
+  } catch (error) {
+    console.error(error);
+    code = 1;
+  } finally {
+    try {
+      if (tray && !tray.isDestroyed()) tray.destroy();
+      // Reopen the installed app normally, without forwarding another process's arguments.
+      if (reopenAfterQuit && code === 0) app.relaunch({ args: app.isPackaged ? [] : [app.getAppPath()] });
+      app.releaseSingleInstanceLock();
+    } finally {
+      // Cleanup is complete. Do not re-enter the preventable window-close sequence.
+      app.exit(code);
+    }
+  }
 }
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('window-all-closed', () => {});
-  app.on('before-quit', (event) => {
-    if (quitting || !controller) return;
-    event.preventDefault();
-    if (closing) return;
-    closing = true;
-    void controller.close().finally(() => {
-      quitting = true;
-      tray?.destroy();
-      app.quit();
-    });
+  app.on('second-instance', () => {
+    if (closing) reopenAfterQuit = true;
+    else if (!ready) openOnReady = true;
+    else manage();
   });
-  app
-    .whenReady()
-    .then(launch)
-    .catch((error) => {
-      console.error(error);
-      app.exit(1);
-    });
+  app.on('activate', () => {
+    if (ready && !closing) manage();
+  });
+  app.on('before-quit', (event) => {
+    if (!controller) return;
+    event.preventDefault();
+    void shutdown();
+  });
+  app.whenReady().then(launch).catch(fail);
 }

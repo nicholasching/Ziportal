@@ -1464,7 +1464,7 @@ function App() {
     }
     try {
       const reply = await api.invoke(action, view?.project?.id);
-      if (seq !== version.current) return;
+      if (!reply || seq !== version.current) return;
       const changed = last.current?.project?.id !== reply.state.project?.id;
       const redundant = compact && (action.kind === 'configure' || action.kind === 'preview');
       const update =

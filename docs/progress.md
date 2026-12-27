@@ -1,6 +1,10 @@
 # Development status
 
-Ziportal 0.1.1 is a local development build. The generic application, CLI and sample project work together. Packaging and hardware validation are separate. [The setup guide](../README.md) starts with a disposable project.
+Ziportal 0.1.2 is a local development build. The generic application, CLI and sample project work together. Packaging and hardware validation are separate. [The setup guide](../README.md) starts with a disposable project.
+
+## Changes in 0.1.2
+
+Opening Ziportal again can recover a missing management window or quick panel. Quit drains pending operations and releases the single-instance lock after cleanup. A launch request from a second process during shutdown schedules one fresh launch. The desktop lifecycle test destroys windows, repeats open requests, uses the real Quit control and starts a fresh process with the same temporary profile.
 
 ## Changes in 0.1.1
 
@@ -41,6 +45,6 @@ npm run measure:history
 npm audit
 ```
 
-The full command runs the Node tests, the restart demonstration, the preview shell check, Atlas interactions, desktop appearance and accessibility checks, and the two-companion workflow. The standard Node 24 and Node 26 runs both passed the Node suite. The optional `npm run test:codex-proxy` additionally requires a compatible local CLI on macOS. It uses a synthetic control socket. Normal automated tests use no real Codex sessions or physical remote workers.
+The full command runs the Node tests, the restart demonstration, the preview shell check, Atlas interactions, desktop lifecycle, appearance and accessibility checks, and the two-companion workflow. The standard Node 24 and Node 26 runs both passed the Node suite. The optional `npm run test:codex-proxy` additionally requires a compatible local CLI on macOS. It uses a synthetic control socket. Normal automated tests use no real Codex sessions or physical remote workers.
 
 See [packaging](packaging.md) to build and verify local archives. See [the hardware checklist](hardware-checks.md) before relying on a new device. Keep screenshots, local logs, invitations, host IDs, addresses, device names and delivery receipts outside the repository. Documentation images use synthetic examples.

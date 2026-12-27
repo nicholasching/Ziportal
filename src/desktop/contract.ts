@@ -131,7 +131,10 @@ export interface Reply {
 declare global {
   interface Window {
     ziportal: {
-      invoke(action: Action, projectId?: string): Promise<Reply>;
+      invoke<T extends Action>(
+        action: T,
+        projectId?: string,
+      ): Promise<'quit' extends T['kind'] ? Reply | undefined : Reply>;
       fitPanel(height: number): void;
       listen(fn: (page: Page) => void): () => void;
     };

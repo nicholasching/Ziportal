@@ -55,6 +55,7 @@ export class Controller {
   private error?: string;
   private online = false;
   private closing = false;
+  private inFlight = new Set<Promise<Reply | undefined>>();
   private remoteAt = 0;
   private sent = new Map<
     string,
@@ -303,7 +304,18 @@ export class Controller {
     };
   }
 
-  async act(action: Action, expectedProject?: string): Promise<Reply> {
+  async act(action: Action, expectedProject?: string): Promise<Reply | undefined> {
+    if (this.closing) throw new Error('Ziportal is closing.');
+    const task = this.perform(action, expectedProject);
+    this.inFlight.add(task);
+    try {
+      return await task;
+    } finally {
+      this.inFlight.delete(task);
+    }
+  }
+
+  private async perform(action: Action, expectedProject?: string): Promise<Reply | undefined> {
     const { portal } = this;
     const { state, policy, queue } = portal;
     const selected = this.selected();
@@ -344,7 +356,7 @@ export class Controller {
         break;
       case 'quit':
         this.windows.quit();
-        break;
+        return;
       case 'add': {
         const path = await folder('Choose a project checkout');
         if (path) {
@@ -594,10 +606,11 @@ export class Controller {
   async close() {
     this.closing = true;
     clearTimeout(this.timer);
-    await this.cycle;
-    this.previews.close();
+    // Stop claiming work immediately. Already admitted IPC and background
+    // operations may still need the database after their next await.
     this.companion.interrupt();
-    await this.companion.close();
+    await Promise.all([this.companion.close(), this.cycle, Promise.allSettled(this.inFlight)]);
+    this.previews.close();
     this.power.close();
     await this.coordinator?.close();
     await this.routing.close();

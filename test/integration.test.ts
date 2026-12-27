@@ -132,6 +132,34 @@ test('a pinned project check survives restart, runs on the selected peer, and pu
   assert.equal(readFileSync(join(destination, 'renderer', 'app.js'), 'utf8'), original);
 });
 
+test('command review requires source access and filters proposals, unrelated scripts and changed bodies', async (t) => {
+  const { host, id, client, source, recipe } = scenario(t);
+  const proposed = host.policy.propose(id, recipe);
+  assert.deepEqual(await host.bridge.reviewCommands(id, 2, proposed.id), { test: 'node --test' });
+  await assert.rejects(host.bridge.reviewCommands(id, 1), /current revision/);
+  await assert.rejects(host.bridge.reviewCommands(id, 2, 'unknown'), /current proposal/);
+  const server = await host.serve();
+  t.after(server.close);
+  await client.pair(server.url, host.invite([id], false).code, 'Fixture companion');
+  await assert.rejects(client.bridge.reviewCommands(id, 2), /does not grant/);
+  await assert.rejects(client.remote().request(id, 'review-commands', { version: 2 }));
+  client.disconnect();
+  await client.pair(server.url, host.invite([id], true).code, 'Trusted source companion');
+  assert.equal(client.project(id).trusted, false);
+  await assert.rejects(client.bridge.reviewCommands(id, 2, proposed.id), /does not grant/);
+  const before = client.state.db.prepare('SELECT total_changes() AS n').get()!.n;
+  assert.deepEqual(await client.bridge.reviewCommands(id, 2), { test: 'node --test' });
+  assert.equal(client.state.db.prepare('SELECT total_changes() AS n').get()!.n, before);
+  assert.equal(client.project(id).trusted, false);
+  const pkg = JSON.parse(readFileSync(join(source, 'package.json'), 'utf8'));
+  pkg.scripts.test = 'node --version';
+  writeFileSync(join(source, 'package.json'), JSON.stringify(pkg));
+  assert.deepEqual(await host.bridge.reviewCommands(id, 2, proposed.id), {});
+  assert.deepEqual(await client.bridge.reviewCommands(id, 2), {});
+  host.queue.revoke(client.credentials()!.workerId);
+  await assert.rejects(client.bridge.reviewCommands(id, 2), /authorization/);
+});
+
 test('the timeline derives progress and retry positions from scoped jobs and attempts', async (t) => {
   const { id, host } = scenario(t);
   const a = host.submit(id, 'fixture.fail', { platform: 'any' });
@@ -220,6 +248,34 @@ test('CLI and desktop share explicit session choices and relinking retires the o
   await client.bridge.refresh();
   assert.equal(client.selectedSession(id)?.id, next.selectedSession(id)?.id);
   assert.equal(client.selectedSession(id, extra.id), undefined);
+});
+
+test('a limited activity window leaves out-of-view checks, evidence and notices intact', async (t) => {
+  const { host, id, restart } = scenario(t);
+  const old = host.plan(id, { reserve: true });
+  assert.equal(old.jobs.length, 1);
+  for (let i = 0; i < 205; i++)
+    host.queue.submit({
+      projectId: id,
+      snapshotId: old.plan.snapshotId,
+      target: { platform: 'windows', workerId: 'disconnected' },
+      checkId: 'fixture.pass',
+    });
+  const current = restart();
+  assert.equal(current.delivery.pendingLocal(id).length, 0);
+  assert.equal(await current.worker(current.local(), resources).tick(), 'accepted');
+  const visible = current.reconcile(id, 200);
+  assert.equal(visible.length, 200);
+  assert.ok(visible.every((job) => job.status === 'pending'));
+  assert.equal(current.gateStatus(id, old.plan.id, visible).verified, true);
+  const [notice] = current.delivery.pendingLocal(id);
+  assert.equal(notice.ref, old.plan.id);
+  assert.deepEqual(current.delivery.pendingLocal('elsewhere'), []);
+  assert.equal(current.delivery.update(id, notice.id, 'seen'), true);
+  assert.deepEqual(current.reconcile(id, 0), []);
+  assert.deepEqual(current.delivery.pendingLocal(id), []);
+  assert.equal(current.reconcile(id).length, 206);
+  assert.equal(current.gate(id, old.plan.id).verified, true);
 });
 
 test('a reserved plan survives restart without jobs and an exhausted plan offers a fresh verification', async (t) => {

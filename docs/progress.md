@@ -33,6 +33,7 @@ npm run format:check
 npm run check
 npm run test:all
 npm run measure:storage
+npm run measure:history
 npm audit
 ```
 

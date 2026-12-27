@@ -43,6 +43,7 @@ import type { PreviewProfile } from '../storage/types.js';
 import { MiniCard, newOutcome, actionUpdate, type Update } from './cards.js';
 import { Branch, Steps, Mosaic } from './glyphs.js';
 import { Checks, ActivityPage } from './tracking.js';
+import { ScriptReview } from './script-review.js';
 import mark from '../../assets/mark.svg';
 import './style.css';
 
@@ -1049,6 +1050,7 @@ function Snapshots({ s, run }: Screen) {
 
 function Rules({ s, run }: Screen) {
   const [editing, setEditing] = useState(false);
+  const [access, setAccess] = useState(false);
   const [value, setValue] = useState('');
   const [invalid, setInvalid] = useState('');
   const [pin, setPin] = useState(s.project?.scripts.includes('test') ? 'test' : '');
@@ -1075,15 +1077,18 @@ function Rules({ s, run }: Screen) {
           </button>
         )}
       </div>
-      {!s.project.trusted && (
+      {!s.project.trusted && s.shared && (
         <section className="card form">
           <div className="heading">
             <ShieldCheck />
             Review local access
           </div>
           <p>Trust only sources you control. A trusted recipe can run project code on this device.</p>
-          {s.rules.smoke && <p>Sync will also run {s.rules.smoke} on staged source before activation.</p>}
-          <pre>{JSON.stringify(s.rules.suites, null, 2)}</pre>
+          <ScriptReview s={s} recipe={s.rules} />
+          <details>
+            <summary>Review all checks and resource limits</summary>
+            <pre>{JSON.stringify(s.rules.suites, null, 2)}</pre>
+          </details>
           <button
             className="primary"
             onClick={() => run({ kind: 'trust', projectId: s.project!.id, version: s.project!.version })}
@@ -1158,15 +1163,7 @@ function Rules({ s, run }: Screen) {
             <GitBranch />
             Proposed revision {p.baseVersion + 1}
           </div>
-          {p.recipe.suites
-            .filter((c) => c.script)
-            .map((c) => (
-              <div className="review-script" key={c.id}>
-                <code>npm run {c.script}</code>
-                <span>{c.id === p.recipe.smoke ? 'Checks and sync' : 'Checks'}</span>
-                <small>SHA-256 · {c.scriptDigest}</small>
-              </div>
-            ))}
+          <ScriptReview s={s} recipe={p.recipe} proposalId={p.id} />
           <div className="comparison headings">
             <b>Example</b>
             <b>Current checks</b>
@@ -1264,6 +1261,33 @@ function Rules({ s, run }: Screen) {
           </div>
         ))}
       </section>
+      {s.shared && s.project.trusted && (
+        <details
+          key={s.project.version}
+          className="card access-review"
+          onToggle={(event) => setAccess(event.currentTarget.open)}
+        >
+          <summary>Trusted on this device · Revision {s.project.version}</summary>
+          {access && (
+            <div className="form">
+              <ScriptReview s={s} recipe={s.rules} />
+              <div className="buttons">
+                <Confirm
+                  label="Remove trust"
+                  title="Remove trust on this device?"
+                  danger
+                  onConfirm={() =>
+                    run({ kind: 'distrust', projectId: s.project!.id, version: s.project!.version })
+                  }
+                >
+                  Previews for {s.project.name} will close. New project scripts, previews and syncs will
+                  require approval again. Running checks can finish. Pairings and files stay in place.
+                </Confirm>
+              </div>
+            </div>
+          )}
+        </details>
+      )}
     </>
   );
 }

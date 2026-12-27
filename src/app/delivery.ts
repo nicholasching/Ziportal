@@ -42,6 +42,9 @@ export class Delivery {
       id TEXT PRIMARY KEY, project TEXT NOT NULL, ref TEXT NOT NULL,
       host TEXT NOT NULL, thread TEXT NOT NULL, data TEXT NOT NULL,
       UNIQUE (project, ref, host, thread)
+    );
+    CREATE INDEX IF NOT EXISTS zp_notice_state ON zp_notices(
+      project, json_extract(data,'$.status'), json_extract(data,'$.seen')
     )`);
   }
 
@@ -76,6 +79,28 @@ export class Delivery {
       .map((r) => JSON.parse(String(r.data)));
   }
 
+  private notice(project: string, id: string): Notice | undefined {
+    const row = this.state.db
+      .prepare('SELECT data FROM zp_notices WHERE project=? AND id=?')
+      .get(project, id);
+    return row && JSON.parse(String(row.data));
+  }
+
+  private matching(project: string, statuses: DeliveryStatus[], unseen = false): Notice[] {
+    return this.state.db
+      .prepare(
+        `SELECT data FROM zp_notices WHERE project=?
+        AND json_extract(data,'$.status') IN (SELECT value FROM json_each(?))
+        ${unseen ? "AND json_extract(data,'$.seen')=0" : ''} ORDER BY rowid DESC`,
+      )
+      .all(project, JSON.stringify(statuses))
+      .map((row) => JSON.parse(String(row.data)));
+  }
+
+  pendingLocal(project: string) {
+    return this.matching(project, ['local', 'uncertain'], true);
+  }
+
   private change(
     project: string,
     id: string,
@@ -84,11 +109,8 @@ export class Delivery {
     patch: Partial<Notice> = {},
   ) {
     return atomic(this.state.db, () => {
-      const row = this.state.db
-        .prepare('SELECT data FROM zp_notices WHERE project=? AND id=?')
-        .get(project, id);
-      if (!row) return false;
-      const notice: Notice = JSON.parse(String(row.data));
+      const notice = this.notice(project, id);
+      if (!notice) return false;
       if (!from.includes(notice.status) || (patch.seen && notice.seen && status === notice.status))
         return false;
       this.state.db
@@ -98,15 +120,16 @@ export class Delivery {
     });
   }
 
-  reconcile(project: string, jobs: Job[], currentVersion: number) {
-    const byId = new Map(jobs.map((j) => [j.id, j]));
-    for (const n of this.list(project)) {
+  reconcile(project: string, jobs: Job[] | ((id: string) => Job | undefined), currentVersion: number) {
+    const source = typeof jobs === 'function' ? jobs : new Map(jobs.map((j) => [j.id, j]));
+    const lookup = typeof source === 'function' ? source : (id: string) => source.get(id);
+    for (const n of this.matching(project, ['sending', 'waiting', 'ready', 'deferred'])) {
       if (n.status === 'sending' && n.updatedAt < this.now() - 60000) {
         this.change(project, n.id, ['sending'], 'uncertain');
         continue;
       }
       if (!['waiting', 'ready', 'deferred'].includes(n.status)) continue;
-      const members = n.jobIds.map((id) => byId.get(id));
+      const members = n.jobIds.map(lookup);
       if (members.some((j) => j?.policyVersion && j.policyVersion !== currentVersion)) {
         this.change(project, n.id, [n.status], 'stale');
         continue;
@@ -126,7 +149,7 @@ export class Delivery {
   /** Reserve before invoking a non-idempotent external process. A crash can lose a notification,
    * but a restarted coordinator must never silently re-send it. */
   async flush(project: string, messenger: Messenger) {
-    for (const n of this.list(project)) {
+    for (const n of this.matching(project, ['ready', 'deferred'])) {
       if (n.status !== 'ready' && !(n.status === 'deferred' && n.updatedAt <= this.now() - 30000)) continue;
       const thread = n.origin.threadId;
       if (!thread || n.origin.hostId !== this.state.hostId) continue;
@@ -151,13 +174,8 @@ export class Delivery {
 
   consume(project: string, reference: string, origin: Origin) {
     atomic(this.state.db, () => {
-      for (const n of this.list(project)) {
-        if (
-          n.origin.hostId !== origin.hostId ||
-          n.origin.threadId !== origin.threadId ||
-          !['waiting', 'ready', 'deferred', 'local'].includes(n.status)
-        )
-          continue;
+      for (const n of this.matching(project, ['waiting', 'ready', 'deferred', 'local'])) {
+        if (n.origin.hostId !== origin.hostId || n.origin.threadId !== origin.threadId) continue;
         if (n.ref === reference && n.status !== 'waiting') {
           this.change(project, n.id, [n.status], 'consumed', { seen: true });
         } else if (n.grouped && n.jobIds.includes(reference)) {
@@ -170,7 +188,7 @@ export class Delivery {
   }
 
   mark(project: string, id: string, status: 'processed' | 'acknowledged' | 'seen', origin: Origin) {
-    const n = this.list(project).find((n) => n.id === id);
+    const n = this.notice(project, id);
     if (!n || n.origin.hostId !== origin.hostId || n.origin.hostId !== this.state.hostId) return false;
     if (status !== 'seen' && (!origin.threadId || origin.threadId !== n.origin.threadId)) return false;
     if (
@@ -183,7 +201,7 @@ export class Delivery {
 
   update(project: string, id: string, status: 'processed' | 'acknowledged' | 'seen') {
     if (status === 'seen') {
-      const n = this.list(project).find((n) => n.id === id);
+      const n = this.notice(project, id);
       return !!n && !n.seen && this.change(project, id, [n.status], n.status, { seen: true });
     }
     return this.change(project, id, status === 'processed' ? ['accepted'] : ['processed'], status, {

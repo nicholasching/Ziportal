@@ -6,7 +6,9 @@ A new registration authorizes the harmless built-in fixture only. Its success pr
 
 The companion replays the selection examples before accepting a new catalog. A stale revision, a conflicting update with the same version, or failing examples leave the active catalog, trust and folder choices intact. Keep development checkouts separate from replaceable snapshot folders. A combined rebind cannot swap the old folder roles.
 
-Calling `policy.distrust(project)` on a companion clears local approval while preserving the catalog and folder bindings. Restarting the companion and importing the same revision leave it untrusted. Review the current recipe and use `ziportal project trust <project> --revision <number>` to authorize it again.
+Open **Test rules** to review a proposal or accept a revision. The desktop shows the npm script body when its current text matches the pinned fingerprint. Expand **Script fingerprint** for the full digest. Only devices with source access can request command text from the coordinator, and only for the active revision. Proposals stay on the coordinator. Ziportal keeps script bodies out of the shared catalog and notice history. Project source can still contain the entire package manifest. A script may invoke other files, so review the source as well.
+
+To withdraw approval, use **Test rules → Trusted on this device → Remove trust** or `ziportal project distrust <project> --revision <number>`. This closes the project's previews, disables incoming preview requests for that project, and stops new script execution and syncs on that device. A script that has already started can finish. The pairing, local folders, other devices and other projects keep their settings. Built-in connection checks remain available. Review the current recipe and use `ziportal project trust <project> --revision <number>` to authorize it again. Incoming preview requests remain off until enabled separately.
 
 ## From a fixture to an approved script
 

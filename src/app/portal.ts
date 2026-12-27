@@ -50,7 +50,8 @@ export class Portal {
     db.exec(`CREATE TABLE IF NOT EXISTS zp_plan_jobs (
       project TEXT NOT NULL, plan TEXT NOT NULL, job TEXT NOT NULL,
       recorded INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(project, plan, job)
-    )`);
+    );
+    CREATE INDEX IF NOT EXISTS zp_plan_pending ON zp_plan_jobs(project) WHERE recorded=0`);
   }
 
   project(name?: string, cwd = process.cwd()): Project {
@@ -164,6 +165,16 @@ export class Portal {
     this.state.set('remote-preview.' + p.id, allow);
   }
 
+  /** Withdrawing execution trust is local. Keep the pairing, managed copy and other projects. */
+  removeTrust(project: string, version: number) {
+    return atomic(this.state.db, () => {
+      const p = this.project(project);
+      if (p.version !== version) throw new Error('Review the current revision before changing access.');
+      this.state.set('remote-preview.' + p.id, undefined);
+      return this.policy.distrust(p.id);
+    });
+  }
+
   capture(project: string, options?: CaptureOptions) {
     const p = this.project(project);
     if (!p.authority || !p.checkout) throw new Error('Capture requires a coordinator checkout.');
@@ -204,7 +215,7 @@ export class Portal {
     const p = this.project(project);
     const origin = this.origin(options);
     const manifest = this.capture(p.id, options.capture);
-    this.reconcile(p.id);
+    this.reconcile(p.id, 0);
     return atomic(this.state.db, () => {
       const plan = this.policy.plan(p.id, manifest, config);
       const jobs: Job[] = [];
@@ -229,22 +240,23 @@ export class Portal {
             .run(p.id, plan.id, job.id);
         }
         this.delivery.watch(p.id, jobs, origin, options.mode ?? 'local', plan.id);
-        this.reconcile(p.id);
+        this.reconcile(p.id, 0);
       }
       return { plan, jobs };
     });
   }
 
-  /** A crash between worker acceptance and gate credit is safe. Only accepted results qualify. */
-  reconcile(project: string) {
+  /** Limit the displayed history, never the evidence or deliveries being reconciled. */
+  reconcile(project: string, historyLimit?: number) {
     const p = this.project(project);
     const db = this.state.db;
-    const jobs = this.queue.list(p.id);
+    const jobs = this.queue.list(p.id, historyLimit);
+    const lookup = this.lookup(p.id, jobs);
     const outstanding = db
       .prepare('SELECT plan,job FROM zp_plan_jobs WHERE project=? AND recorded=0')
       .all(p.id);
     for (const row of outstanding) {
-      const job = jobs.find((j) => j.id === row.job);
+      const job = lookup(String(row.job));
       if (!job || job.status === 'running' || job.status === 'pending') continue;
       const result = this.queue.result(p.id, job.id);
       atomic(db, () => {
@@ -268,26 +280,34 @@ export class Portal {
         );
       });
     }
-    this.delivery.reconcile(p.id, jobs, p.version);
+    this.delivery.reconcile(p.id, lookup, p.version);
     return jobs;
+  }
+
+  private lookup(project: string, jobs: Job[]) {
+    const known = new Map(jobs.map((job) => [job.id, job]));
+    return (id: string) => {
+      const job = known.get(id) ?? this.queue.inspect(project, id);
+      if (job) known.set(id, job);
+      return job ?? undefined;
+    };
   }
 
   gate(project: string, planId: string) {
     const p = this.project(project);
-    const jobs = this.reconcile(p.id);
+    const jobs = this.reconcile(p.id, 0);
     return this.gateStatus(p.id, planId, jobs);
   }
 
-  /** The overview already reconciles these jobs. Avoid a second full history read. */
+  /** A plan may be older than the visible activity window. */
   gateStatus(projectId: string, planId: string, jobs: Job[]) {
     const gate = this.policy.gate(projectId, planId);
-    const members = new Set(
-      this.state.db
-        .prepare('SELECT job FROM zp_plan_jobs WHERE project=? AND plan=?')
-        .all(projectId, planId)
-        .map((row) => row.job),
-    );
-    const exhausted = jobs.filter((j) => j.status === 'exhausted' && members.has(j.id));
+    const lookup = this.lookup(projectId, jobs);
+    const exhausted = this.state.db
+      .prepare('SELECT job FROM zp_plan_jobs WHERE project=? AND plan=?')
+      .all(projectId, planId)
+      .map((row) => lookup(String(row.job)))
+      .filter((job): job is Job => job?.status === 'exhausted');
     if (exhausted.length) {
       gate.blocked.push(
         'Retry limit reached for ' +

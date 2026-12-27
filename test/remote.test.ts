@@ -11,6 +11,8 @@ import { Portal } from '../src/app/portal.js';
 import { Requests } from '../src/app/requests.js';
 import {
   fixture,
+  PROTOCOL_VERSION,
+  Queue,
   hostEnvironment,
   pair,
   remoteWorker,
@@ -137,6 +139,30 @@ test('paired CLI inspect and result preserve scope, exit status, waiting and ter
   const exhausted = a.queue.submit({ ...request, snapshotId: 'interrupted' });
   for (let i = 0; i < exhausted.maxAttempts; i++) await client.interrupt((await client.claim(desktop))!);
   assert.equal((await read(2, 'result', exhausted.id, '--wait', '15')).status, 'exhausted');
+});
+
+test('local trust withdrawal preserves pairing, scoped projects and approvals on the other device', async (t) => {
+  const { a, b, p, other, listen } = setup(t);
+  const server = await listen();
+  const pairing = await b.pair(server.url, a.invite([p.id, other.id], true).code, 'Companion');
+  b.policy.trust(p.id, p.version);
+  b.policy.trust(other.id, other.version);
+  b.allowPreviewRequests(p.id, true);
+  const withdraw = (revision: number, code: number) =>
+    command(b.state.home, code, 'project', 'distrust', p.id, '--revision', String(revision));
+  assert.match(await withdraw(p.version + 1, 1), /current revision/);
+  assert.ok(b.project(p.id).trusted);
+  assert.equal((await withdraw(p.version, 0)).trusted, false);
+  await b.bridge.maintain();
+  assert.equal(b.project(p.id).trusted, false);
+  assert.equal(b.state.get('remote-preview.' + p.id), undefined);
+  assert.equal(b.credentials()?.workerId, pairing.workerId);
+  assert.ok(b.project(other.id).trusted);
+  assert.ok(a.project(p.id).trusted);
+  assert.ok(
+    (await command(b.state.home, 0, 'project', 'trust', p.id, '--revision', String(p.version))).trusted,
+  );
+  assert.equal(b.state.get('remote-preview.' + p.id), undefined);
 });
 
 test('background catalog retry recovers initial pairing, stops a denied credential and permits a new grant', async (t) => {
@@ -481,4 +507,174 @@ test('a lost fixture acknowledgement and policy change survive coordinator resta
   } finally {
     if (listening) await server.close();
   }
+});
+
+test('conditional catalog and latest 200 jobs keep idle responses small and remain compatible with v1', async (t) => {
+  const { a, b, p, cleanup } = setup(t);
+  const sizes = { catalog: [] as number[], jobs: [] as number[] };
+  let legacy = false;
+  const server = await serve(a.queue, {
+    extension: (req) => {
+      const data = a.bridge.receive(legacy ? { ...req, body: undefined } : req);
+      if (req.path === 'jobs' || req.path === 'catalog') {
+        sizes[req.path].push(Buffer.byteLength(JSON.stringify({ version: PROTOCOL_VERSION, data })));
+      }
+      return data;
+    },
+  });
+  cleanup.push(server.close);
+  await b.pair(server.url, a.invite([p.id], true).code, 'Reader');
+  const first = a.queue.submit({
+    projectId: p.id,
+    snapshotId: 'first',
+    target: { platform: 'any' },
+    checkId: 'fixture.fail',
+  });
+  for (let i = 0; i < 200; i++) {
+    a.queue.submit({
+      projectId: p.id,
+      snapshotId: String(i).padStart(64, '0'),
+      checkId: 'fixture.pass',
+      target: { platform: 'windows', arch: 'x64' },
+      policyVersion: p.version,
+      origin: { hostId: 'private-origin' },
+      dedupeKey: 'private-key',
+    });
+  }
+  assert.equal(a.queue.list(p.id).length, 201);
+  assert.equal(a.queue.list(p.id, 0).length, 0);
+  assert.throws(() => a.queue.list(p.id, -1), /job limit/);
+  const latest = await b.bridge.jobs(p.id);
+  assert.equal(latest.length, 200);
+  assert.equal(latest[0].id, a.queue.list(p.id, 1)[0].id);
+  assert.ok(latest.every((row) => row.id !== first.id && !row.origin && !row.dedupeKey));
+  const restarted = new Portal(b.state.home);
+  const writes = () =>
+    [a, restarted].map((portal) => portal.state.db.prepare('SELECT total_changes() AS n').get()!.n);
+  try {
+    const before = writes();
+    await restarted.bridge.maintain();
+    assert.deepEqual(writes(), before);
+    assert.deepEqual(restarted.state.get('jobs.' + p.id), latest);
+    const [full, idle] = sizes.jobs;
+    assert.ok(full > 50_000 && idle < 128 && idle < full / 500);
+    assert.ok(sizes.catalog[1] < 128 && sizes.catalog[1] < sizes.catalog[0]);
+    t.diagnostic(
+      'JSON response bytes for 200 jobs ' +
+        full +
+        ' to ' +
+        idle +
+        ', catalog ' +
+        sizes.catalog[0] +
+        ' to ' +
+        sizes.catalog[1],
+    );
+    // A caller omitting the optional condition still gets an unwrapped array or catalog.
+    assert.deepEqual(await b.remote().request(p.id, 'jobs'), latest);
+    assert.equal((await b.remote().request<{ shared: boolean }>(p.id, 'catalog')).shared, true);
+    legacy = true;
+    await restarted.bridge.maintain();
+    assert.equal(sizes.jobs.at(-1), full);
+    assert.equal(sizes.catalog.at(-1), sizes.catalog[0]);
+    assert.deepEqual(writes(), before);
+  } finally {
+    restarted.close();
+  }
+});
+
+test('same-millisecond changes through another database connection and delayed readers cannot regress a job', async (t) => {
+  const { a, b, p, listen } = setup(t);
+  const server = await listen();
+  await b.pair(server.url, a.invite([p.id], false).code, 'Reader');
+  const source = new Portal(a.state.home),
+    peer = new Portal(b.state.home);
+  try {
+    const now = Date.now();
+    const writer = new Queue(source.state.db, { now: () => now });
+    const client = writer.localWorker('device', [p.id]);
+    const job = writer.submit({
+      projectId: p.id,
+      snapshotId: 'sample',
+      target: { platform: 'any' },
+      checkId: 'fixture.pass',
+    });
+    assert.equal((await b.bridge.jobs(p.id))[0].status, 'pending');
+    const active = (await client.claim(desktop))!;
+    const original = b.remote();
+    let beforeReply = async () => {};
+    let reads = 0;
+    b.remote = () => ({
+      ...original,
+      async request<T>(id: string, path: string, body?: unknown) {
+        const result = await original.request<T>(id, path, body);
+        reads++;
+        const action = beforeReply;
+        beforeReply = async () => {};
+        await action();
+        return result;
+      },
+    });
+    beforeReply = async () => {
+      const running = (await peer.bridge.jobs(p.id))[0];
+      assert.equal(running.status, 'running');
+      assert.equal(running.updatedAt, job.createdAt);
+      await client.complete(active, fixture('fixture.pass'));
+      const passed = (await peer.bridge.jobs(p.id))[0];
+      assert.equal(passed.status, 'passed');
+      assert.equal(passed.updatedAt, job.createdAt);
+    };
+    const completed = await b.bridge.jobs(p.id);
+    assert.equal(completed[0].status, 'passed');
+    assert.equal(reads, 2);
+    beforeReply = async () => peer.state.set('jobs.' + p.id, undefined);
+    assert.deepEqual(await b.bridge.jobs(p.id), completed);
+    assert.equal(reads, 4);
+    assert.deepEqual(peer.state.get('jobs.' + p.id), completed);
+    const stale = writer.submit({
+      projectId: p.id,
+      snapshotId: 'new',
+      target: { platform: 'any' },
+      checkId: 'fixture.fail',
+    });
+    assert.equal((await b.bridge.jobs(p.id)).length, 2);
+    source.state.db.prepare('DELETE FROM queue_jobs WHERE id=?').run(stale.id);
+    assert.deepEqual(await b.bridge.jobs(p.id), completed);
+  } finally {
+    peer.close();
+    source.close();
+  }
+});
+
+test('polls authenticate the current project, sessions and source grant before cache reuse', async (t) => {
+  const { a, b, p, other, listen } = setup(t);
+  const server = await listen();
+  const invite = a.invite([p.id, other.id], true);
+  const { workerId } = await b.pair(server.url, invite.code, 'Reader');
+  const task = a.queue.submit({
+    projectId: p.id,
+    snapshotId: 'sample',
+    target: { platform: 'any' },
+    checkId: 'fixture.pass',
+  });
+  const rows = await b.bridge.jobs(p.id);
+  assert.equal(rows[0].id, task.id);
+  b.state.set('jobs.' + other.id, rows);
+  b.state.set('sessions.' + other.id, b.bridge.sessions(p.id));
+  await b.bridge.maintain();
+  assert.deepEqual(b.state.get('jobs.' + other.id), []);
+  assert.equal(b.bridge.sessions(other.id)[0].projectId, other.id);
+  a.previews.forget(p.id, a.previews.list(p.id)[0].id);
+  await b.bridge.refresh();
+  assert.deepEqual(b.bridge.sessions(p.id), []);
+  a.state.set('source.' + invite.invitationId, false);
+  await b.bridge.refresh();
+  assert.equal(b.state.get('shared.' + p.id), false);
+  assert.deepEqual(b.bridge.sessions(other.id), []);
+  b.state.set('shared.' + p.id, true);
+  await b.bridge.refresh(p.id);
+  assert.equal(b.state.get('shared.' + p.id), false);
+  a.queue.revoke(workerId);
+  await assert.rejects(b.bridge.jobs(p.id), /authorization/);
+  await assert.rejects(b.bridge.refresh(), /authorization/);
+  assert.equal(b.bridge.revoked(workerId), true);
 });

@@ -1,4 +1,4 @@
-# Synthetic storage measurements
+# Synthetic storage and idle measurements
 
 Five one-byte edits added **5,120 bytes of new source objects on each endpoint**. A full copy of the 27-file project after each edit would account for 7,872,000 source bytes. The edits changed the same 1,024-byte file each time. Each distinct version generated one new whole-file object. Database activity, retained copies and scratch work add separate costs.
 
@@ -37,19 +37,32 @@ The table shows growth in write-ahead log (WAL) lengths and changes in each conn
 
 | Phase | Coordinator WAL | Worker WAL | Coordinator row changes | Worker row changes |
 | --- | ---: | ---: | ---: | ---: |
-| First empty poll | 0 | 12,360 | 0 | 0 |
+| First empty poll | 0 | 24,720 | 0 | 0 |
 | First catalog check | 0 | 8,240 | 0 | 1 |
 | Initial capture and sync | 16,480 | 37,080 | 2 | 7 |
 | Unchanged capture and sync | 0 | 8,240 | 0 | 2 |
 | Five edits combined | 127,720 | 189,520 | 10 | 30 |
 | Scratch and preview phases | 0 | 0 | 0 | 0 |
 | Offline rollback | 0 | 16,480 | 0 | 4 |
-| **Total growth** | **144,200** | **271,920** | **12** | **44** |
+| **Total growth** | **144,200** | **284,280** | **12** | **44** |
 
-The first worker poll initializes settings storage. An unchanged sync still reserves and releases the destination lock. WAL lengths went from 778,712 to 922,912 on the coordinator and from 737,512 to 1,009,432 on the worker. Each main database stayed at 4,096 bytes and its shared-memory sidecar stayed at 32,768 bytes while open. After close the main databases measured 389,120 and 401,408 bytes respectively. Both WAL and shared-memory sidecars were gone.
+The first worker poll initializes settings storage. An unchanged sync still reserves and releases the destination lock. WAL lengths went from 815,792 to 959,992 on the coordinator and from 782,832 to 1,067,112 on the worker. Each main database stayed at 4,096 bytes and its shared-memory sidecar stayed at 32,768 bytes while open. After close the main databases measured 401,408 and 417,792 bytes respectively. Both WAL and shared-memory sidecars were gone.
 
 ## Interpretation
 
 Changed source bytes count the full lengths of differing files relative to the active manifest. Object counts and directory sizes are measured at phase boundaries. A same-size rewrite can show zero growth. Temporary staging, copy-on-write sharing, metadata, WAL reuse, checkpoint timing, filesystem caching and device behavior can all change physical writes. The full-copy figure is a calculated comparison. Schema revisions and SQLite versions may change the observed lengths.
 
 These short, consecutive rounds omit Electron browser storage, dependency installation, actual test suites, packaging and long-running desktop activity. The experiment measures neither network traffic nor drive endurance. Repeat the workload on each target system with representative projects and operating-system write counters before estimating a device budget.
+
+## History and idle polling
+
+Run `npm run measure:history` for a local SQLite workload. The [history benchmark](../scripts/measure-history.mjs) seeds completed fixtures and seen notices for one project. It performs four warm-up reads and measures 21 iterations per operation. The table compares median elapsed time on the same Mac with Node 26.15.1. The first build read all jobs and notices during each refresh. The updated build indexes notices by state, reconciles outstanding jobs and bounds the activity query to its 200 visible entries.
+
+| Completed jobs | Background maintenance before | Background maintenance after | Activity data before | Activity data after |
+| ---: | ---: | ---: | ---: | ---: |
+| 200 | 0.66 ms | 0.06 ms | 0.45 ms | 0.30 ms |
+| 5,000 | 24.42 ms | 0.06 ms | 17.97 ms | 0.30 ms |
+
+The measured loops changed zero rows. These timings exclude setup, active jobs, network delays and drawing the desktop. Results vary with hardware, database state and system load.
+
+The [paired polling test](../test/remote.test.ts) separately measures serialized JSON responses on loopback. For 200 sample jobs the full response was 81,022 bytes and the unchanged reply was 80 bytes. A sample catalog used 628 and 94 bytes respectively. Both requests still authenticate. Those sizes exclude HTTP headers, requests, network framing, encryption and other companion traffic.

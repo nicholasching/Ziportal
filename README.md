@@ -21,7 +21,7 @@ Closing the manager leaves Ziportal in the menu bar or notification area. Click 
 **Try it without connecting another machine.** On first launch select **Create Atlas example**. Choose a parent folder outside your checkouts. Ziportal creates a new Atlas notebook project and leaves existing folders alone.
 
 1. On **Overview**, select **Sandbox** and **Start preview**. Edit a note. Close the preview, then reopen a sandbox to see the isolated data reset.
-2. **Run checks** initially dispatches a built-in connection check. This proves the queue works. To test the application, open **Test rules**, choose the reviewed `test` script and optionally select the check before sync. Compare the proposed changes, approve the revision and trust it on this device.
+2. **Run checks** initially dispatches a built-in connection check. This proves the queue works. To test the application, open **Test rules**, choose the `test` script and optionally select the check before sync. Choose **Review proposal**, verify that the command is `node --test`, compare the proposed changes, approve the revision and trust it on this device.
 3. Run checks again. Open **Activity** to inspect the snapshot, elapsed time, device and individual attempts. A check with no matching worker stays pending.
 4. After verification, open **Snapshots** to name and publish the checked snapshot. Link a new or empty **Local snapshot folder** outside any Git checkout, then **Sync verified**. Run `npm run dev` there without a coordinator. Atlas uses local browser storage, so use disposable notes.
 
@@ -55,6 +55,7 @@ The running desktop companion may collect the job before the one-shot worker. Ru
 | Choose a source and open a preview | `ziportal sessions` then `ziportal preview --session SESSION_ID --profile sandbox` |
 | Publish verified source and install it locally | `ziportal publish checkpoint --plan PLAN_ID` then `ziportal sync` |
 | Recover an interrupted update or restore the previous copy | `ziportal recover` or `ziportal rollback` |
+| Remove local approval for revision 2 | `ziportal project distrust sample --revision 2` |
 
 Run these commands from the enrolled checkout or add `-p sample`. A result exits with status 0 for a pass, 1 for a failed check or error and 2 for pending or exhausted work. A gate exits with status 2 until verification is complete. The guarantee is **one accepted result per job**. Expired attempts can execute again. Use retry-safe checks.
 
@@ -72,7 +73,7 @@ The desktop uses an outbound companion connection to an explicit loopback or tai
 The private application directory defaults to `~/Library/Application Support/Ziportal` on macOS, `%LOCALAPPDATA%\Ziportal` on Windows and `$XDG_STATE_HOME/ziportal` or `~/.local/state/ziportal` on Linux. Set `ZIPORTAL_HOME` to an isolated directory for experiments. Keep that folder private and outside checkouts. It contains the local SQLite database, credentials, snapshot objects, dependency caches and preview profiles.
 
 - One coordinator owns each project's catalog, queue, reviews and evidence. A transaction records the submitted plan and its jobs. Evidence is scoped to the source, suite and target. A release request starts fresh.
-- Each worker chooses what it trusts and how much capacity to offer. It pulls assignments, renews leases, stores pending completions and reconciles them on reconnect. Results from stale attempts receive no credit.
+- Each worker chooses what it trusts and how much capacity to offer. It pulls assignments, renews leases, stores pending completions and reconciles them on reconnect. Results from stale attempts receive no credit. **Test rules → Trusted on this device → Remove trust** withdraws local approval without unpairing or deleting files.
 - Approved scripts run as the signed-in user in scratch directories with a limited environment. They can execute project code. Only enroll and share sources you trust. The checks are unsuitable for hostile code.
 - A live preview uses a private Vite server and a local sandboxed Electron window. Offline copies change only on sync, recovery or rollback. Normal Git operations belong in the original checkout.
 - [Codex integration](docs/codex.md) is optional. Local notifications are the default. No model call is needed for scheduling or test selection.
@@ -86,6 +87,7 @@ npm run check
 npm test
 npm run test:all
 npm run measure:storage
+npm run measure:history
 ```
 
 The full suite includes the Node tests, restart demo, private preview, Atlas, accessibility checks and a two-companion UI workflow. Screenshots go to `out/desktop/`. `npm run package:mac` and `npm run package:windows` produce unsigned local builds under `release/`. No publishing or CI dispatch is part of these commands.
@@ -98,5 +100,5 @@ The full suite includes the Node tests, restart demo, private preview, Atlas, ac
 | [Execution](docs/runner.md) | Runtime discovery, environment and dependency reuse |
 | [Live preview](docs/preview-host.md) | Source sessions, renderer boundaries and profiles |
 | [Managed copies](docs/storage.md) | Capture, transfer, active process checks and rollback |
-| [Storage measurements](docs/measurements.md) | Reproducible synthetic workload and limitations |
+| [Measurements](docs/measurements.md) | Storage, idle refresh and paired response sizes |
 | [Design references](docs/design-references.md) | Visual decisions and keyboard behavior |

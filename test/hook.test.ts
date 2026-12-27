@@ -1,10 +1,38 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { Portal } from '../src/app/portal.js';
+
+test('installer help, unknown arguments and malformed hooks cannot modify existing files', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'zp-setup-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const home = join(root, 'private');
+  const invoke = (...args: string[]) =>
+    execFileSync(process.execPath, ['scripts/install-codex.mjs', ...args], {
+      env: { ...process.env, CODEX_HOME: home },
+      stdio: 'pipe',
+      encoding: 'utf8',
+    });
+  assert.match(invoke('--help'), /--skill/);
+  assert.match(invoke('--skill', '--hook', '-h'), /--hook/);
+  assert.throws(() => invoke('--skill', '--hoook'), /Usage/);
+  assert.throws(() => invoke('--hook'), /Usage/);
+  assert.equal(existsSync(home), false);
+  mkdirSync(home);
+  const path = join(home, 'hooks.json');
+  for (const original of ['[]', '{"hooks":[]}', '{"hooks":{"SessionStart":{}}}', 'invalid JSON']) {
+    writeFileSync(path, original);
+    assert.throws(() => invoke('--skill', '--hook'));
+    assert.equal(readFileSync(path, 'utf8'), original);
+    assert.equal(existsSync(join(home, 'skills')), false);
+  }
+  assert.match(invoke('--skill'), /Installed/);
+  assert.equal(readFileSync(path, 'utf8'), 'invalid JSON');
+  assert.throws(() => invoke('--skill'), /preserved/);
+});
 
 test('opted-in startup hook emits only a count and enrolled ID and is silent elsewhere', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'zp-hook-'));

@@ -91,11 +91,9 @@ export function autoCapacity(sample: HostSample, settings: Partial<WorkerSetting
 }
 
 const exec = promisify(execFile);
-let cached: { at: number; power: Power } | undefined;
 
-/** Query OS battery state without launching a shell or accepting user-provided commands. */
-export async function detectPower(): Promise<Power> {
-  if (cached && Date.now() - cached.at < 5000) return cached.power;
+/** Query the operating system with a fixed command and no user-supplied arguments. */
+async function queryPower(): Promise<Power> {
   let power: Power = {};
   try {
     const options = { timeout: 3000, windowsHide: true, encoding: 'utf8' } as const;
@@ -131,9 +129,30 @@ export async function detectPower(): Promise<Power> {
   } catch {
     // Unknown readings cannot satisfy a battery gate or clear an until-plugged snooze.
   }
-  cached = { at: Date.now(), power };
   return power;
 }
+
+/** Share a single OS query across workers and views. Discard replies from before a power change. */
+export function powerReader(probe: () => Promise<Power> = queryPower, now = Date.now) {
+  let cached: { at: number; result: Promise<Power> } | undefined;
+  const current = (start: number, end: number) => end >= start && end - start < 5000;
+  return {
+    read(): Promise<Power> {
+      const at = now();
+      if (cached && current(cached.at, at)) return cached.result;
+      const result: Promise<Power> = probe()
+        .then((power) => (cached?.result === result && current(at, now()) ? power : {}))
+        .catch(() => ({}));
+      cached = { at, result };
+      return result;
+    },
+    reset() {
+      cached = undefined;
+    },
+  };
+}
+
+export const detectPower = powerReader().read;
 
 export function availability(
   db: DatabaseSync,

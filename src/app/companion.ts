@@ -5,12 +5,18 @@ import { connect, createServer, type Server, type Socket } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Codex, type Messenger } from '../adapters/codex.js';
 import type { Portal } from './portal.js';
-import { ProtocolError, type Worker, type WorkerClient, type WorkerInfo } from '../queue/index.js';
+import {
+  ProtocolError,
+  type Worker,
+  type WorkerClient,
+  type WorkerInfo,
+  type WorkerOptions,
+} from '../queue/index.js';
 
 export async function maintenance(portal: Portal, messenger: Messenger = new Codex()) {
   for (const project of portal.policy.list()) {
     if (!project.authority) continue;
-    portal.reconcile(project.id);
+    portal.reconcile(project.id, 0);
     await portal.delivery.flush(project.id, messenger);
   }
   await portal.bridge.maintain();
@@ -211,6 +217,7 @@ export class Companion {
   constructor(
     readonly portal: Portal,
     private desktop = false,
+    private power?: WorkerOptions['power'],
   ) {
     this.presence = new Presence(portal);
   }
@@ -219,6 +226,7 @@ export class Companion {
     const controller = new AbortController();
     const worker = this.portal.worker(client, {
       capabilities: { desktop: this.desktop },
+      power: this.power,
       onError: (err) => this.failures.set(key, err.message),
       onConnected: () => {
         this.failures.delete(key);

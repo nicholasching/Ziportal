@@ -108,9 +108,15 @@ try {
   await host.getByLabel(/before activating a synced/).check();
   await button(host, 'Review proposal').click();
   await button(host, 'Approve revision').waitFor();
+  const script = (page) => page.locator('.review-script code', { hasText: /^node --test$/ });
+  await script(host).waitFor();
+  await host.getByText('Script fingerprint').click();
+  await host.getByText(/SHA-256 · f90321a3f3be/).waitFor();
+  await host.getByText('Script fingerprint').click();
   await host.keyboard.press('Escape');
   await screenshot(host, 'review');
   await button(host, 'Approve revision').click();
+  await script(host).waitFor();
   await button(host, 'Trust revision 2').click();
   await button(host, 'Trust revision 2').waitFor({ state: 'detached' });
   await go(host, 'Settings');
@@ -136,6 +142,9 @@ try {
   await peer.getByRole('heading', { name: 'Atlas', exact: true }).waitFor();
   assert.equal(await button(peer, 'Start preview').isDisabled(), true);
   await go(peer, 'Test rules');
+  await script(peer).waitFor();
+  assert.equal(await peer.getByText('node dev.js').count(), 0);
+  await screenshot(peer, 'local-trust');
   await button(peer, 'Trust revision 2').click();
   await button(peer, 'Trust revision 2').waitFor({ state: 'detached' });
   await go(peer, 'Devices');
@@ -182,6 +191,30 @@ try {
   await screenshot(host, 'paired-preview');
   await button(host, 'Stop').click();
   await poll(host, () => !visiblePreview(), 'remote close');
+  await go(peer, 'Overview');
+  await peer.getByLabel('Source session').selectOption({ label: 'Main checkout' });
+  await button(peer, 'Sandbox').click();
+  await button(peer, 'Start preview').click();
+  await poll(peer, () => visiblePreview()?.locator('#title').isVisible() ?? false, 'a paired sandbox');
+  await go(peer, 'Test rules');
+  await peer.getByText('Trusted on this device · Revision 2').click();
+  await script(peer).waitFor();
+  await button(peer, 'Remove trust').click();
+  await button(peer.getByRole('dialog'), 'Remove trust').click();
+  await button(peer, 'Trust revision 2').waitFor();
+  await poll(peer, () => !visiblePreview(), 'sandbox close after removing local trust');
+  await go(peer, 'Overview');
+  assert.equal(await button(peer, 'Start preview').isDisabled(), true);
+  await go(peer, 'Test rules');
+  await script(peer).waitFor();
+  await button(peer, 'Trust revision 2').click();
+  await button(peer, 'Trust revision 2').waitFor({ state: 'detached' });
+  await go(peer, 'Devices');
+  assert.equal(
+    await peer.getByRole('switch', { name: 'Allow remote previews' }).getAttribute('aria-checked'),
+    'false',
+  );
+  assert.ok(existsSync(join(store, 'dev.js')));
   await go(host, 'Devices');
   await button(host, 'Revoke').click();
   await host.emulateMedia({ colorScheme: 'dark' });

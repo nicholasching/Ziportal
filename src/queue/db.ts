@@ -58,6 +58,7 @@ export function initialize(db: DatabaseSync): void {
       lease_until INTEGER
     ) STRICT;
     CREATE INDEX IF NOT EXISTS queue_projects ON queue_jobs(project_id, status);
+    CREATE INDEX IF NOT EXISTS queue_history_by_project ON queue_jobs(project_id);
     CREATE INDEX IF NOT EXISTS queue_expiry ON queue_jobs(lease_until) WHERE status='running';
     CREATE INDEX IF NOT EXISTS queue_busy ON queue_jobs(worker_id) WHERE status='running';
 

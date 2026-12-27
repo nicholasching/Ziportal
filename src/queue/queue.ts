@@ -142,11 +142,11 @@ export class Queue {
     });
   }
 
-  list(projectId: string): Job[] {
+  list(projectId: string, limit?: number): Job[] {
     this.#recover();
     return this.#db
-      .prepare('SELECT * FROM queue_jobs WHERE project_id=? ORDER BY rowid DESC')
-      .all(identifier(projectId))
+      .prepare('SELECT * FROM queue_jobs WHERE project_id=? ORDER BY rowid DESC LIMIT ?')
+      .all(identifier(projectId), limit === undefined ? -1 : positive(limit, 'job limit', 0))
       .map(job);
   }
 

@@ -110,6 +110,11 @@ projects
   .requiredOption('--revision <number>')
   .description('Trust the reviewed recipe on this device')
   .action((name, o) => print(portal.policy.trust(name, Number(o.revision))));
+projects
+  .command('distrust <name>')
+  .requiredOption('--revision <number>')
+  .description('Withdraw local project trust and disable incoming preview requests')
+  .action((name, o) => print(portal.removeTrust(name, Number(o.revision))));
 projects.command('refresh').action(async () => {
   await portal.bridge.refresh();
   print(portal.policy.list());
@@ -176,7 +181,7 @@ program
     const deadline = Date.now() + Math.min(60, seconds) * 1000;
     for (;;) {
       const jobId = p.authority ? id : resolveJob(p.id, id);
-      if (p.authority) portal.reconcile(p.id);
+      if (p.authority) portal.reconcile(p.id, 0);
       const inspection = jobId ? await portal.bridge.inspect(p.id, jobId) : null;
       if (jobId && !inspection) throw new Error('Job not found in this project.');
       const job = inspection?.job;
@@ -373,7 +378,7 @@ program
     const worker = portal.worker(client, { onError: (err) => console.error(err.message) });
     if (o.once) {
       const status = await worker.tick();
-      if (!o.paired) client.projectIds.forEach((p) => portal.reconcile(p));
+      if (!o.paired) client.projectIds.forEach((p) => portal.reconcile(p, 0));
       print({ workerId: client.workerId, completion: status });
       return;
     }
@@ -546,7 +551,7 @@ program
     const p = current().id;
     if (!!o.id !== !!o.mark || (o.mark && o.deliver))
       throw new Error('Use --id with --mark, separately from --deliver.');
-    portal.reconcile(p);
+    portal.reconcile(p, 0);
     if (o.mark && !portal.delivery.mark(p, o.id, o.mark, origin())) {
       throw new Error('Check the originating thread, notice ID and previous delivery state.');
     }

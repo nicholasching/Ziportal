@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   ProtocolError,
   type Attempt,
@@ -13,6 +13,7 @@ import { publicSession, validateManifest, type PreviewSession, type Publication 
 import { MAX_FILE_BYTES, MAX_SOURCE_BYTES } from '../storage/manifest.js';
 import type { CatalogItem } from '../policy/index.js';
 import type { Portal } from './portal.js';
+import { checkoutCommands, matchingCommands } from './script-review.js';
 import { atomic } from './state.js';
 
 interface Catalog {
@@ -39,6 +40,23 @@ type Inspection = { job: Job; attempts: Attempt[] };
 
 function publicJob({ origin, dedupeKey, ...job }: Job): Job {
   return job;
+}
+
+type View = Catalog | Job[];
+type Unchanged = { unchanged: string; shared?: boolean };
+
+/** Bind the exact public representation to its operation, project and authenticated device. */
+function validator(worker: string, project: string, path: string, value: View) {
+  return createHash('sha256')
+    .update(JSON.stringify([worker, project, path, value]))
+    .digest('base64url');
+}
+
+function conditional(req: ExtensionRequest, match: unknown, value: View): View | Unchanged {
+  // A v1 caller without a matching validator always receives the original unwrapped payload.
+  if (typeof match !== 'string' || match !== validator(req.workerId, req.projectId, req.path, value))
+    return value;
+  return Array.isArray(value) ? { unchanged: match } : { unchanged: match, shared: value.shared };
 }
 
 /** Runs only after transport authentication and the project membership check. */
@@ -69,12 +87,12 @@ export class Bridge {
     const shared = !!device.invitationId && state.get('source.' + device.invitationId) === true;
     const args = (body || {}) as Record<string, unknown>;
     if (path === 'catalog')
-      return {
+      return conditional(req, args.ifNoneMatch, {
         item: policy.export(projectId),
         shared,
         sessions: shared ? previews.list(projectId).map(publicSession) : [],
-      } satisfies Catalog;
-    if (path === 'jobs') return queue.list(projectId).slice(0, 200).map(publicJob);
+      });
+    if (path === 'jobs') return conditional(req, args.ifNoneMatch, queue.list(projectId, 200).map(publicJob));
     if (path === 'inspect') {
       const job = queue.inspect(projectId, String(args.jobId));
       return job && { job: publicJob(job), attempts: queue.attempts(projectId, job.id) };
@@ -126,6 +144,15 @@ export class Bridge {
       });
     }
     if (!shared) return deny();
+    if (path === 'review-commands') {
+      // A companion can inspect only the active revision, never a proposed or arbitrary script.
+      if (p.version !== args.version || !p.checkout) return deny();
+      return {
+        projectId,
+        version: p.version,
+        commands: checkoutCommands(p.checkout, policy.policy(projectId, p.version)),
+      };
+    }
     if (path === 'published') return storage.latest(projectId, args.preview === true) ?? null;
     if (path === 'manifest') return storage.manifest(projectId, String(args.id));
     if (path === 'blob') {
@@ -182,22 +209,78 @@ export class Bridge {
     return result;
   }
 
+  private async poll<T extends View>(
+    client: WorkerClient,
+    project: string,
+    path: 'jobs' | 'catalog',
+    read: () => T | undefined,
+    save: (data: T) => void,
+    retry = false,
+  ): Promise<T> {
+    const tag = (data?: T) => data && validator(client.workerId, project, path, data);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const cached = read();
+      const match = tag(cached);
+      const body = match ? { ifNoneMatch: match } : undefined;
+      const reply = await this.request<T | Unchanged>(client, project, path, body, retry);
+      if (!reply || typeof reply !== 'object') return deny();
+      if ('unchanged' in reply) {
+        if (
+          !cached ||
+          !match ||
+          reply.unchanged !== match ||
+          (!Array.isArray(cached) && reply.shared !== cached.shared)
+        )
+          return deny();
+        // Another CLI or companion may have replaced or removed the cache during this request.
+        if (tag(read()) === match) return cached;
+        continue;
+      }
+      const stored = atomic(this.portal.state.db, () => {
+        this.checkCurrent(client, retry);
+        if (tag(read()) !== match) return false;
+        save(reply);
+        return true;
+      });
+      if (stored) return reply;
+    }
+    throw new ProtocolError('Project information changed during refresh. Try again.', 409);
+  }
+
+  private cachedCatalog(id: string): Catalog | undefined {
+    const { state, policy } = this.portal;
+    const shared = state.get<boolean>('shared.' + id);
+    const sessions = state.get<PreviewSession[]>('sessions.' + id);
+    if (typeof shared !== 'boolean' || !Array.isArray(sessions) || sessions.some((s) => s?.projectId !== id))
+      return;
+    const project = policy.get(id);
+    if (project.id === id && !project.authority) return { item: policy.export(id), shared, sessions };
+  }
+
   async refresh(project?: string) {
     const client = this.portal.remote();
     const retry = this.revoked(client.workerId);
     for (const id of project ? [project] : client.projectIds) {
-      const data = await this.request<Catalog>(client, id, 'catalog', undefined, retry);
-      if (data.item.id !== id || typeof data.shared !== 'boolean' || !Array.isArray(data.sessions))
-        return deny();
-      atomic(this.portal.state.db, () => {
-        this.checkCurrent(client, retry);
-        this.portal.policy.import(data.item);
-        this.portal.state.set('shared.' + id, data.shared);
-        this.portal.state.set(
-          'sessions.' + id,
-          data.sessions.filter((s) => s.projectId === id).map(publicSession),
-        );
-      });
+      await this.poll<Catalog>(
+        client,
+        id,
+        'catalog',
+        () => this.cachedCatalog(id),
+        (data) => {
+          if (
+            data.item?.id !== id ||
+            typeof data.shared !== 'boolean' ||
+            !Array.isArray(data.sessions) ||
+            (!data.shared && data.sessions.length) ||
+            data.sessions.some((s) => s?.projectId !== id)
+          )
+            return deny();
+          this.portal.policy.import(data.item);
+          this.portal.state.set('shared.' + id, data.shared);
+          this.portal.state.set('sessions.' + id, data.sessions.map(publicSession));
+        },
+        retry,
+      );
     }
     if (retry)
       atomic(this.portal.state.db, () => {
@@ -234,6 +317,40 @@ export class Bridge {
     return this.portal.project(projectId).authority
       ? this.portal.previews.list(projectId)
       : (this.portal.state.get<PreviewSession[]>('sessions.' + projectId) ?? []);
+  }
+
+  async reviewCommands(
+    projectId: string,
+    version: number,
+    proposalId?: string,
+  ): Promise<Record<string, string>> {
+    const { policy, state } = this.portal;
+    const p = policy.get(projectId);
+    if (p.id !== projectId || p.version !== version) throw new Error('Review the current revision.');
+    const recipe = policy.policy(projectId, version);
+    if (p.authority && p.checkout) {
+      if (proposalId === undefined) return checkoutCommands(p.checkout, recipe);
+      const proposal = policy
+        .proposals(projectId)
+        .find((r) => r.id === proposalId && r.baseVersion === version && !r.approved);
+      if (!proposal) throw new Error('Review the current proposal.');
+      return checkoutCommands(p.checkout, proposal.recipe);
+    }
+    if (p.authority || proposalId !== undefined || state.get('shared.' + projectId) !== true) return deny();
+    const data = await this.request<{ projectId: string; version: number; commands: unknown }>(
+      this.portal.remote(),
+      projectId,
+      'review-commands',
+      { version },
+    );
+    if (
+      data?.projectId !== projectId ||
+      data.version !== version ||
+      policy.get(projectId).version !== version ||
+      state.get('shared.' + projectId) !== true
+    )
+      return deny();
+    return matchingCommands(recipe, data.commands);
   }
 
   async fetchPublished(projectId: string, preview: boolean) {
@@ -333,10 +450,22 @@ export class Bridge {
   async jobs(projectId: string): Promise<Job[]> {
     if (this.portal.project(projectId).authority) return this.portal.reconcile(projectId);
     const client = this.portal.remote();
-    const jobs = await this.request<Job[]>(client, projectId, 'jobs');
-    if (jobs.some((job) => job.projectId !== projectId)) return deny();
-    this.portal.state.set('jobs.' + projectId, jobs);
-    return jobs;
+    const key = 'jobs.' + projectId;
+    const valid = (rows?: Job[]) =>
+      Array.isArray(rows) && rows.length <= 200 && rows.every((job) => job?.projectId === projectId);
+    return this.poll<Job[]>(
+      client,
+      projectId,
+      'jobs',
+      () => {
+        const rows = this.portal.state.get<Job[]>(key);
+        return valid(rows) ? rows : undefined;
+      },
+      (rows) => {
+        if (!valid(rows)) return deny();
+        this.portal.state.set(key, rows);
+      },
+    );
   }
 
   async inspect(projectId: string, jobId: string): Promise<Inspection | null> {

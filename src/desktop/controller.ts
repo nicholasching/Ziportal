@@ -1,15 +1,16 @@
-import { app, dialog, Notification, shell } from 'electron';
+import { app, dialog, Notification, powerMonitor, shell } from 'electron';
 import { networkInterfaces } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { Portal } from '../app/portal.js';
 import { Companion, liveWorkers, maintenance } from '../app/companion.js';
 import { PreviewRouting } from '../app/preview-routing.js';
+import { scriptDigest } from '../policy/index.js';
 import { PreviewWindows } from './preview.js';
+import { desktopPower } from './power.js';
 import { createSample } from './sample.js';
 import {
   autoCapacity,
-  detectPower,
   getWorkerSettings,
   sampleHost,
   setWorkerSettings,
@@ -41,7 +42,8 @@ interface WindowActions {
 export class Controller {
   readonly portal = new Portal();
   private runtime = this.portal.scriptRuntime();
-  private companion = new Companion(this.portal, true);
+  private power = desktopPower(powerMonitor, () => getWorkerSettings(this.portal.state.db));
+  private companion = new Companion(this.portal, true, this.power.read);
   private routing = new PreviewRouting(this.portal);
   readonly previews: PreviewWindows;
   private coordinator?: ServerHandle;
@@ -102,15 +104,9 @@ export class Controller {
       this.previews.closeRemote();
       this.error = err instanceof Error ? err.message : 'Coordinator unavailable';
     }
+    if (this.hidden || !Notification.isSupported()) return;
     for (const p of this.portal.policy.list().filter((p) => p.authority)) {
-      for (const notice of this.portal.delivery.list(p.id)) {
-        if (
-          notice.seen ||
-          !['local', 'uncertain'].includes(notice.status) ||
-          this.hidden ||
-          !Notification.isSupported()
-        )
-          continue;
+      for (const notice of this.portal.delivery.pendingLocal(p.id)) {
         if (this.portal.delivery.update(p.id, notice.id, 'seen')) {
           new Notification({
             title: 'Ziportal',
@@ -190,12 +186,16 @@ export class Controller {
     const { policy, state, storage, bridge } = portal;
     const p = this.selected();
     const settings = getWorkerSettings(state.db);
-    const jobs = !p ? [] : p.authority ? portal.reconcile(p.id) : (state.get<Job[]>('jobs.' + p.id) ?? []);
+    const jobs = !p
+      ? []
+      : p.authority
+        ? portal.reconcile(p.id, 200)
+        : (state.get<Job[]>('jobs.' + p.id) ?? []);
     const sessions = p ? bridge.sessions(p.id) : [];
     const selected = p && portal.selectedSession(p.id)?.id;
     const [devices, power] = await Promise.all([
       p?.authority ? liveWorkers(portal, p.id) : [],
-      detectPower(),
+      this.power.read(),
     ]);
     const previewDevices = p ? this.previewDevices(devices) : [];
     const selectedDevice = previewDevices.find((id) => id === state.get('device.' + p?.id));
@@ -369,6 +369,19 @@ export class Controller {
         break;
       case 'select':
         state.set('selected', portal.project(action.id).id);
+        break;
+      case 'review-commands': {
+        const commands = await portal.bridge.reviewCommands(id, action.version, action.proposalId);
+        if (this.selected()?.id !== id) throw new Error('Selection changed. Review the active project.');
+        data.commands = Object.fromEntries(Object.values(commands).map((body) => [scriptDigest(body), body]));
+        break;
+      }
+      case 'distrust':
+        if (action.projectId !== project().id)
+          throw new Error('Selection changed. Review the selected project.');
+        portal.removeTrust(id, action.version);
+        this.routing.checkRevocations();
+        data.message = 'Local project trust removed';
         break;
       case 'trust':
         if (action.projectId !== project().id)
@@ -570,6 +583,7 @@ export class Controller {
     this.previews.close();
     this.companion.interrupt();
     await this.companion.close();
+    this.power.close();
     await this.coordinator?.close();
     await this.routing.close();
     this.portal.close();

@@ -31,6 +31,7 @@
     "test:preview": "npm run build:core && node scripts/check-preview.mjs",
     "test:atlas": "npm run build:core && node scripts/check-atlas.mjs",
     "measure:storage": "npm run build:core && node scripts/measure-storage.mjs",
+    "measure:history": "npm run build:core && node scripts/measure-history.mjs",
     "test:pairing": "npm run build && node scripts/check-pairing.mjs",
     "test:codex-proxy": "npm run build:core && node scripts/check-codex-proxy.mjs",
     "package:cli": "npm run build:core && node scripts/package-cli.mjs",

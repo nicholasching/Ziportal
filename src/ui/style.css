@@ -1370,13 +1370,35 @@ html:has(.compact) {
   }
 }
 
+.access-review > .form {
+  margin-top: 16px;
+}
 .review-script {
   background: var(--wash);
   border-radius: 11px;
   padding: 12px;
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 6px;
+  font-size: 12px;
+}
+.review-script strong,
+.review-script small {
+  overflow-wrap: anywhere;
+}
+.review-script code,
+.review-script details {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.review-script code {
+  max-height: 150px;
+  overflow: auto;
+  white-space: pre-wrap;
+  padding: 3px 0;
+}
+.review-script summary {
+  color: var(--muted);
   font-size: 12px;
 }
 .review-script small {

@@ -46,7 +46,8 @@ export type Action =
   | { kind: 'recover' | 'stop-sharing' | 'start-sharing' }
   | { kind: 'cancel-invite'; id: string }
   | { kind: 'select'; id: string }
-  | { kind: 'trust'; projectId: string; version: number }
+  | { kind: 'trust' | 'distrust'; projectId: string; version: number }
+  | { kind: 'review-commands'; version: number; proposalId?: string }
   | { kind: 'manage'; page: Page }
   | { kind: 'publish'; name: string; planId?: string }
   | { kind: 'check'; full?: boolean }
@@ -118,6 +119,7 @@ export interface ViewState {
 }
 export interface Reply {
   state: ViewState;
+  commands?: Record<string, string>;
   message?: string;
   transfer?: { changed: number; removed: number };
   invite?: Invite;

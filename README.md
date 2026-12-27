@@ -57,7 +57,7 @@ The running desktop companion may collect the job before the one-shot worker. Ru
 | Dispatch a checkpoint and return immediately | `ziportal plan --run` |
 | Request a fresh full run | `ziportal plan --run --milestone full` |
 | Check the gate for that exact plan | `ziportal gate PLAN_ID` |
-| Require a physical Windows worker for a fixture | `ziportal submit fixture.pass --target windows` |
+| Require a Windows desktop companion for a fixture | `ziportal submit fixture.pass --target windows --desktop` |
 | Inspect attempt history or read a result | `ziportal inspect JOB_ID` or `ziportal result JOB_ID --wait 10` |
 | Pause new work locally | `ziportal snooze 30m` or `ziportal snooze plugged` |
 | Resume new work | `ziportal resume` |
@@ -71,6 +71,8 @@ The running desktop companion may collect the job before the one-shot worker. Ru
 Run these commands from the enrolled checkout or add `-p sample`. A result exits with status 0 for a pass, 1 for a failed check or error and 2 for pending or exhausted work. A gate exits with status 2 until verification is complete. The guarantee is **one accepted result per job**. Expired attempts can execute again. Use retry-safe checks.
 
 ## Pair a companion
+
+For a Mac and a Windows laptop, follow the [Windows installation and connection check](docs/hardware-checks.md#connect-a-windows-desktop-to-a-mac). It targets one specific desktop and verifies the result on the Mac.
 
 1. Put both devices on the same trusted private network. On the coordinator select the project, open **Devices** and choose **Use Tailscale**. Confirm the interface belongs to your tailnet. Keep loopback selected for a same-machine test.
 2. Decide which projects to share. A default grant allows built-in fixtures and reading project results. **Share source, checks and previews** also gives the paired device access to snapshots and the trusted task path. Create a single-use code and enter it with the coordinator address on the companion within five minutes.

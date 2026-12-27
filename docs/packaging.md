@@ -44,7 +44,9 @@ A matching checksum helps detect file changes. These are unsigned development bu
 
 ## Validation scope
 
-The complete macOS arm64 application passed the desktop checks and a two-companion workflow using disposable profiles. It created the bundled example, ran an approved script, activated a verified snapshot and opened a remote sandbox preview using the packaged Vite runtime. The Windows x64 NSIS installer was cross-built on macOS. Archive checks cover the desktop entry point, UI and native dependencies. Installing and launching the Windows application still require a physical Windows test.
+The complete macOS arm64 application passed the desktop checks and a two-companion workflow using disposable profiles. It created the bundled example, ran an approved script, activated a verified snapshot and opened a remote sandbox preview using the packaged Vite runtime.
+
+The 0.1.2 Windows x64 NSIS installer was built on macOS. Its byte count and SHA-256 matched on a physical Windows laptop. The per-user installation succeeded, the installed executable reported the expected version and the first launch opened a responsive window. A second launch returned focus to the existing window and exited. See the [Windows connection and verification steps](hardware-checks.md) to test a specific desktop.
 
 ## Command-line archive
 

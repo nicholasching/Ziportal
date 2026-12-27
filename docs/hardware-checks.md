@@ -1,6 +1,26 @@
 # Physical device checks
 
-Use a disposable source and separate application data on each device. Do not run power, network or shutdown tests while another task depends on the machine. Keep all results private. The Windows installer and tray tests here are an outstanding checklist.
+## Connect a Windows desktop to a Mac
+
+1. Verify the [Windows x64 installer](packaging.md) against the checksum from the build machine. Install it for the current user and open Ziportal. A second launch should bring the first window forward.
+2. On the Mac, select Atlas and open **Devices**. Check **Use Tailscale**, leave **Share source, checks and previews** off and choose **Create pairing code**. Confirm the displayed address belongs to the Mac on your tailnet.
+3. On Windows, open **Devices → Join a coordinator**. Enter the URL, single-use code and a recognizable computer name. Choose **Pair device** within five minutes. Leave the desktop app running. The Windows CLI is optional.
+4. On the Mac, confirm that the new device appears online. To test that exact desktop, run the following on the Mac with the CLI installed. Substitute its ID from the first command and the job ID from the second.
+
+```sh
+ziportal -p Atlas devices
+ziportal -p Atlas submit fixture.pass --target windows --arch x64 --desktop --device WORKER_ID
+ziportal -p Atlas result JOB_ID --wait 30
+ziportal -p Atlas inspect JOB_ID
+```
+
+Check for a passed result from the selected worker with `windows`, `x64` and `desktop: true`. A normal run has one completed attempt. This confirms that the desktop can receive and answer a job. It does not run an Atlas script or send the checkout. The Mac CLI captures a local snapshot, so it needs access to the enrolled folder.
+
+The Mac remembers the sharing address. The Windows app reconnects when reopened. Use **Devices → Revoke** on the Mac to withdraw that device's access, or **Stop sharing** to pause all connections.
+
+## Extended hardware checklist
+
+Use a disposable source and separate application data on each device. Do not run power, network or shutdown tests while another task depends on the machine. Keep all results private.
 
 1. **Prepare** · Build or verify the checksums of the [local packages](packaging.md). On Windows sign in to a test session, verify the per-user install location and select **Settings** to check the detected external Node and npm versions. Leave unrelated applications and checkouts alone. Use a temporary `ZIPORTAL_HOME` for the entire exercise.
 2. **Review the desktop** · Try the first-run screen and create Atlas on the coordinator. Verify tray open, outside click, Escape, manager close, reopen, quit and a second launch. Inspect light and dark mode, 100%, 125%, 150% and a second display. Use the keyboard and a screen reader. Check focus, disabled actions, truncated titles, alert text, contrast and reduced motion.

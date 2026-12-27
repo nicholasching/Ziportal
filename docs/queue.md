@@ -66,7 +66,9 @@ node --test "dist/test/queue*.test.js" "dist/test/remote*.test.js" dist/test/run
 
 The focused suite covers real process restarts against the same temporary SQLite file, competing writers, scoped local and network claims, idempotent completion, interruption, lease expiry, acceptance after a listener restart, one-time pairing, revocation, transport limits, outbox recovery, cross-project budgets, power and snooze controls. An approved script runs in a disposable snapshot through a paired worker using the detected Node installation. Automated platform, load and battery cases use simulated inputs. The network tests run on loopback.
 
-A separate manual check used a physical Windows x64 companion over Tailscale. Pairing, snooze, resumed execution, coordinator shutdown and restart, reconnect and a second successful fixture were observed. Both executions were harmless fixtures. Wi-Fi changes, actual OS sleep and project workloads still need physical validation. No device identifiers, private endpoints or credentials are needed to reproduce the automated tests.
+The installed 0.1.2 Windows x64 companion paired with a Mac over Tailscale for Atlas fixtures only. Both checks targeted the same paired worker and required a Windows x64 desktop. The first stayed pending during a device snooze and completed after resume. The second stayed pending while sharing was stopped on the Mac. The device showed offline after its last heartbeat aged out, reconnected when sharing resumed and completed the queued check. Each job had one completed attempt and one accepted result.
+
+An earlier physical fixture run also covered a coordinator process restart. The installed Windows app still needs separate checks for a full quit and relaunch, Wi-Fi changes, OS sleep and project scripts. The [hardware checklist](hardware-checks.md) separates these exercises from the basic connection test.
 
 ## CLI pairing
 

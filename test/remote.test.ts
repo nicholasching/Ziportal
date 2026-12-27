@@ -168,10 +168,10 @@ test('local trust withdrawal preserves pairing, scoped projects and approvals on
 test('background catalog retry recovers initial pairing, stops a denied credential and permits a new grant', async (t) => {
   const { a, b, p, other, cleanup } = setup(t);
   const first = await a.serve();
-  const invite = await command(a.state.home, 0, '-p', p.id, 'invite', '--also', other.name);
-  const credentials = await pair(first.url, invite.code, 'Remote device');
+  const credentials = await command(a.state.home, 0, '-p', p.id, 'invite', '--also', other.name)
+    .then((invite) => pair(first.url, invite.code, 'Remote device'))
+    .finally(first.close);
   b.state.set('credentials', credentials);
-  await first.close();
   await assert.rejects(b.bridge.maintain(100));
   assert.equal(b.policy.list().length, 0);
   const server = await a.serve({ port: Number(new URL(first.url).port) });
@@ -274,8 +274,11 @@ test(
   async (t) => {
     const { a, b, p, cleanup } = setup(t);
     const first = await a.serve();
-    await b.pair(first.url, a.invite([p.id], false).code, 'Sample worker');
-    await first.close();
+    try {
+      await b.pair(first.url, a.invite([p.id], false).code, 'Sample worker');
+    } finally {
+      await first.close();
+    }
     const task = a.queue.submit({
       projectId: p.id,
       target: { platform: 'any' },

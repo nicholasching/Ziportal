@@ -1,0 +1,175 @@
+.mini-card {
+  border: 1px solid light-dark(#00000005, #ffffff0a);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  border-radius: 17px;
+  display: flex;
+  align-items: center;
+  transition:
+    box-shadow 0.18s,
+    transform 0.18s,
+    border-color 0.18s;
+  min-height: 70px;
+}
+.mini-card .copy {
+  display: grid;
+  text-align: left;
+  gap: 2px;
+  flex: 1;
+  line-height: 1.4;
+}
+.mini-card .copy strong,
+.mini-card .copy > span {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mini-card .copy strong {
+  font-weight: 500;
+  font-size: 14px;
+  letter-spacing: -0.16px;
+}
+.mini-card .copy > span {
+  font-size: 13px;
+  color: var(--muted);
+  font-weight: 400;
+}
+.mini-card .copy b {
+  font-weight: 500;
+}
+.mini-card .mini-main {
+  padding: 14px 15px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex: 1;
+  justify-content: start;
+  align-self: stretch;
+  border: 0;
+  background: transparent;
+  border-radius: inherit;
+}
+.mini-card .mini-main:hover:not(:disabled) {
+  background: transparent;
+}
+.mini-card:has(.mini-main:hover:is(button)) {
+  box-shadow:
+    0 4px 10px #0f17300b,
+    0 1px 3px #0f173009;
+  border-color: var(--line);
+  transform: translateY(-1px);
+}
+.mini-card.selected {
+  border-color: var(--focus);
+  box-shadow: 0 0 0 2px var(--tint);
+}
+.mini-card .dismiss {
+  margin-right: 5px;
+  color: var(--dim);
+}
+.mini-card .dismiss svg {
+  width: 14px;
+  height: 14px;
+}
+.mini-card .chip-link {
+  padding: 4px 10px;
+  font-weight: 550;
+  font-size: 12px;
+  line-height: 1.4;
+  background: var(--tint);
+  color: var(--accent);
+  border-radius: 18px;
+}
+.outcome {
+  position: fixed;
+  bottom: 22px;
+  left: 50%;
+  z-index: 4;
+  width: min(390px, 94vw);
+  transform: translateX(-50%);
+  animation: float-in 0.3s cubic-bezier(0.19, 0.83, 0.25, 1.17);
+}
+.outcome .mini-card {
+  box-shadow:
+    0 7px 28px #00000015,
+    0 1px 3px #0000000c;
+  border-color: light-dark(#00000006, #ffffff0f);
+}
+.outcome .mini-main {
+  padding-right: 0;
+}
+.mini-card.alert .copy > span,
+.outcome .copy strong {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.mini-card.alert .copy > span {
+  max-height: 48vh;
+  overflow: auto;
+  user-select: text;
+}
+.outcome .mini-card.alert {
+  padding-block: 2px;
+}
+.mini-card.alert .copy strong {
+  color: var(--bad);
+}
+@keyframes float-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 14px) scale(0.97);
+  }
+}
+.recent-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 3px 0 8px;
+  padding: 0 3px;
+}
+.recent-heading .heading {
+  font-weight: 500;
+}
+.recent-heading button {
+  font-weight: 500;
+}
+.recent-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+.recent .job-detail {
+  background: var(--surface);
+  margin: 10px 0 0;
+  padding: 16px 20px;
+  border-radius: 16px;
+  box-shadow: var(--shadow);
+}
+.recent .job-detail pre {
+  background: var(--wash);
+}
+.recent .empty {
+  padding: 20px 10px;
+}
+@media (max-width: 925px) {
+  .recent-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 470px) {
+  .outcome {
+    bottom: 10px;
+    width: calc(100% - 22px);
+  }
+  .mini-card .glyph {
+    width: 63px;
+  }
+  .outcome .mini-card {
+    min-height: 60px;
+  }
+  .mini-card .mini-main {
+    padding: 10px 12px;
+    gap: 10px;
+  }
+}

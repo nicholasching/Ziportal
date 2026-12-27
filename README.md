@@ -1,0 +1,102 @@
+# Ziportal
+
+Ziportal queues development checks for your own machines, opens a live preview on a chosen desktop and keeps an optional source copy usable offline. A Mac or PC can coordinate work and run checks at the same time. The CLI, menu bar and system tray share the same local state.
+
+**Development preview · 0.1.0** · [What has been tested](docs/progress.md) · [Desktop builds](docs/packaging.md) · [Try the sample project](examples/README.md)
+
+![Ziportal in dark mode with synthetic waiting, failed, retried and passing checks](docs/images/manager-dark.png)
+
+## Start locally
+
+Use Node.js 24.13 or newer with npm and Git. The checked-in toolchain selection is Node 26. The desktop checks require a graphical session. From the repository root run
+
+```sh
+npm ci
+npm run build
+npm start
+```
+
+Closing the manager leaves Ziportal in the menu bar or notification area. Click its icon for quick controls, or right-click to open the manager or quit. Use `npm start -- --tray` to start with the manager hidden. Network sharing starts only after explicit setup.
+
+**Try it without connecting another machine.** On first launch select **Create Atlas example**. Choose a parent folder outside your checkouts. Ziportal creates a new Atlas notebook project and leaves existing folders alone.
+
+1. On **Overview**, select **Sandbox** and **Start preview**. Edit a note. Close the preview, then reopen a sandbox to see the isolated data reset.
+2. **Run checks** initially dispatches a built-in connection check. This proves the queue works. To test the application, open **Test rules**, choose the reviewed `test` script and optionally select the check before sync. Compare the proposed changes, approve the revision and trust it on this device.
+3. Run checks again. Open **Activity** to inspect the snapshot, elapsed time, device and individual attempts. A check with no matching worker stays pending.
+4. After verification, open **Snapshots** to name and publish the checked snapshot. Link a new or empty **Local snapshot folder** outside any Git checkout, then **Sync verified**. Run `npm run dev` there without a coordinator. Atlas uses local browser storage, so use disposable notes.
+
+For your own project, use **Add project** and select the actual checkout. Review [what gets captured](docs/storage.md) and [what can execute](docs/runner.md) first. Generic live preview supports a self-contained web renderer. A native shell, existing personal profile or custom build pipeline requires a reviewed adapter.
+
+## Use the CLI
+
+After the build, run `node dist/src/cli.js --help` from this repository or [install the local CLI archive](docs/packaging.md#command-line-archive). The example below assumes the installed command. All commands support `--json`, and `-p` selects a registered project when outside its checkout.
+
+```sh
+ziportal project add /path/to/checkout --name sample
+ziportal -p sample submit fixture.pass
+ziportal -p sample list
+ziportal -p sample worker --once
+ziportal -p sample result JOB_ID
+```
+
+The running desktop companion may collect the job before the one-shot worker. Run `npm run demo` for an isolated CLI walkthrough with a coordinator restart, snooze, resume, one accepted result and revocation. It creates two disposable application directories and listens on loopback.
+
+| Task | Command |
+| --- | --- |
+| Inspect selected checks and reasons | `ziportal plan` |
+| Dispatch a checkpoint and return immediately | `ziportal plan --run` |
+| Request a fresh full run | `ziportal plan --run --milestone full` |
+| Check the gate for that exact plan | `ziportal gate PLAN_ID` |
+| Require a physical Windows worker for a fixture | `ziportal submit fixture.pass --target windows` |
+| Inspect attempt history or read a result | `ziportal inspect JOB_ID` or `ziportal result JOB_ID --wait 10` |
+| Pause new work locally | `ziportal snooze 30m` or `ziportal snooze plugged` |
+| Resume new work | `ziportal resume` |
+| Inspect runner limits and capabilities | `ziportal settings` |
+| Choose a source and open a preview | `ziportal sessions` then `ziportal preview --session SESSION_ID --profile sandbox` |
+| Publish verified source and install it locally | `ziportal publish checkpoint --plan PLAN_ID` then `ziportal sync` |
+| Recover an interrupted update or restore the previous copy | `ziportal recover` or `ziportal rollback` |
+
+Run these commands from the enrolled checkout or add `-p sample`. A result exits with status 0 for a pass, 1 for a failed check or error and 2 for pending or exhausted work. A gate exits with status 2 until verification is complete. The guarantee is **one accepted result per job**. Expired attempts can execute again. Use retry-safe checks.
+
+## Pair a companion
+
+1. Put both devices on the same trusted private network. On the coordinator select the project, open **Devices** and choose **Use Tailscale**. Confirm the interface belongs to your tailnet. Keep loopback selected for a same-machine test.
+2. Decide which projects to share. A default grant allows built-in fixtures and reading project results. **Share source, checks and previews** also gives the paired device access to snapshots and the trusted task path. Create a single-use code and enter it with the coordinator address on the companion within five minutes.
+3. Review the current recipe under **Test rules** on the companion before granting local trust. Enable **Allow preview requests** on that device to receive remote window requests. Manual previews and automated testing have independent controls.
+4. **Stop sharing** pauses the desktop listener. **Revoke** invalidates the device grant for every project on that pairing. Existing copies on the other device remain there.
+
+The desktop uses an outbound companion connection to an explicit loopback or tailnet address. Private HTTP requires the protected network. Never expose the listener to the public internet. See [connection and authorization](docs/queue.md#connection-and-authorization) for CLI setup and TLS options.
+
+## State and trust
+
+The private application directory defaults to `~/Library/Application Support/Ziportal` on macOS, `%LOCALAPPDATA%\Ziportal` on Windows and `$XDG_STATE_HOME/ziportal` or `~/.local/state/ziportal` on Linux. Set `ZIPORTAL_HOME` to an isolated directory for experiments. Keep that folder private and outside checkouts. It contains the local SQLite database, credentials, snapshot objects, dependency caches and preview profiles.
+
+- One coordinator owns each project's catalog, queue, reviews and evidence. A transaction records the submitted plan and its jobs. Evidence is scoped to the source, suite and target. A release request starts fresh.
+- Each worker chooses what it trusts and how much capacity to offer. It pulls assignments, renews leases, stores pending completions and reconciles them on reconnect. Results from stale attempts receive no credit.
+- Approved scripts run as the signed-in user in scratch directories with a limited environment. They can execute project code. Only enroll and share sources you trust. The checks are unsuitable for hostile code.
+- A live preview uses a private Vite server and a local sandboxed Electron window. Offline copies change only on sync, recovery or rollback. Normal Git operations belong in the original checkout.
+- [Codex integration](docs/codex.md) is optional. Local notifications are the default. No model call is needed for scheduling or test selection.
+
+![Activity in light mode showing individual attempts and their durations](docs/images/activity-light.png)
+
+## Build and verify
+
+```sh
+npm run check
+npm test
+npm run test:all
+npm run measure:storage
+```
+
+The full suite includes the Node tests, restart demo, private preview, Atlas, accessibility checks and a two-companion UI workflow. Screenshots go to `out/desktop/`. `npm run package:mac` and `npm run package:windows` produce unsigned local builds under `release/`. No publishing or CI dispatch is part of these commands.
+
+| Guide | Subject |
+| --- | --- |
+| [Implementation and validation](docs/progress.md) | Architecture, observed results and outstanding platform checks |
+| [Queue and companion](docs/queue.md) | Pairing, leases, resource limits and power policy |
+| [Test selection](docs/policy.md) | Script approval, examples, evidence and repair budgets |
+| [Execution](docs/runner.md) | Runtime discovery, environment and dependency reuse |
+| [Live preview](docs/preview-host.md) | Source sessions, renderer boundaries and profiles |
+| [Managed copies](docs/storage.md) | Capture, transfer, active process checks and rollback |
+| [Storage measurements](docs/measurements.md) | Reproducible synthetic workload and limitations |
+| [Design references](docs/design-references.md) | Visual decisions and keyboard behavior |

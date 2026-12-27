@@ -1,0 +1,136 @@
+import type { Project, Proposal, Recipe, Review } from '../policy/index.js';
+import type {
+  Attempt,
+  Capacity,
+  Environment,
+  Job,
+  Power,
+  Result,
+  WorkerInfo,
+  WorkerSettings,
+} from '../queue/index.js';
+import type { PreviewProfile, PreviewSession, Publication, StoreStatus } from '../storage/index.js';
+
+export type Page = 'overview' | 'activity' | 'devices' | 'snapshots' | 'rules' | 'settings';
+export type DisplayJob = Pick<
+  Job,
+  | 'id'
+  | 'planId'
+  | 'status'
+  | 'target'
+  | 'checkId'
+  | 'snapshotId'
+  | 'attemptCount'
+  | 'updatedAt'
+  | 'createdAt'
+  | 'workerId'
+  | 'maxAttempts'
+>;
+export type Action =
+  | {
+      kind:
+        | 'state'
+        | 'rollback'
+        | 'open-folder'
+        | 'quit'
+        | 'link'
+        | 'add'
+        | 'sample'
+        | 'add-session'
+        | 'refresh'
+        | 'interrupt'
+        | 'disconnect'
+        | 'close-panel';
+    }
+  | { kind: 'sync'; preview?: boolean }
+  | { kind: 'recover' | 'stop-sharing' | 'start-sharing' }
+  | { kind: 'cancel-invite'; id: string }
+  | { kind: 'select'; id: string }
+  | { kind: 'trust'; projectId: string; version: number }
+  | { kind: 'manage'; page: Page }
+  | { kind: 'publish'; name: string; planId?: string }
+  | { kind: 'check'; full?: boolean }
+  | { kind: 'trace'; ids: string[] }
+  | { kind: 'revoke' | 'approve' | 'result' | 'retire' | 'confirm' | 'remove-session'; id: string }
+  | { kind: 'propose'; recipe: Recipe }
+  | { kind: 'starter'; script: string; smoke: boolean }
+  | { kind: 'configure'; settings: Partial<WorkerSettings> }
+  | { kind: 'invite'; source: boolean; tailnet: boolean; also?: string[] }
+  | { kind: 'pair'; name: string; code: string; url: string }
+  | { kind: 'preview'; profile: PreviewProfile; session: string; stop: boolean; device?: string }
+  | {
+      kind: 'preferences';
+      allowRemote?: boolean;
+      profile?: PreviewProfile;
+      session?: string;
+      device?: string;
+    };
+
+export interface Invite {
+  url: string;
+  code: string;
+  expiresAt: number;
+  invitationId: string;
+}
+export interface ViewState {
+  platform: string;
+  projects: Project[];
+  project?: Project;
+  profile: PreviewProfile;
+  sessions: PreviewSession[];
+  selected?: string;
+  selectedDevice?: string;
+  previewDevices: string[];
+  shared: boolean;
+  previewStatus?: { action: 'open' | 'stop'; status: string };
+  active: Array<{ sessionId: string; profile: PreviewProfile }>;
+  runningHere: number;
+  settings: WorkerSettings;
+  power: Power;
+  capacity: Capacity;
+  runtime: { environment: Environment; issue?: string };
+  jobs: DisplayJob[];
+  store?: StoreStatus;
+  publication?: Publication;
+  devices: WorkerInfo[];
+  rules?: Recipe;
+  reviews: Review[];
+  proposals: Proposal[];
+  error?: string;
+  allowRemote: boolean;
+  connected: boolean;
+  paired: boolean;
+  denied: boolean;
+  workerId?: string;
+  coordinator?: string;
+  listening?: string;
+  lastAddress?: string;
+  tailnet: boolean;
+  lastPlan?: {
+    id: string;
+    snapshotId: string;
+    verified: boolean;
+    manualPending: boolean;
+    blocked: string[];
+    failed: number;
+    pending: number;
+  };
+}
+export interface Reply {
+  state: ViewState;
+  message?: string;
+  transfer?: { changed: number; removed: number };
+  invite?: Invite;
+  result?: Result | null;
+  attempts?: Attempt[];
+}
+
+declare global {
+  interface Window {
+    ziportal: {
+      invoke(action: Action, projectId?: string): Promise<Reply>;
+      fitPanel(height: number): void;
+      listen(fn: (page: Page) => void): () => void;
+    };
+  }
+}

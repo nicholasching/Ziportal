@@ -1,0 +1,321 @@
+import { BrowserWindow, session, type Session } from 'electron';
+import { randomUUID } from 'node:crypto';
+import type { Portal } from '../app/portal.js';
+import type { OpenRequest } from '../app/requests.js';
+import type { PreviewRouting } from '../app/preview-routing.js';
+import { PREVIEW_HEADER, verifyPreviewEndpoint, type PreviewEndpoint } from '../preview/verify.js';
+import type { PreviewAdapter, PreviewInstance, PreviewRequest, PreviewSession } from '../storage/index.js';
+
+function configure(partition: Session, origin: string, token: string) {
+  const websocket = origin.replace(/^http:/, 'ws:');
+  const sameSource = (url: URL | null) =>
+    url &&
+    !url.username &&
+    !url.password &&
+    ((url.protocol === 'http:' && url.origin === origin) ||
+      (url.protocol === 'ws:' && url.origin === websocket));
+  const preventDownload = (event: Electron.Event) => event.preventDefault();
+  const cleanup = () => {
+    partition.webRequest.onBeforeSendHeaders(null);
+    partition.webRequest.onBeforeRequest(null);
+    partition.removeListener('will-download', preventDownload);
+    partition.setPermissionRequestHandler(null);
+    partition.setPermissionCheckHandler(null);
+  };
+  try {
+    partition.setPermissionRequestHandler((_window, _permission, callback) => callback(false));
+    partition.setPermissionCheckHandler(() => false);
+    partition.on('will-download', preventDownload);
+    partition.webRequest.onBeforeRequest((request, respond) => {
+      const url = URL.parse(request.url);
+      respond({ cancel: !sameSource(url) && url?.protocol !== 'data:' && url?.protocol !== 'blob:' });
+    });
+    partition.webRequest.onBeforeSendHeaders(({ url, requestHeaders }, respond) => {
+      for (const key of Object.keys(requestHeaders)) {
+        if (key.toLowerCase() === PREVIEW_HEADER.toLowerCase()) delete requestHeaders[key];
+      }
+      if (sameSource(URL.parse(url))) requestHeaders[PREVIEW_HEADER] = token;
+      respond({ requestHeaders });
+    });
+    return cleanup;
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
+}
+
+async function load(window: BrowserWindow, origin: string, expiresAt?: number) {
+  let loaded = false;
+  window.webContents.once('did-navigate', (_event, url, status) => {
+    loaded = status === 200 && url === origin + '/';
+  });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = expiresAt === undefined ? 15_000 : Math.min(15_000, Math.max(1, expiresAt - Date.now()));
+  try {
+    await Promise.race([
+      window.loadURL(origin + '/'),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Preview startup timed out.')), timeout).unref();
+      }),
+    ]);
+    if (!loaded || window.isDestroyed()) throw new Error('Preview could not open.');
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+interface WindowEntry {
+  window: BrowserWindow;
+  receipt: string;
+  source: PreviewSession;
+  workerId?: string;
+}
+
+/** Every renderer gets an isolated browser context and no IPC or filesystem bridge. */
+export class PreviewWindows implements PreviewAdapter {
+  readonly supportsSandbox = true;
+  private readonly windows = new Map<string, WindowEntry>();
+  private readonly releasing = new Map<string, Promise<void>>();
+  private generation = 0;
+  private closing = false;
+
+  constructor(
+    private portal: Portal,
+    private routing: () => PreviewRouting,
+    private hidden: boolean,
+  ) {}
+
+  private shared(id: string, workerId: string, incoming = false) {
+    const credentials = this.portal.credentials();
+    if (
+      credentials?.workerId !== workerId ||
+      this.portal.bridge.revoked(workerId) ||
+      !credentials.projectIds.includes(id)
+    )
+      return false;
+    const project = this.portal.project(id);
+    return (
+      !project.authority &&
+      project.trusted &&
+      this.portal.state.get('shared.' + id) === true &&
+      (!incoming || this.portal.state.get('remote-preview.' + id) === true)
+    );
+  }
+
+  validate(request: PreviewRequest) {
+    if (this.closing || (request.expiresAt !== undefined && Date.now() >= request.expiresAt)) {
+      throw new Error('Preview request expired.');
+    }
+    const project = this.portal.project(request.projectId);
+    if (!project.trusted) throw new Error('Trust the selected source revision first.');
+    if (
+      project.authority !== !!request.session.checkout ||
+      !this.portal.bridge
+        .sessions(project.id)
+        .some((s) => s.id === request.sessionId && s.hostId === request.hostId)
+    ) {
+      throw new Error('Select a current source session.');
+    }
+    if (!project.authority && !this.shared(project.id, this.portal.credentials()?.workerId ?? '')) {
+      throw new Error('Preview access is unavailable.');
+    }
+  }
+
+  async start(req: PreviewRequest) {
+    this.validate(req);
+    const generation = this.generation;
+    const credentials = req.session.checkout ? undefined : this.portal.credentials();
+    const client = credentials && this.portal.remote();
+    const host = this.routing().host;
+    const current = () => {
+      if (
+        client &&
+        (generation !== this.generation || this.portal.credentials()?.workerId !== client.workerId)
+      ) {
+        throw new Error('Preview source disconnected.');
+      }
+      this.validate(req);
+    };
+    // The host shares one grant across this device's profiles. Order a fast reopen after
+    // any previous release, so the delayed release cannot invalidate the replacement.
+    const key = JSON.stringify([client?.workerId, req.sessionId]);
+    const pending = this.releasing.get(key);
+    if (pending) await pending;
+    current();
+    const endpoint = client
+      ? await client.request<PreviewEndpoint>(req.projectId, 'preview.open', { id: req.sessionId })
+      : await host.open(req.session);
+    const receipt = randomUUID();
+    let cleanup: (() => void) | undefined;
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      this.windows.delete(req.id);
+      cleanup?.();
+      this.portal.previews.exited(req.id, receipt);
+      if (
+        this.portal.previews
+          .active(req.projectId)
+          .some((i) => i.sessionId === req.sessionId && i.id !== req.id)
+      )
+        return;
+      if (!client) host.revoke('local', req.sessionId);
+      else if (
+        this.portal.credentials()?.workerId === client.workerId &&
+        !this.portal.bridge.revoked(client.workerId)
+      ) {
+        const releasing = client
+          .request(req.projectId, 'preview.release', { id: req.sessionId })
+          .then(
+            () => {},
+            () => {},
+          )
+          .finally(() => this.releasing.delete(key));
+        this.releasing.set(key, releasing);
+      }
+    };
+
+    let win: BrowserWindow | undefined;
+    try {
+      current();
+      const origin = await verifyPreviewEndpoint(endpoint, credentials?.url);
+      current();
+      const partition =
+        req.profile === 'sandbox'
+          ? session.fromPartition('zp-' + req.id, { cache: false })
+          : session.fromPath(req.profilePath, { cache: false });
+      cleanup = configure(partition, origin, endpoint.token);
+      await partition.setProxy({ mode: 'direct' });
+      current();
+      const name = this.portal.project(req.projectId).name;
+      win = new BrowserWindow({
+        title: [name, req.session.name, req.profile].join(' · '),
+        width: 1060,
+        height: 740,
+        show: false,
+        backgroundColor: '#fafafa',
+        autoHideMenuBar: true,
+        webPreferences: {
+          session: partition,
+          nodeIntegration: false,
+          contextIsolation: true,
+          sandbox: true,
+          devTools: false,
+        },
+      });
+      win.once('closed', release);
+      this.windows.set(req.id, { window: win, receipt, source: req.session, workerId: client?.workerId });
+      win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      win.webContents.on('will-navigate', (event, url) => {
+        if (URL.parse(url)?.origin !== origin) event.preventDefault();
+      });
+      win.webContents.once('render-process-gone', () => {
+        if (win && !win.isDestroyed()) win.destroy();
+      });
+      win.on('page-title-updated', (event) => event.preventDefault());
+      await load(win, origin, req.expiresAt);
+      current();
+      if (!this.hidden) win.show();
+      return receipt;
+    } catch (error) {
+      if (win && !win.isDestroyed()) win.destroy();
+      release();
+      throw error;
+    }
+  }
+
+  isRunning(instance: PreviewInstance) {
+    const entry = this.windows.get(instance.id);
+    return !!entry && !entry.window.isDestroyed() && entry.receipt === instance.receipt;
+  }
+
+  focus(instance: PreviewInstance) {
+    if (this.isRunning(instance) && !this.hidden) this.windows.get(instance.id)!.window.focus();
+  }
+
+  stop(instance: PreviewInstance) {
+    if (!this.isRunning(instance)) throw new Error('This preview is no longer running.');
+    this.windows.get(instance.id)!.window.destroy();
+  }
+
+  async execute(req: OpenRequest) {
+    const p = this.portal.project(req.projectId);
+    if (this.closing || Date.now() >= req.expiresAt) throw new Error('Request expired.');
+    if (req.action === 'stop') {
+      const active = this.portal.previews
+        .active(p.id)
+        .filter((i) => (!req.sessionId || req.sessionId === i.sessionId) && req.profile === i.profile);
+      if (active.length !== 1) throw new Error('Select a running preview.');
+      return this.portal.previews.stop(active[0].id, this);
+    }
+    if (!p.trusted || (!p.authority && !this.shared(p.id, this.portal.credentials()?.workerId ?? ''))) {
+      throw new Error('Trust the current source revision and check preview access first.');
+    }
+    const session = this.portal.selectedSession(p.id, req.sessionId);
+    if (!session) throw new Error('Select a source session.');
+    await this.portal.previews.launch(session, req.profile, this, { expiresAt: req.expiresAt });
+  }
+
+  async poll(remote = false) {
+    if (this.closing) return;
+    // Another process can remove credentials. The local tick continues even when
+    // the controller has no coordinator left to poll.
+    for (const { workerId, source, window } of this.windows.values()) {
+      const allowed = workerId
+        ? this.shared(source.projectId, workerId)
+        : this.portal.project(source.projectId).trusted;
+      if ((!allowed || !this.portal.selectedSession(source.projectId, source.id)) && !window.isDestroyed())
+        window.destroy();
+    }
+    const device = remote ? this.portal.credentials()?.workerId : this.portal.state.hostId;
+    if (!device || (remote && this.portal.bridge.revoked(device))) {
+      this.closeRemote();
+      return;
+    }
+    const client = remote ? this.portal.remote() : undefined;
+    const queue = this.routing().requests;
+    const generation = this.generation;
+    for (const project of this.portal.policy.list()) {
+      const id = project.id;
+      if (this.closing || (client && generation !== this.generation)) return;
+      if (client && !this.shared(id, device, true)) continue;
+      // Maintenance checks connectivity and revocation separately. Failure of one
+      // request must leave previews of other projects running.
+      const req: OpenRequest | null = client
+        ? await client.request<OpenRequest | null>(id, 'preview.take').catch(() => null)
+        : queue.take(id, device);
+      if (!req || req.projectId !== id || req.device !== device || typeof req.id !== 'string') continue;
+      if (client && (generation !== this.generation || !this.shared(id, device, true))) continue;
+      let ok = false;
+      try {
+        if (
+          ['open', 'stop'].includes(req.action) &&
+          ['default', 'sandbox'].includes(req.profile) &&
+          Number.isSafeInteger(req.expiresAt) &&
+          req.expiresAt <= Date.now() + 35_000
+        ) {
+          await this.execute(req);
+          ok = true;
+        }
+      } catch (error) {
+        if (!client) throw error;
+      } finally {
+        if (!client) queue.finish(id, device, req.id, ok);
+        else if (this.shared(id, device)) {
+          await client.request(id, 'preview.receipt', { id: req.id, ok }).catch(() => {});
+        }
+      }
+    }
+  }
+
+  closeRemote() {
+    this.generation++;
+    for (const entry of this.windows.values()) if (entry.workerId) entry.window.destroy();
+  }
+
+  close() {
+    this.closing = true;
+    for (const entry of this.windows.values()) entry.window.destroy();
+  }
+}

@@ -1,0 +1,17 @@
+node_modules/
+dist/
+out/
+release/
+coverage/
+playwright-report/
+test-results/
+*.tsbuildinfo
+.DS_Store
+*.log
+*.sqlite*
+*.db*
+*.pem
+*.key
+.env*
+.ziportal/
+*.local

@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; connect-src 'self' ws:; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>Atlas · Field notes</title>
+    <link rel="stylesheet" href="./styles.css" />
+    <script type="module" src="./app.js"></script>
+  </head>
+  <body data-pane="editor">
+    <svg class="symbols" aria-hidden="true">
+      <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></symbol>
+      <symbol id="pin" viewBox="0 0 24 24">
+        <path d="M14 3l7 7-2 1-2 2c-.7.8-1 1.5-1 2.5l-.5 3L5.5 8.5 8.5 8c1 0 1.7-.3 2.5-1l2-2zM10 14l-7 7" />
+      </symbol>
+      <symbol id="trash" viewBox="0 0 24 24">
+        <path d="M4 6h16M6 6l1 14h10l1-14M9 6V3h6v3M10 10v6M14 10v6" />
+      </symbol>
+      <symbol id="back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></symbol>
+      <symbol id="tick" viewBox="0 0 24 24"><path d="M5 12l5 5L20 7" /></symbol>
+    </svg>
+
+    <aside aria-label="Notebook">
+      <header class="brand">
+        <svg viewBox="0 0 36 36" role="img" aria-label="Atlas compass" class="logo">
+          <rect x="1" y="1" width="34" height="34" rx="11" />
+          <path d="M7 25 17.5 7 29 25l-11.5-6z" />
+          <circle cx="17.5" cy="25" r="2.5" />
+        </svg>
+        <h1>Atlas</h1>
+        <button id="new-note" title="New note" aria-label="New note">
+          <svg aria-hidden="true"><use href="#plus" /></svg>
+        </button>
+      </header>
+      <label class="search">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="10" cy="10" r="6.5" />
+          <path d="m15 15 5.5 5.5" />
+        </svg>
+        <input
+          id="search"
+          type="search"
+          aria-label="Search notes"
+          placeholder="Search notes"
+          autocomplete="off"
+        />
+        <kbd id="shortcut" aria-hidden="true"></kbd>
+      </label>
+      <div class="list-heading">
+        <h2>All notes</h2>
+        <span id="total"></span>
+      </div>
+      <nav id="notes" aria-label="Notes"></nav>
+    </aside>
+
+    <main>
+      <header class="toolbar">
+        <button id="back-to-list">
+          <svg aria-hidden="true"><use href="#back" /></svg>Notes
+        </button>
+        <div id="save-status" role="status">
+          <svg aria-hidden="true"><use href="#tick" /></svg><span></span>
+        </div>
+        <button id="toggle-pin" aria-label="Pin note" aria-pressed="false">
+          <svg aria-hidden="true"><use href="#pin" /></svg>
+        </button>
+        <button id="delete-note" aria-label="Delete note" title="Delete note">
+          <svg aria-hidden="true"><use href="#trash" /></svg>
+        </button>
+      </header>
+      <section class="paper" aria-label="Note editor">
+        <svg viewBox="0 0 680 128" preserveAspectRatio="xMidYMid slice" class="landscape" aria-hidden="true">
+          <rect width="680" height="128" fill="var(--sky)" />
+          <circle cx="483" cy="60" r="29" fill="#e9aa54" />
+          <path
+            fill="var(--mist)"
+            d="M0 57 37 36 84 52 149 41 201 58 254 38 312 55 360 45 407 68 457 60 500 68 566 26 608 45 680 22V128H0Z"
+          />
+          <path
+            fill="var(--hills)"
+            d="M0 23 64 41 90 35 184 65 215 63 280 85 343 72 415 86 485 77 555 79 630 42 680 48V128H0Z"
+          />
+          <path fill="var(--water)" d="M0 90h680v38H0z" />
+          <path
+            fill="none"
+            stroke="var(--sky)"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            d="M439 95h63m-39 5h57m-90 6h62m-28 8h61m-111 5h56m-140-19h31m-76 10h53"
+          />
+          <path
+            fill="var(--forest)"
+            d="M0 42c46 3 98 30 149 30 54 0 85 11 173 22l-107 4-86 30H0zm680 18-49 7-103 30 97 5 55 18z"
+          />
+          <g fill="var(--foreground)">
+            <path d="M0 83c66-24 148 6 196 12l75 18 88 15H0zm680 7-60 27-96 11h156Z" />
+            <path id="fir" d="m46 30-7 18h3l-8 14h5l-9 17h7l-11 15h40L55 79h7l-9-17h5l-8-14h3Z" />
+            <use href="#fir" transform="translate(30 9) scale(.85)" />
+            <use href="#fir" transform="translate(75 43) scale(.62)" />
+            <use href="#fir" transform="translate(124 60) scale(.5)" />
+            <use href="#fir" transform="translate(599 49) scale(.72)" />
+            <use href="#fir" transform="translate(612 15) scale(1.05)" />
+          </g>
+          <path
+            fill="none"
+            stroke="var(--forest)"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            d="M353 23q7-1 10 5 4-6 12-6m18 12q5-1 8 3 3-4 8-5"
+          />
+        </svg>
+        <time id="updated"></time>
+        <textarea
+          id="title"
+          rows="1"
+          aria-label="Note title"
+          placeholder="Untitled"
+          maxlength="160"
+        ></textarea>
+        <textarea id="body" aria-label="Note text" placeholder="Write a note…"></textarea>
+        <div class="paper-footer">
+          <span id="word-count"></span><span>Atlas &nbsp; / &nbsp; Field notes</span>
+        </div>
+      </section>
+      <section id="empty" hidden>
+        <h2>A fresh notebook</h2>
+        <button id="first-note">Write a note</button>
+      </section>
+    </main>
+
+    <template id="row">
+      <button class="note">
+        <span class="note-title"
+          ><svg aria-label="Pinned"><use href="#pin" /></svg><strong></strong
+        ></span>
+        <span class="snippet"></span>
+        <time></time>
+      </button>
+    </template>
+    <dialog aria-labelledby="question">
+      <h2 id="question">Delete this note?</h2>
+      <p id="delete-summary"></p>
+      <div class="dialog-buttons">
+        <button id="cancel" autofocus>Cancel</button>
+        <button id="confirm-delete">Delete</button>
+      </div>
+    </dialog>
+  </body>
+</html>

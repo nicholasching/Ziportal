@@ -1,0 +1,13 @@
+{
+  "name": "atlas-field-notes",
+  "version": "1.0.0",
+  "description": "A small, offline field notebook for testing Ziportal",
+  "private": true,
+  "type": "module",
+  "main": "main.cjs",
+  "scripts": {
+    "dev": "node dev.js",
+    "test": "node --test",
+    "desktop": "electron ."
+  }
+}

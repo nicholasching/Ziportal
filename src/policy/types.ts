@@ -1,0 +1,193 @@
+import type { Environment, Resources, Target } from '../queue/types.js';
+import type { SnapshotManifest } from '../storage/types.js';
+
+export type Milestone = 'routine' | 'stage' | 'release' | 'full';
+export type ReadBlob = (projectId: string, snapshotId: string, digest: string) => Buffer;
+
+export interface Project {
+  id: string;
+  name: string;
+  version: number;
+  framework: 'electron-vite' | 'electron' | 'vite' | 'node' | 'generic';
+  /** Available script names are informational. Enrollment never authorizes them. */
+  scripts: string[];
+  checkout?: string;
+  store?: string;
+  trusted: boolean;
+  authority: boolean;
+}
+
+export interface Bindings {
+  checkout?: string;
+  store?: string;
+}
+
+export interface Suite {
+  id: string;
+  /** Exact npm script name and SHA-256 of its body. Omit only on built-in fixtures. */
+  script?: string;
+  scriptDigest?: string;
+  platforms?: Target['platform'][];
+  resources?: Resources;
+  /** These input paths must be present in the snapshot to dispatch this suite. */
+  requires?: string[];
+  /** Optional suites are never part of implicit initial/full selection. */
+  manualOnly?: boolean;
+}
+
+export interface Rule {
+  id: string;
+  /** Relative path patterns. A single star matches inside a path segment, ** spans segments. */
+  paths: string[];
+  checks: string[];
+  /** Opt into the narrow color/spacing exception for these explicit CSS selectors only. */
+  visualSelectors?: string[];
+}
+
+export interface Example {
+  name: string;
+  paths: string[];
+  /** Expected suite IDs, unioned across requested targets. */
+  expected: string[];
+  targets?: Target[];
+  css?: Record<string, { before: string; after: string }>;
+}
+
+export interface Recipe {
+  suites: Suite[];
+  rules: Rule[];
+  fallback: string[];
+  /** Opt in to one pinned script as a local pre-activation probe, outside verification gates. */
+  smoke?: string;
+  targets?: Target[];
+  /** Initial and full default to every automatic suite. Stage/release gates are additive. */
+  initial?: string[];
+  required?: Partial<Record<Milestone, string[]>>;
+  examples: Example[];
+}
+
+export interface CatalogItem {
+  id: string;
+  name: string;
+  version: number;
+  framework: Project['framework'];
+  scripts: string[];
+  recipe: Recipe;
+}
+
+export type FindingCode =
+  | 'uncovered'
+  | 'stale-rule'
+  | 'missing-script'
+  | 'changed-script'
+  | 'missing-input'
+  | 'unreachable'
+  | 'invalid-package'
+  | 'unsupported-target';
+
+export interface Finding {
+  code: FindingCode;
+  reason: string;
+  paths: string[];
+  ruleId?: string;
+  checkId?: string;
+  target?: Target;
+}
+
+export interface Review {
+  id: string;
+  projectId: string;
+  subsystem: string;
+  target: Target;
+  code: FindingCode;
+  reason: string;
+  ruleId?: string;
+  paths: string[];
+  suggestions: string[];
+  snapshots: string[];
+  fallbackCount: number;
+  runnerMinutes: number;
+  state: 'open' | 'resolved' | 'retired';
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface PlanOptions {
+  milestone?: Milestone;
+  lineage?: string;
+  targets?: Target[];
+  extra?: string[];
+  /** Reserve fallback allowance and allow accepted results. Omit for inspection. */
+  reserve?: boolean;
+}
+
+export interface PlannedCheck {
+  checkId: string;
+  target: Target;
+  reason: string;
+  ruleIds: string[];
+  paths: string[];
+  baseline?: string;
+  dispatch: boolean;
+  resources?: Resources;
+  reviewIds: string[];
+  dedupeKey?: string;
+}
+
+export interface Plan {
+  id: string;
+  projectId: string;
+  snapshotId: string;
+  version: number;
+  milestone: Milestone;
+  lineage: string;
+  reserved: boolean;
+  manualReview: boolean;
+  createdAt: number;
+  checks: PlannedCheck[];
+  findings: Finding[];
+  blocked: string[];
+  reviews: Review[];
+}
+
+export interface Evidence {
+  projectId: string;
+  planId: string;
+  snapshotId: string;
+  checkId: string;
+  target: Target;
+  passed: boolean;
+  jobId: string;
+  durationMs?: number;
+  /** Successful results on constrained targets require the actual worker environment. */
+  environment?: Environment;
+  workerId?: string;
+}
+
+export interface Gate {
+  verified: boolean;
+  manualPending: boolean;
+  blocked: string[];
+  pending: PlannedCheck[];
+  failed: PlannedCheck[];
+  passed: PlannedCheck[];
+}
+
+export interface Comparison {
+  name: string;
+  before: string[];
+  after: string[];
+  expected: string[];
+  matches: boolean;
+}
+
+export interface Proposal {
+  id: string;
+  projectId: string;
+  baseVersion: number;
+  recipe: Recipe;
+  comparisons: Comparison[];
+  approved: boolean;
+}
+
+export type { SnapshotManifest, Target };

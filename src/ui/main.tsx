@@ -1,0 +1,1582 @@
+import { createRoot } from 'react-dom/client';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import {
+  Activity,
+  AlertCircle,
+  Archive,
+  ArrowRight,
+  Box,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  CircleCheck,
+  CircleDashed,
+  Code2,
+  Copy,
+  Cpu,
+  Folder,
+  FolderOpen,
+  FolderPlus,
+  GitBranch,
+  Laptop,
+  LayoutGrid,
+  Link2,
+  Monitor,
+  MonitorPlay,
+  Moon,
+  PanelLeftOpen,
+  Play,
+  Plus,
+  Power,
+  RefreshCw,
+  Server,
+  Settings2,
+  ShieldCheck,
+  SlidersHorizontal,
+  Square,
+  Wifi,
+  WifiOff,
+  type LucideIcon,
+} from 'lucide-react';
+import type { Action, Invite, Page, Reply, ViewState } from '../desktop/contract.js';
+import type { PreviewProfile } from '../storage/types.js';
+import { MiniCard, newOutcome, actionUpdate, type Update } from './cards.js';
+import { Branch, Steps, Mosaic } from './glyphs.js';
+import { Checks, ActivityPage } from './tracking.js';
+import mark from '../../assets/mark.svg';
+import './style.css';
+
+const compact = new URLSearchParams(location.search).has('panel');
+const api = window.ziportal;
+type Run = (action: Action) => Promise<Reply | undefined>;
+interface Screen {
+  s: ViewState;
+  run: Run;
+}
+const pages: Array<[Page, string, LucideIcon]> = [
+  ['overview', 'Overview', LayoutGrid],
+  ['activity', 'Activity', Activity],
+  ['devices', 'Devices', Laptop],
+  ['snapshots', 'Snapshots', Archive],
+  ['rules', 'Test rules', ShieldCheck],
+  ['settings', 'Settings', SlidersHorizontal],
+];
+const platformName: Record<string, string> = {
+  win32: 'Windows',
+  darwin: 'macOS',
+  linux: 'Linux',
+  macos: 'macOS',
+  windows: 'Windows',
+  any: 'Any device',
+};
+const ago = (t: number) => {
+  const seconds = Math.max(0, (Date.now() - t) / 1000);
+  if (seconds < 60) return 'Just now';
+  if (seconds < 3600) return Math.floor(seconds / 60) + ' min ago';
+  if (seconds < 86400) return Math.floor(seconds / 3600) + ' hr ago';
+  return new Date(t).toLocaleDateString();
+};
+const short = (s?: string) => s?.slice(0, 8);
+function Logo() {
+  return (
+    <div className="logo">
+      <img src={mark} alt="" />
+      Ziportal
+    </div>
+  );
+}
+function Badge({ tone = 'quiet', children }: { tone?: string; children: ReactNode }) {
+  return <span className={'badge ' + tone}>{children}</span>;
+}
+function Field({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <label className="field">
+      <span>{label}</span>
+      {children}
+    </label>
+  );
+}
+function Toggle({
+  label,
+  checked,
+  onChange,
+}: {
+  label: string;
+  checked: boolean;
+  onChange: (value: boolean) => void;
+}) {
+  return (
+    <button
+      className="toggle"
+      role="switch"
+      aria-label={label}
+      aria-checked={checked}
+      onClick={() => onChange(!checked)}
+    >
+      <span />
+    </button>
+  );
+}
+function Confirm({
+  label,
+  accept,
+  title,
+  children,
+  onConfirm,
+  danger = false,
+}: {
+  label: string;
+  accept?: string;
+  title: string;
+  children: ReactNode;
+  onConfirm: () => void;
+  danger?: boolean;
+}) {
+  const modal = useRef<HTMLDialogElement>(null);
+  return (
+    <>
+      <button className={danger ? 'danger' : ''} onClick={() => modal.current?.showModal()}>
+        {label}
+      </button>
+      <dialog ref={modal} aria-label={title}>
+        <form method="dialog" className="form">
+          <div className="decision">
+            {danger ? (
+              <Branch state="paused" label="Access change" />
+            ) : (
+              <Steps status="pending" label="Awaiting confirmation" />
+            )}
+            <h2>{title}</h2>
+          </div>
+          <p>{children}</p>
+          <div className="buttons">
+            <button value="cancel" autoFocus>
+              Cancel
+            </button>
+            <button
+              value="confirm"
+              className={danger ? 'destructive' : 'primary'}
+              onClick={() => onConfirm()}
+            >
+              {accept ?? label}
+            </button>
+          </div>
+        </form>
+      </dialog>
+    </>
+  );
+}
+function Projects({ s, run }: Screen) {
+  return (
+    <div className="picker">
+      <Box size={17} />
+      <select
+        aria-label="Active project"
+        title={s.project?.name}
+        value={s.project?.id ?? ''}
+        onChange={(e) => run({ kind: 'select', id: e.target.value })}
+      >
+        {!s.project && <option value="">No project</option>}
+        {s.projects.map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.name}
+          </option>
+        ))}
+      </select>
+      <ChevronDown size={15} />
+    </div>
+  );
+}
+
+function Welcome({ run }: { run: Run }) {
+  return (
+    <div className="welcome">
+      <div className="pair-art">
+        <Laptop />
+        <span />
+        <Monitor />
+      </div>
+      <h2>Connect your first project</h2>
+      <p>Add a checkout on this device or pair with a coordinator that already has your project.</p>
+      <div className="buttons">
+        <button className="primary" onClick={() => run({ kind: 'add' })}>
+          <FolderPlus />
+          Add project
+        </button>
+        <button onClick={() => run({ kind: 'manage', page: 'devices' })}>
+          <Link2 />
+          Pair device
+        </button>
+      </div>
+      {!compact && (
+        <button className="text" onClick={() => run({ kind: 'sample' })}>
+          Create Atlas example
+          <ArrowRight />
+        </button>
+      )}
+    </div>
+  );
+}
+
+function Preview({ s, run }: Screen) {
+  const p = s.project!;
+  const remote = s.devices.filter((w) => s.previewDevices.includes(w.id));
+  const unavailable = !!s.selectedDevice && !remote.some((w) => w.id === s.selectedDevice && w.online);
+  const request = s.previewStatus;
+  const requestText =
+    request &&
+    (
+      {
+        pending: 'Waiting for the device…',
+        received: 'Request received',
+        failed: 'Could not open or close the preview.',
+        unconfirmed: 'No receipt yet. Check the other device.',
+        done: request.action === 'open' ? 'Preview opened on the selected device' : 'Preview stopped',
+        expired: 'Request expired. Check the device and try again.',
+      } as Record<string, string>
+    )[request.status];
+  const isRemote = !!s.selectedDevice;
+  const active = !isRemote && s.active.find((i) => i.profile === s.profile && i.sessionId === s.selected);
+  const source = s.sessions.find((a) => a.id === s.selected);
+  const inaccessible = !p.authority && (!s.paired || s.denied);
+  const awaiting = request && ['pending', 'received'].includes(request.status);
+  if (inaccessible || !s.shared)
+    return (
+      <section className="preview card">
+        <div className="row wide">
+          <div className="grow">
+            <strong>Live preview</strong>
+            <small>
+              {inaccessible ? 'Pair again to open previews.' : 'This pairing includes fixture checks only.'}
+            </small>
+          </div>
+          <button className="text" onClick={() => run({ kind: 'manage', page: 'devices' })}>
+            <Link2 />
+            Manage pairing
+          </button>
+        </div>
+      </section>
+    );
+  return (
+    <section className="preview card">
+      {!compact && (
+        <div className="row wide">
+          <div className="heading">
+            <MonitorPlay />
+            Live preview
+          </div>
+          {active && (
+            <Badge tone="good">
+              <Activity />
+              Running
+            </Badge>
+          )}
+        </div>
+      )}
+      <div className="preview-grid">
+        <Field label="Source session">
+          <div className="picker">
+            <GitBranch />
+            <select
+              aria-label="Source session"
+              title={source?.name}
+              value={s.selected ?? ''}
+              onChange={(e) => run({ kind: 'preferences', session: e.target.value })}
+            >
+              {!s.selected && (
+                <option value="">{s.sessions.length ? 'Choose a session' : 'No source available'}</option>
+              )}
+              {s.sessions.map((session) => (
+                <option key={session.id} value={session.id}>
+                  {session.name}
+                </option>
+              ))}
+            </select>
+            <ChevronDown />
+          </div>
+        </Field>
+        <div className="field" role="group" aria-label="Local profile">
+          <span>{remote.length ? 'Preview profile' : 'Profile on this device'}</span>
+          <div className="segmented">
+            {(['default', 'sandbox'] as PreviewProfile[]).map((profile) => (
+              <button
+                key={profile}
+                type="button"
+                aria-pressed={s.profile === profile}
+                onClick={() => run({ kind: 'preferences', profile })}
+              >
+                {profile === 'default' ? 'Default' : 'Sandbox'}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+      {remote.length > 0 && (
+        <Field label="Open on">
+          <select
+            value={s.selectedDevice ?? ''}
+            onChange={(e) => run({ kind: 'preferences', device: e.target.value })}
+          >
+            <option value="">This device</option>
+            {remote.map((d) => (
+              <option value={d.id} key={d.id}>
+                {d.name}
+                {!d.online ? ' · offline' : ''}
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
+      <div className="preview-actions">
+        <button
+          className={active && !isRemote ? 'secondary' : 'primary'}
+          disabled={!source || unavailable || !p.trusted || (!p.authority && !s.connected) || !!awaiting}
+          onClick={() =>
+            run({
+              kind: 'preview',
+              session: s.selected!,
+              profile: s.profile,
+              device: s.selectedDevice,
+              stop: !!active && !isRemote,
+            })
+          }
+        >
+          {active && !isRemote ? (
+            <>
+              <Square />
+              Stop preview
+            </>
+          ) : (
+            <>
+              <Play />
+              Start preview
+            </>
+          )}
+        </button>
+        {isRemote && (
+          <button
+            disabled={!source || unavailable || !!awaiting}
+            onClick={() =>
+              run({
+                kind: 'preview',
+                session: s.selected!,
+                profile: s.profile,
+                device: s.selectedDevice,
+                stop: true,
+              })
+            }
+          >
+            Stop
+          </button>
+        )}
+      </div>
+      {!p.trusted ? (
+        <button className="text" onClick={() => run({ kind: 'manage', page: 'rules' })}>
+          <ShieldCheck />
+          Review project access
+        </button>
+      ) : unavailable || (!p.authority && !s.connected) ? (
+        <p className="hint">
+          <WifiOff />
+          Waiting for the other device to reconnect
+        </p>
+      ) : (
+        requestText && (
+          <p className="hint" role="status">
+            {requestText}
+          </p>
+        )
+      )}
+    </section>
+  );
+}
+
+function Testing({ s, run }: Screen) {
+  const settings = s.settings;
+  const snooze = settings.snooze;
+  const limited = settings.batteryCutoff !== null && !s.power.plugged;
+  const low = limited && s.power.percent !== undefined && s.power.percent <= settings.batteryCutoff!;
+  const unknown = limited && (s.power.plugged === undefined || s.power.percent === undefined);
+  const description =
+    snooze === 'plugged'
+      ? 'Until plugged in'
+      : snooze === 'manual'
+        ? 'Until resumed'
+        : snooze
+          ? 'Until ' + new Date(snooze).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+          : !settings.enabled
+            ? 'Testing off'
+            : unknown
+              ? 'Power level unknown'
+              : low
+                ? 'Battery cutoff'
+                : s.project && !s.project.authority && !s.connected
+                  ? 'Coordinator offline'
+                  : s.runtime.issue || (s.project && !s.project.trusted)
+                    ? 'Fixture checks only'
+                    : 'Ready for checks';
+  return (
+    <div className="tools">
+      <div className="row">
+        <Cpu />
+        <div className="grow">
+          <strong>{snooze ? 'Tests snoozed' : 'Automated tests'}</strong>
+          <small>{description}</small>
+        </div>
+        {snooze ? (
+          <button className="text" onClick={() => run({ kind: 'configure', settings: { snooze: null } })}>
+            Resume
+          </button>
+        ) : (
+          <Toggle
+            label="Automated tests"
+            checked={settings.enabled}
+            onChange={(enabled) => run({ kind: 'configure', settings: { enabled } })}
+          />
+        )}
+      </div>
+      {!snooze && settings.enabled && (
+        <div className="row snooze">
+          <Moon />
+          <div className="grow">Snooze testing</div>
+          <select
+            className="inline-select"
+            disabled={!settings.enabled}
+            aria-label="Snooze duration"
+            value=""
+            onChange={(e) => {
+              const v = e.target.value;
+              void run({
+                kind: 'configure',
+                settings: { snooze: v === 'manual' || v === 'plugged' ? v : Date.now() + Number(v) * 60000 },
+              });
+            }}
+          >
+            <option value="" disabled>
+              Choose…
+            </option>
+            <option value="30">30 min</option>
+            <option value="60">1 hour</option>
+            <option value="plugged">Until plugged in</option>
+            <option value="manual">Until resumed</option>
+          </select>
+        </div>
+      )}
+      {!!s.runningHere && (!settings.enabled || snooze || low || unknown) && (
+        <div className="row">
+          <small className="grow">
+            Finishing {s.runningHere} active check{s.runningHere === 1 ? '' : 's'}
+          </small>
+          <Confirm
+            label="Interrupt"
+            title="Interrupt running checks?"
+            onConfirm={() => run({ kind: 'interrupt' })}
+          >
+            Ziportal will ask to requeue checks running in this companion. Interrupted attempts count toward
+            the retry limit.
+          </Confirm>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SnapshotRow({ s, run }: Screen) {
+  return (
+    <div className="row">
+      <Archive />
+      <div className="grow">
+        <strong>Local snapshot</strong>
+        <small>
+          {s.store?.snapshotId
+            ? short(s.store.snapshotId) + ' · ' + ago(s.store.updatedAt!)
+            : s.store
+              ? 'Ready to sync'
+              : 'No folder linked'}
+        </small>
+      </div>
+      {s.store?.snapshotId && (
+        <button className="icon" title="Open snapshot folder" onClick={() => run({ kind: 'open-folder' })}>
+          <FolderOpen />
+        </button>
+      )}
+      <button
+        className="text"
+        disabled={!!s.store && !canSync(s)}
+        onClick={() => run({ kind: s.store ? 'sync' : 'link' })}
+      >
+        {s.store ? 'Sync' : 'Link folder'}
+      </button>
+    </div>
+  );
+}
+
+function canSync(s: ViewState) {
+  return s.shared && s.project?.trusted && (s.project.authority || s.connected);
+}
+
+function Panel({ s, run, children }: Screen & { children?: ReactNode }) {
+  const content = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const element = content.current!;
+    const fit = () => api.fitPanel(Math.ceil(element.getBoundingClientRect().height));
+    const observer = new ResizeObserver(fit);
+    observer.observe(element);
+    fit();
+    return () => observer.disconnect();
+  }, []);
+  const count = s.jobs.filter((j) => ['pending', 'running'].includes(j.status)).length;
+  const failures = s.jobs.filter((j) => ['failed', 'exhausted'].includes(j.status)).length;
+  return (
+    <main className="compact" ref={content}>
+      <header>
+        {s.project ? (
+          <>
+            <img src={mark} alt="Ziportal" />
+            <Projects s={s} run={run} />
+          </>
+        ) : (
+          <Logo />
+        )}
+        <button
+          className="icon"
+          title="Open settings"
+          onClick={() => run({ kind: 'manage', page: 'settings' })}
+        >
+          <Settings2 />
+        </button>
+      </header>
+      {s.project ? (
+        <>
+          <Preview s={s} run={run} />
+          <div className="controls">
+            <SnapshotRow s={s} run={run} />
+            <Testing s={s} run={run} />
+          </div>
+          <button className="summary" onClick={() => run({ kind: 'manage', page: 'activity' })}>
+            {s.jobs.length ? (
+              <Mosaic
+                label="Recent check outcomes"
+                items={s.jobs
+                  .slice(0, 30)
+                  .map((j) => j.status)
+                  .reverse()}
+              />
+            ) : (
+              <Activity />
+            )}
+            <strong>{count ? count + ' active' : 'Check activity'}</strong>
+            <span>
+              {failures
+                ? failures + ' issue' + (failures === 1 ? '' : 's')
+                : s.jobs.length - count + ' completed'}
+            </span>
+            <ChevronRight />
+          </button>
+        </>
+      ) : (
+        <Welcome run={run} />
+      )}
+      {children}
+      <footer>
+        <button className="text" onClick={() => run({ kind: 'manage', page: 'overview' })}>
+          <PanelLeftOpen />
+          Open Ziportal
+        </button>
+        <button className="icon" title="Quit Ziportal" onClick={() => run({ kind: 'quit' })}>
+          <Power />
+        </button>
+      </footer>
+    </main>
+  );
+}
+
+function Overview({ s, run }: Screen) {
+  const p = s.project;
+  if (!p) return <Welcome run={run} />;
+  const plan = s.lastPlan;
+  return (
+    <>
+      <div className="title">
+        <div className="grow">
+          <h1 title={p.name}>{p.name}</h1>
+          <p>
+            {p.authority ? 'Local project' : 'Paired project'} ·{' '}
+            {s.rules?.suites.every((s) => !s.script) ? 'Fixture checks only' : 'Policy v' + p.version}
+          </p>
+        </div>
+        {p.authority && (
+          <button onClick={() => run({ kind: 'check' })}>
+            <Play />
+            Run checks
+          </button>
+        )}
+      </div>
+      <Preview s={s} run={run} />
+      <div className="columns lower">
+        <section className="card">
+          <Testing s={s} run={run} />
+        </section>
+        <section className="card">
+          <SnapshotRow s={s} run={run} />
+          <button className="link-row" onClick={() => run({ kind: 'manage', page: 'devices' })}>
+            <Laptop />
+            Devices
+            <span className="grow right">
+              {p.authority
+                ? s.devices.filter((d) => d.online).length + ' online'
+                : s.connected
+                  ? 'Connected'
+                  : s.denied
+                    ? 'Access denied'
+                    : 'Offline'}
+            </span>
+            <ChevronRight />
+          </button>
+        </section>
+      </div>
+      {plan && (
+        <div className="gate row">
+          {plan.verified ? <CircleCheck className="good" /> : <CircleDashed />}
+          <span className="grow">
+            {plan.verified
+              ? 'Plan verified'
+              : (plan.blocked[0] ??
+                (plan.failed
+                  ? plan.failed + ' failed'
+                  : plan.manualPending
+                    ? 'Visual review required'
+                    : plan.pending + ' checks pending'))}{' '}
+            · {short(plan.snapshotId)}
+          </span>
+          {plan.manualPending && (
+            <button onClick={() => run({ kind: 'confirm', id: plan.id })}>Confirm review</button>
+          )}
+        </div>
+      )}
+      <Checks s={s} run={run} compact />
+    </>
+  );
+}
+
+function Devices({ s, run }: Screen) {
+  const [invite, setInvite] = useState<Invite>();
+  const [source, setSource] = useState(false);
+  const others = s.projects.filter((p) => p.authority && p.id !== s.project?.id);
+  const [also, setAlso] = useState<string[]>([]);
+  const [privateNet, setPrivateNet] = useState(s.tailnet);
+  const [copied, setCopied] = useState(false);
+  const openInvite =
+    invite &&
+    s.coordinator === invite.url &&
+    Date.now() < invite.expiresAt &&
+    !s.devices.some((d) => d.invitationId === invite.invitationId);
+  const pair = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const form = new FormData(e.currentTarget);
+    await run({
+      kind: 'pair',
+      url: String(form.get('url')).trim(),
+      code: String(form.get('code')).trim(),
+      name: String(form.get('name')).trim(),
+    });
+  };
+  return (
+    <>
+      <div className="title">
+        <h1>Devices</h1>
+      </div>
+      <section className="card">
+        <div className="heading">
+          <Laptop />
+          Connected devices
+        </div>
+        <div className="row line">
+          <Branch label="Local connection" />
+          <div className="grow">
+            <strong>This device</strong>
+            <small>
+              {platformName[s.platform]} · {s.coordinator ? 'Coordinator and worker' : 'Local companion'}
+            </small>
+          </div>
+          <Badge tone="good">
+            <Check />
+            Local
+          </Badge>
+        </div>
+        {s.lastAddress && (
+          <div className="row line">
+            <Server />
+            <div className="grow">
+              <strong>
+                {s.coordinator ? 'Sharing enabled' : s.listening ? 'Reconnecting' : 'Sharing stopped'}
+              </strong>
+              <small className="path">{s.coordinator ?? s.lastAddress}</small>
+            </div>
+            {s.listening ? (
+              <Confirm
+                label="Stop sharing"
+                title="Stop sharing on this device?"
+                onConfirm={() => run({ kind: 'stop-sharing' })}
+              >
+                This pauses the coordinator for all projects and closes remote previews. Paired devices can
+                reconnect when sharing resumes.
+              </Confirm>
+            ) : (
+              <button onClick={() => run({ kind: 'start-sharing' })}>Resume sharing</button>
+            )}
+          </div>
+        )}
+        {s.devices
+          .filter((d) => d.invitationId)
+          .map((d) => (
+            <div key={d.id} className="row line">
+              <Branch state={d.online ? 'connected' : 'offline'} label="Device connection" />
+              <div className="grow">
+                <strong>{d.name}</strong>
+                <small>
+                  {d.capabilities
+                    ? [platformName[d.capabilities.platform], d.capabilities.arch, d.capabilities.unavailable]
+                        .filter(Boolean)
+                        .join(' · ')
+                    : 'Awaiting capabilities'}
+                </small>
+              </div>
+              <Badge tone={d.online ? 'good' : 'quiet'}>
+                {d.revoked ? 'Revoked' : d.online ? 'Online' : 'Offline'}
+              </Badge>
+              {!d.revoked && (
+                <Confirm
+                  danger
+                  label="Revoke"
+                  title="Revoke device access?"
+                  onConfirm={() => run({ kind: 'revoke', id: d.id })}
+                >
+                  {d.name} will lose access to all paired projects. Any assigned checks will return to the
+                  queue.
+                </Confirm>
+              )}
+            </div>
+          ))}
+      </section>
+      <div className="columns align-start">
+        {s.project?.authority && (
+          <section className="card form">
+            <div className="heading">
+              <Link2 />
+              Invite a device
+            </div>
+            <p>
+              Pair a companion with <b>{s.project.name}</b>. Each code works once and expires in five minutes.
+            </p>
+            {others.length > 0 && (
+              <details>
+                <summary>Include other projects {also.length ? '(' + also.length + ')' : ''}</summary>
+                {others.map((project) => (
+                  <label className="checkbox" key={project.id}>
+                    <input
+                      type="checkbox"
+                      disabled={openInvite}
+                      checked={also.includes(project.id)}
+                      onChange={(e) => {
+                        setInvite(undefined);
+                        setAlso(
+                          e.target.checked ? [...also, project.id] : also.filter((i) => i !== project.id),
+                        );
+                      }}
+                    />
+                    {project.name}
+                  </label>
+                ))}
+              </details>
+            )}
+            <label className="checkbox">
+              <input
+                type="checkbox"
+                checked={privateNet}
+                disabled={!s.tailnet || openInvite}
+                onChange={(e) => {
+                  setInvite(undefined);
+                  setPrivateNet(e.target.checked);
+                }}
+              />
+              Use Tailscale
+            </label>
+            {!privateNet && <small>Loopback only. Other computers cannot connect.</small>}
+            <label className="checkbox">
+              <input
+                type="checkbox"
+                disabled={openInvite}
+                checked={source}
+                onChange={(e) => {
+                  setInvite(undefined);
+                  setSource(e.target.checked);
+                }}
+              />
+              Share source, checks and previews
+            </label>
+            <small>
+              {source
+                ? 'Allow this device to read project snapshots and run trusted checks.'
+                : 'Only built-in fixtures and project results are shared.'}
+            </small>
+            {!openInvite && (
+              <button
+                className="primary"
+                onClick={async () => {
+                  const reply = await run({ kind: 'invite', source, tailnet: privateNet, also });
+                  setInvite(reply?.invite);
+                  setCopied(false);
+                }}
+              >
+                Create pairing code
+              </button>
+            )}
+            {openInvite && (
+              <div className="pair-code">
+                <code>{invite.url}</code>
+                <strong>{invite.code}</strong>
+                <button
+                  onClick={async () => {
+                    await navigator.clipboard.writeText(invite.url + ' ' + invite.code);
+                    setCopied(true);
+                  }}
+                >
+                  {copied ? <Check /> : <Copy />}
+                  {copied ? 'Copied' : 'Copy details'}
+                </button>
+                <button
+                  className="text"
+                  onClick={async () => {
+                    if (await run({ kind: 'cancel-invite', id: invite.invitationId })) setInvite(undefined);
+                  }}
+                >
+                  Cancel code
+                </button>
+              </div>
+            )}
+          </section>
+        )}
+        <section className="card">
+          {s.paired ? (
+            <div className="form">
+              <div className="heading">
+                <Server />
+                Paired coordinator
+              </div>
+              <p>{s.connected ? 'Catalog connected' : s.denied ? 'Access denied' : 'Waiting to reconnect'}</p>
+              <button onClick={() => run({ kind: 'refresh' })}>
+                <RefreshCw />
+                Refresh projects
+              </button>
+              <Confirm
+                danger
+                label="Disconnect"
+                title="Disconnect this device?"
+                onConfirm={() => run({ kind: 'disconnect' })}
+              >
+                Local snapshot folders will stay on this device. Connecting again requires a new pairing code.
+              </Confirm>
+              {s.project && !s.project.authority && s.shared && (
+                <div className="row">
+                  <div className="grow">Allow preview requests on this device</div>
+                  <Toggle
+                    checked={s.allowRemote}
+                    label="Allow remote previews"
+                    onChange={(allowRemote) => run({ kind: 'preferences', allowRemote })}
+                  />
+                </div>
+              )}
+            </div>
+          ) : (
+            <form className="form" onSubmit={pair}>
+              <div className="heading">
+                <Wifi />
+                Join a coordinator
+              </div>
+              <Field label="Coordinator URL">
+                <input type="url" placeholder="http://100.x.x.x:45822" required name="url" />
+              </Field>
+              <Field label="One-time code">
+                <input required autoComplete="off" placeholder="XXXX-XXXX-XXXX-XXXX" name="code" />
+              </Field>
+              <Field label="This device">
+                <input
+                  required
+                  maxLength={80}
+                  name="name"
+                  defaultValue={platformName[s.platform] + ' companion'}
+                />
+              </Field>
+              <button type="submit">
+                Pair device
+                <ArrowRight />
+              </button>
+            </form>
+          )}
+        </section>
+      </div>
+    </>
+  );
+}
+
+function Snapshots({ s, run }: Screen) {
+  const [name, setName] = useState('');
+  const [preview, setPreview] = useState(false);
+  if (!s.project) return <Welcome run={run} />;
+  return (
+    <>
+      <div className="title">
+        <h1>Snapshots</h1>
+      </div>
+      <section className="card form">
+        <div className="heading">
+          <Folder />
+          Local snapshot folder
+        </div>
+        <p className="path">{s.project.store ?? 'Choose a new or empty folder outside your checkout.'}</p>
+        {s.rules?.smoke && <small>Sync runs {s.rules.smoke} in staging before switching versions.</small>}
+        {!s.shared && <p>Pair with source access to sync snapshots.</p>}
+        {s.store?.recoveryPending && (
+          <div className="warning row">
+            <span className="grow">An update was interrupted. Close the running copy before recovery.</span>
+            <button onClick={() => run({ kind: 'recover' })}>Recover locally</button>
+          </div>
+        )}
+        {s.store?.snapshotId && (
+          <div className="row">
+            <Badge tone="good">
+              <Check />
+              Installed
+            </Badge>
+            <code>{short(s.store.snapshotId)}</code>
+            <small>{ago(s.store.updatedAt!)}</small>
+          </div>
+        )}
+        <div className="buttons">
+          <button
+            className="primary"
+            disabled={!!s.store && !canSync(s)}
+            onClick={() => run({ kind: s.store ? 'sync' : 'link' })}
+          >
+            {s.store ? (
+              <>
+                <RefreshCw />
+                Sync verified
+              </>
+            ) : (
+              <>
+                <FolderPlus />
+                Link folder
+              </>
+            )}
+          </button>
+          {s.store?.snapshotId && (
+            <button onClick={() => run({ kind: 'open-folder' })}>
+              <FolderOpen />
+              Open folder
+            </button>
+          )}
+          {s.store?.previousId && (
+            <Confirm
+              label="Roll back"
+              title="Restore the previous snapshot?"
+              onConfirm={() => run({ kind: 'rollback' })}
+            >
+              The working source will switch to {short(s.store.previousId)}. Application profiles stay
+              unchanged.
+            </Confirm>
+          )}
+          {s.store && canSync(s) && (
+            <Confirm
+              label="Sync preview"
+              title="Allow an unverified version?"
+              accept="Sync latest"
+              onConfirm={() => run({ kind: 'sync', preview: true })}
+            >
+              The newest published code may include changes that have not passed verification. Close any
+              running copy before syncing.
+            </Confirm>
+          )}
+        </div>
+      </section>
+      {s.project.authority && (
+        <section className="card form">
+          <div className="heading">
+            <Archive />
+            Publish a checkpoint
+          </div>
+          <p>
+            {s.publication
+              ? 'Latest · ' + s.publication.name + ' · ' + short(s.publication.snapshotId)
+              : 'No snapshot published yet.'}
+          </p>
+          {s.lastPlan?.verified && !preview && (
+            <small>
+              Publishing the exact source from plan {short(s.lastPlan.id)} · {short(s.lastPlan.snapshotId)}
+              {s.rules?.suites.every((c) => !c.script) ? ' · Fixture checks only' : ''}
+            </small>
+          )}
+          <Field label="Snapshot name">
+            <input
+              maxLength={80}
+              placeholder="Checkpoint name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+          </Field>
+          <label className="checkbox">
+            <input type="checkbox" checked={preview} onChange={(e) => setPreview(e.target.checked)} />
+            Publish the current source as an unverified preview
+          </label>
+          <div className="buttons">
+            <button
+              className="primary"
+              disabled={!name.trim() || (!preview && !s.lastPlan?.verified)}
+              onClick={() => run({ kind: 'publish', name, planId: preview ? undefined : s.lastPlan?.id })}
+            >
+              Publish {preview ? 'preview' : 'verified snapshot'}
+            </button>
+            {!s.lastPlan?.verified && (
+              <button onClick={() => run({ kind: 'check', full: true })}>Run full verification</button>
+            )}
+          </div>
+        </section>
+      )}
+    </>
+  );
+}
+
+function Rules({ s, run }: Screen) {
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState('');
+  const [invalid, setInvalid] = useState('');
+  const [pin, setPin] = useState(s.project?.scripts.includes('test') ? 'test' : '');
+  const [smoke, setSmoke] = useState(false);
+  if (!s.project || !s.rules) return <Welcome run={run} />;
+  return (
+    <>
+      <div className="title">
+        <div className="grow">
+          <h1>Test rules</h1>
+          <p>
+            {s.project.name} · Revision {s.project.version}
+          </p>
+        </div>
+        {s.project.authority && (
+          <button
+            onClick={() => {
+              setValue(JSON.stringify(s.rules, null, 2));
+              setEditing(!editing);
+            }}
+          >
+            <Code2 />
+            {editing ? 'Close editor' : 'Propose changes'}
+          </button>
+        )}
+      </div>
+      {!s.project.trusted && (
+        <section className="card form">
+          <div className="heading">
+            <ShieldCheck />
+            Review local access
+          </div>
+          <p>Trust only sources you control. A trusted recipe can run project code on this device.</p>
+          {s.rules.smoke && <p>Sync will also run {s.rules.smoke} on staged source before activation.</p>}
+          <pre>{JSON.stringify(s.rules.suites, null, 2)}</pre>
+          <button
+            className="primary"
+            onClick={() => run({ kind: 'trust', projectId: s.project!.id, version: s.project!.version })}
+          >
+            Trust revision {s.project.version}
+          </button>
+        </section>
+      )}
+      {s.project.authority &&
+        s.project.version === 1 &&
+        !!s.project.scripts.length &&
+        !editing &&
+        !s.proposals.length && (
+          <section className="card form">
+            <div className="heading">
+              <Code2 />
+              Choose a project check
+            </div>
+            <p>
+              The starter fixture tests the connection. Select a local npm script to propose it for every
+              source change.
+            </p>
+            <Field label="Script in package.json">
+              <select value={pin} onChange={(e) => setPin(e.target.value)}>
+                <option value="">Choose a script</option>
+                {s.project.scripts.map((script) => (
+                  <option key={script} value={script}>
+                    {script}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <label className="checkbox">
+              <input type="checkbox" checked={smoke} onChange={(e) => setSmoke(e.target.checked)} />
+              Also run this check before activating a synced copy
+            </label>
+            <div className="buttons">
+              <button
+                className="primary"
+                disabled={!pin}
+                onClick={() => run({ kind: 'starter', script: pin, smoke })}
+              >
+                Review proposal
+              </button>
+            </div>
+          </section>
+        )}
+      {editing && (
+        <section className="card form">
+          <Field label="Proposed recipe and test cases">
+            <textarea value={value} rows={15} spellCheck={false} onChange={(e) => setValue(e.target.value)} />
+          </Field>
+          {invalid && <p className="warning">{invalid}</p>}
+          <button
+            onClick={async () => {
+              try {
+                setInvalid('');
+                const reply = await run({ kind: 'propose', recipe: JSON.parse(value) });
+                if (reply) setEditing(false);
+              } catch {
+                setInvalid('Enter valid JSON.');
+              }
+            }}
+          >
+            Compare decisions
+          </button>
+        </section>
+      )}
+      {s.proposals.map((p) => (
+        <section key={p.id} className="card form">
+          <div className="heading">
+            <GitBranch />
+            Proposed revision {p.baseVersion + 1}
+          </div>
+          {p.recipe.suites
+            .filter((c) => c.script)
+            .map((c) => (
+              <div className="review-script" key={c.id}>
+                <code>npm run {c.script}</code>
+                <span>{c.id === p.recipe.smoke ? 'Checks and sync' : 'Checks'}</span>
+                <small>SHA-256 · {c.scriptDigest}</small>
+              </div>
+            ))}
+          <div className="comparison headings">
+            <b>Example</b>
+            <b>Current checks</b>
+            <b>Proposed checks</b>
+          </div>
+          {p.comparisons.map((c) => (
+            <div className="comparison" key={c.name}>
+              <span>{c.name}</span>
+              <span>
+                {c.before.length
+                  ? c.before.map((id) => (
+                      <span className={c.after.includes(id) ? '' : 'bad'} key={id}>
+                        {c.after.includes(id) ? '' : '− '}
+                        {id}{' '}
+                      </span>
+                    ))
+                  : 'None'}
+              </span>
+              <span>
+                {c.after.length
+                  ? c.after.map((id) => (
+                      <span className={c.before.includes(id) ? '' : 'good'} key={id}>
+                        {c.before.includes(id) ? '' : '+ '}
+                        {id}{' '}
+                      </span>
+                    ))
+                  : 'None'}
+                {!c.matches && <strong className="bad">Expected {c.expected.join(', ') || 'none'}</strong>}
+              </span>
+            </div>
+          ))}
+          <details>
+            <summary>Review recipe changes</summary>
+            <div className="columns">
+              <pre>{JSON.stringify(s.rules, null, 2)}</pre>
+              <pre>{JSON.stringify(p.recipe, null, 2)}</pre>
+            </div>
+          </details>
+          <button
+            disabled={!p.comparisons.every((c) => c.matches)}
+            onClick={() => run({ kind: 'approve', id: p.id })}
+          >
+            Approve revision
+          </button>
+        </section>
+      ))}
+      {s.project.authority &&
+        (!s.reviews.length ? (
+          <div className="row gate">
+            <CircleCheck className="good" />
+            No outstanding coverage gaps
+          </div>
+        ) : (
+          <section className="card">
+            <div className="heading">
+              <AlertCircle />
+              Needs review<Badge>{s.reviews.length}</Badge>
+            </div>
+            {s.reviews.map((r) => (
+              <div className="line" key={r.id}>
+                <strong>
+                  {r.subsystem} · {platformName[r.target.platform]}
+                </strong>
+                <p>{r.reason}</p>
+                <small>
+                  {r.fallbackCount} automatic fallback · {r.runnerMinutes.toFixed(1)} runner min
+                </small>
+                <div className="buttons">
+                  <button onClick={() => run({ kind: 'check', full: true })}>Run full once</button>
+                  <Confirm
+                    label="Retire target"
+                    title="Close this review?"
+                    onConfirm={() => run({ kind: 'retire', id: r.id })}
+                  >
+                    Confirm this affected target was retired. This closes the review and does not verify any
+                    outstanding checks.
+                  </Confirm>
+                </div>
+              </div>
+            ))}
+          </section>
+        ))}
+      <section className="card">
+        <div className="heading">
+          <GitBranch />
+          Active mappings
+        </div>
+        {s.rules.rules.map((r) => (
+          <div key={r.id} className="line row">
+            <div className="grow">
+              <strong>{r.id}</strong>
+              <small>{r.paths.join(' · ')}</small>
+            </div>
+            <span>{r.checks.join(', ')}</span>
+          </div>
+        ))}
+      </section>
+    </>
+  );
+}
+
+function Settings({ s, run }: Screen) {
+  const save = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const data = new FormData(e.currentTarget);
+    const number = (name: string) => (data.get(name) ? Number(data.get(name)) : null);
+    void run({
+      kind: 'configure',
+      settings: { cpu: number('cpu'), memoryMb: number('memory'), batteryCutoff: number('battery') },
+    });
+  };
+  return (
+    <>
+      <div className="title">
+        <h1>Settings</h1>
+      </div>
+      <div className="columns align-start">
+        <section className="card form">
+          <div className="heading">
+            <Cpu />
+            This device
+          </div>
+          <Testing s={s} run={run} />
+          <p>Snoozing pauses new automated work. Manual previews and offline use stay available.</p>
+          <small>
+            {s.runtime.issue ??
+              'Runner · ' +
+                s.runtime.environment.runtimes
+                  ?.filter((tool) => /^(node|npm):[0-9]+[.]/.test(tool))
+                  .join(' · ')}
+          </small>
+          {!!s.runningHere && s.settings.enabled && !s.settings.snooze && (
+            <Confirm
+              label="Interrupt active checks"
+              title="Interrupt running checks?"
+              onConfirm={() => run({ kind: 'interrupt' })}
+            >
+              Ziportal will ask to requeue {s.runningHere} active check{s.runningHere === 1 ? '' : 's'}. New
+              work can start while testing stays on.
+            </Confirm>
+          )}
+        </section>
+        <section className="card">
+          <form className="form" onSubmit={save}>
+            <div className="heading">
+              <SlidersHorizontal />
+              Capacity
+            </div>
+            <div className="metrics">
+              <div>
+                <strong>{s.capacity.cpu}</strong>
+                <small>CPU units</small>
+              </div>
+              <div>
+                <strong>{(s.capacity.memoryMb / 1024).toFixed(1)}</strong>
+                <small>GiB available</small>
+              </div>
+            </div>
+            <small>{s.capacity.limiting}. Leave fields blank for automatic limits.</small>
+            <Field label="CPU units">
+              <input
+                name="cpu"
+                type="number"
+                min={1}
+                placeholder="Auto"
+                defaultValue={s.settings.cpu ?? ''}
+              />
+            </Field>
+            <Field label="Memory in MiB">
+              <input
+                name="memory"
+                type="number"
+                min={64}
+                placeholder="Auto"
+                defaultValue={s.settings.memoryMb ?? ''}
+              />
+            </Field>
+            <Field label="Battery cutoff when unplugged (%)">
+              <input
+                name="battery"
+                type="number"
+                min={0}
+                max={100}
+                placeholder="Off"
+                defaultValue={s.settings.batteryCutoff ?? ''}
+              />
+            </Field>
+            <button type="submit">Save limits</button>
+          </form>
+        </section>
+      </div>
+      {s.project?.authority && (
+        <section className="card form">
+          <div className="heading">
+            <GitBranch />
+            Preview sources
+          </div>
+          {s.sessions.map((session) => (
+            <div key={session.id} className="row">
+              <div className="grow">
+                <strong>{session.name}</strong>
+                <small className="path">{session.checkout}</small>
+              </div>
+              {(session.checkout !== s.project?.checkout || session.configuration !== 'default') && (
+                <Confirm
+                  label="Remove"
+                  title="Remove this preview source?"
+                  onConfirm={() => run({ kind: 'remove-session', id: session.id })}
+                >
+                  Paired devices will lose access to {session.name}. The checkout and its files will stay on
+                  this device.
+                </Confirm>
+              )}
+            </div>
+          ))}
+          <button onClick={() => run({ kind: 'add-session' })}>
+            <Plus />
+            Add checkout
+          </button>
+        </section>
+      )}
+    </>
+  );
+}
+
+function App() {
+  const [view, setView] = useState<ViewState>();
+  const [page, setPage] = useState<Page>('overview');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState<Update>();
+  const last = useRef<ViewState | undefined>(undefined);
+  const [pending, setPending] = useState(false);
+  const work = useRef(Promise.resolve());
+  const queued = useRef(0);
+  const version = useRef(0);
+  const timer = useRef<number | undefined>(undefined);
+  const perform: Run = async (action) => {
+    const read = action.kind === 'state';
+    const seq = ++version.current;
+    if (!read) {
+      setPending(true);
+      setError('');
+    }
+    try {
+      const reply = await api.invoke(action, view?.project?.id);
+      if (seq !== version.current) return;
+      const changed = last.current?.project?.id !== reply.state.project?.id;
+      const redundant = compact && (action.kind === 'configure' || action.kind === 'preview');
+      const update =
+        (redundant ? undefined : actionUpdate(action, reply)) ?? newOutcome(last.current, reply.state);
+      last.current = reply.state;
+      setView(reply.state);
+      if (changed || redundant) {
+        setError('');
+        setNotice(undefined);
+      }
+      if (update) {
+        setNotice(update);
+        window.clearTimeout(timer.current);
+        timer.current = window.setTimeout(() => setNotice(undefined), 3800);
+      }
+      if (action.kind === 'add' || action.kind === 'pair' || action.kind === 'sample') setPage('overview');
+      return reply;
+    } catch (e) {
+      setError(e instanceof Error ? e.message.replace(/^.*?Error: /, '') : 'Request failed.');
+      return;
+    } finally {
+      if (!read && seq === version.current) setPending(false);
+    }
+  };
+  // Serialize clicks in order. A background refresh may be skipped, a user action may not.
+  const run: Run = (action) => {
+    if (action.kind === 'state') return queued.current ? Promise.resolve(undefined) : perform(action);
+    queued.current++;
+    const next = work.current
+      .then(() => perform(action))
+      .finally(() => {
+        queued.current--;
+      });
+    work.current = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  };
+  useEffect(() => {
+    const refresh = () => {
+      void run({ kind: 'state' });
+    };
+    refresh();
+    const interval = window.setInterval(() => {
+      if (!document.hidden) refresh();
+    }, 1800);
+    const unlisten = api.listen((next) => {
+      setPage(next);
+      refresh();
+    });
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setError('');
+        setNotice(undefined);
+        if (compact) void run({ kind: 'close-panel' });
+      }
+    };
+    window.addEventListener('focus', refresh);
+    window.addEventListener('keydown', escape);
+    return () => {
+      unlisten();
+      window.clearInterval(interval);
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener('keydown', escape);
+    };
+  }, []);
+  useEffect(() => {
+    document.querySelector('.management')?.scrollTo({ top: 0 });
+  }, [page, view?.project?.id]);
+  if (!view)
+    return (
+      <div className="empty" role="status">
+        {error || 'Opening Ziportal…'}
+      </div>
+    );
+  const s = view;
+  const Body = {
+    overview: Overview,
+    activity: ActivityPage,
+    devices: Devices,
+    snapshots: Snapshots,
+    rules: Rules,
+    settings: Settings,
+  }[page];
+  const feedback = (error || notice) && (
+    <div className="outcome" role={error ? 'alert' : 'status'}>
+      {error ? (
+        <MiniCard
+          alert
+          title="Action unavailable"
+          detail={error}
+          symbol={<Steps status="failed" label="Failed" />}
+          dismiss={() => {
+            setError('');
+            setNotice(undefined);
+          }}
+        />
+      ) : (
+        notice && <MiniCard {...notice} dismiss={() => setNotice(undefined)} />
+      )}
+    </div>
+  );
+  return (
+    <>
+      {compact ? (
+        <Panel s={s} run={run}>
+          {feedback}
+        </Panel>
+      ) : (
+        <div className={'app ' + s.platform}>
+          <aside>
+            <Logo />
+            {s.project && (
+              <div className="projects">
+                <Projects s={s} run={run} />
+                <button className="icon" title="Add project" onClick={() => run({ kind: 'add' })}>
+                  <Plus />
+                </button>
+              </div>
+            )}
+            <nav>
+              {pages
+                .filter(([id]) => s.project || ['overview', 'devices', 'settings'].includes(id))
+                .map(([id, label, Icon]) => (
+                  <button
+                    key={id}
+                    aria-current={id === page ? 'page' : undefined}
+                    onClick={() => setPage(id)}
+                  >
+                    <Icon />
+                    {label}
+                    {id === 'rules' && s.reviews.length > 0 && <Badge tone="wait">{s.reviews.length}</Badge>}
+                  </button>
+                ))}
+            </nav>
+            <div className="local-info">
+              <div className="row">
+                {s.paired && !s.connected ? <WifiOff /> : <Laptop />}
+                <div>
+                  <strong>{s.paired ? (s.connected ? 'Connected' : 'Offline') : 'This device'}</strong>
+                  <small>
+                    {platformName[s.platform]} · {s.coordinator ? 'Coordinator' : 'Companion'}
+                  </small>
+                </div>
+              </div>
+            </div>
+          </aside>
+          <main className="management">
+            <div className="content" key={page + '-' + s.project?.id}>
+              {s.error && (
+                <div className="warning row">
+                  <AlertCircle />
+                  {s.error}
+                </div>
+              )}
+              <Body s={s} run={run} />
+            </div>
+          </main>
+        </div>
+      )}
+      {pending && <div className="progress" role="progressbar" aria-label="Processing request" />}
+      {!compact && feedback}
+    </>
+  );
+}
+createRoot(document.getElementById('root')!).render(<App />);

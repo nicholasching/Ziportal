@@ -1,0 +1,623 @@
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import type { DatabaseSync, SQLOutputValue } from 'node:sqlite';
+import { atomic, initialize } from './db.js';
+import type {
+  Assignment,
+  Attempt,
+  Capabilities,
+  Completion,
+  Credentials,
+  Environment,
+  Extension,
+  Job,
+  Lease,
+  Outcome,
+  QueueEvent,
+  QueueOptions,
+  Resources,
+  Result,
+  Snooze,
+  Submission,
+  WorkerClient,
+  WorkerInfo,
+} from './types.js';
+import * as validate from './validation.js';
+import { deny, ensure, identifier, identifiers, positive } from './validation.js';
+
+type Row = Record<string, SQLOutputValue>;
+type WorkerAuth = { workerId: string; projects: string[]; hash: string | null };
+const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+
+function job(row: Row): Job {
+  const value: Job = {
+    ...JSON.parse(String(row.submission)),
+    id: row.id,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    status: row.status,
+    attemptCount: row.attempt_count,
+    maxAttempts: row.max_attempts,
+  };
+  if (row.attempt_id !== null) value.attemptId = String(row.attempt_id);
+  if (row.worker_id !== null) value.workerId = String(row.worker_id);
+  if (row.lease_until !== null) value.leaseUntil = Number(row.lease_until);
+  return value;
+}
+
+function attempt(row: Row): Attempt {
+  return {
+    id: String(row.id),
+    jobId: String(row.job_id),
+    workerId: String(row.worker_id),
+    environment: JSON.parse(String(row.environment)),
+    startedAt: Number(row.started_at),
+    leaseUntil: Number(row.lease_until),
+    status: row.status as Attempt['status'],
+    ...(row.ended_at !== null && { endedAt: Number(row.ended_at) }),
+  };
+}
+
+function eligible(task: Job, workerId: string, report: Capabilities): boolean {
+  const target = task.target;
+  if (target.workerId && target.workerId !== workerId) return false;
+  if (target.platform !== 'any' && target.platform !== report.platform) return false;
+  if (target.arch && target.arch !== report.arch) return false;
+  if (target.desktop && !report.desktop) return false;
+  if (target.toolchain && target.toolchain !== report.toolchain) return false;
+  if (target.runtimes?.some((r) => !report.runtimes?.includes(r))) return false;
+  return (
+    validate.isFixture(task.checkId) ||
+    !!report.trusted?.some(
+      (check) =>
+        check.projectId === task.projectId &&
+        check.checkId === task.checkId &&
+        check.policyVersion === task.policyVersion,
+    )
+  );
+}
+
+function snooze(row: Row, now: number, plugged?: boolean): Snooze | null {
+  if (row.snooze === null) return null;
+  const until: Snooze = JSON.parse(String(row.snooze));
+  if (until === 'plugged' && plugged) return null;
+  if (typeof until === 'number' && until <= now) return null;
+  return until;
+}
+
+/**
+ * Local coordinator authority. Remote peers only ever see a WorkerClient.
+ * Claims, expiration, completion and revocation serialize in the same SQLite writer.
+ */
+export class Queue {
+  readonly #db: DatabaseSync;
+  readonly #now: () => number;
+  readonly #leaseMs: number;
+  readonly #maxAttempts: number;
+  readonly #offlineMs: number;
+  readonly #presence = new Map<string, { lastSeen: number; capabilities: Capabilities }>();
+
+  constructor(db: DatabaseSync, options: QueueOptions = {}) {
+    this.#db = db;
+    this.#now = options.now ?? Date.now;
+    this.#leaseMs = positive(options.leaseMs ?? 60_000, 'lease duration');
+    this.#maxAttempts = positive(options.maxAttempts ?? 3, 'attempt limit');
+    this.#offlineMs = positive(options.offlineMs ?? 30_000, 'offline threshold');
+    initialize(db);
+  }
+
+  submit(input: Submission): Job {
+    const normalized = validate.submission(input);
+    const { projectId, snapshotId, checkId, target, dedupeKey, policyVersion, resources } = normalized;
+    const key =
+      dedupeKey === undefined
+        ? null
+        : hash(
+            JSON.stringify([
+              projectId,
+              snapshotId,
+              checkId,
+              target,
+              policyVersion,
+              resources,
+              dedupeKey,
+              !!normalized.clean,
+            ]),
+          );
+    return atomic(this.#db, () => {
+      const now = this.#now();
+      this.#expire(now);
+      if (key) {
+        const duplicate = this.#db.prepare('SELECT * FROM queue_jobs WHERE dedupe=?').get(key);
+        if (duplicate) return job(duplicate);
+      }
+      const row = this.#db
+        .prepare(
+          `
+        INSERT INTO queue_jobs(id,project_id,submission,dedupe,created_at,updated_at,status,max_attempts)
+        VALUES (?,?,?,?,?,?,'pending',?) RETURNING *
+      `,
+        )
+        .get(randomUUID(), projectId, JSON.stringify(normalized), key, now, now, this.#maxAttempts)!;
+      return job(row);
+    });
+  }
+
+  list(projectId: string): Job[] {
+    this.#recover();
+    return this.#db
+      .prepare('SELECT * FROM queue_jobs WHERE project_id=? ORDER BY rowid DESC')
+      .all(identifier(projectId))
+      .map(job);
+  }
+
+  inspect(projectId: string, jobId: string): Job | null {
+    this.#recover();
+    const row = this.#db
+      .prepare('SELECT * FROM queue_jobs WHERE project_id=? AND id=?')
+      .get(identifier(projectId), identifier(jobId));
+    return row ? job(row) : null;
+  }
+
+  attempts(projectId: string, jobId: string): Attempt[] {
+    this.#recover();
+    return this.#db
+      .prepare(
+        `
+      SELECT a.* FROM queue_attempts a JOIN queue_jobs j ON a.job_id=j.id
+      WHERE j.project_id=? AND j.id=? ORDER BY a.rowid
+    `,
+      )
+      .all(identifier(projectId), identifier(jobId))
+      .map(attempt);
+  }
+
+  result(projectId: string, jobId: string): Result | null {
+    const row = this.#db
+      .prepare(
+        `
+      SELECT r.result FROM queue_results r JOIN queue_jobs j ON r.job_id=j.id
+      WHERE j.project_id=? AND j.id=?
+    `,
+      )
+      .get(identifier(projectId), identifier(jobId));
+    return row ? JSON.parse(String(row.result)) : null;
+  }
+
+  events(projectId: string): QueueEvent[] {
+    this.#recover();
+    return this.#db
+      .prepare('SELECT event FROM queue_events WHERE project_id=? ORDER BY rowid')
+      .all(identifier(projectId))
+      .map((row) => JSON.parse(String(row.event)));
+  }
+
+  workers(projectId: string): WorkerInfo[] {
+    const now = this.#now();
+    return this.#db
+      .prepare(
+        `
+      SELECT d.* FROM queue_devices d JOIN queue_scopes s ON d.id=s.worker_id
+      WHERE s.project_id=? ORDER BY d.rowid
+    `,
+      )
+      .all(identifier(projectId))
+      .map((row) => {
+        const id = String(row.id);
+        const presence = this.#presence.get(id);
+        const revoked = row.revoked_at !== null;
+        const info: WorkerInfo = {
+          id,
+          name: String(row.name),
+          pairedAt: Number(row.paired_at),
+          revoked,
+          snooze: snooze(row, now),
+          online: !revoked && !!presence && now - presence.lastSeen < this.#offlineMs,
+        };
+        if (row.invitation_id) info.invitationId = String(row.invitation_id);
+        if (presence && !revoked) {
+          info.lastSeen = presence.lastSeen;
+          info.capabilities = structuredClone(presence.capabilities);
+          delete info.capabilities.occupied;
+          delete info.capabilities.accounted;
+          info.capabilities.trusted = info.capabilities.trusted?.filter(
+            (check) => check.projectId === projectId,
+          );
+        }
+        return info;
+      });
+  }
+
+  snooze(projectId: string, workerId: string, until: Snooze): void {
+    this.#setSnooze(projectId, workerId, validate.snoozeValue(until));
+  }
+
+  resume(projectId: string, workerId: string): void {
+    this.#setSnooze(projectId, workerId, null);
+  }
+
+  #setSnooze(projectId: string, workerId: string, until: Snooze | null): void {
+    const result = this.#db
+      .prepare(
+        `
+      UPDATE queue_devices SET snooze=? WHERE id=? AND revoked_at IS NULL AND
+        EXISTS(SELECT 1 FROM queue_scopes WHERE project_id=? AND worker_id=queue_devices.id)
+    `,
+      )
+      .run(until === null ? null : JSON.stringify(until), identifier(workerId), identifier(projectId));
+    if (!result.changes) deny();
+  }
+
+  revoke(workerId: string): void {
+    atomic(this.#db, () => {
+      const now = this.#now();
+      const result = this.#db
+        .prepare('UPDATE queue_devices SET revoked_at=? WHERE id=? AND revoked_at IS NULL')
+        .run(now, identifier(workerId));
+      if (result.changes) {
+        const tasks = this.#db
+          .prepare("SELECT * FROM queue_jobs WHERE worker_id=? AND status='running'")
+          .all(workerId);
+        for (const task of tasks) this.#abandon(job(task), 'revoked', now);
+        this.#presence.delete(workerId);
+      }
+    });
+  }
+
+  issuePairing(
+    projectIds: string[],
+    ttlMs = 5 * 60_000,
+    allowCustomChecks = false,
+  ): {
+    code: string;
+    expiresAt: number;
+    invitationId: string;
+  } {
+    const projects = identifiers(projectIds, 'projects');
+    ensure(projects.length, 'Choose at least one project');
+    ensure(typeof allowCustomChecks === 'boolean', 'Invalid check authorization');
+    ensure(positive(ttlMs, 'pairing duration') <= 15 * 60_000, 'Pairing duration cannot exceed 15 minutes');
+    const code = randomBytes(8).toString('hex').toUpperCase().match(/.{4}/g)!.join('-');
+    const invitationId = randomUUID();
+    const now = this.#now();
+    const expiresAt = now + ttlMs;
+    atomic(this.#db, () => {
+      this.#db
+        .prepare(
+          `
+        DELETE FROM queue_custom_grants WHERE invitation_id IN
+          (SELECT invitation_id FROM queue_pairings WHERE expires_at<=?)
+      `,
+        )
+        .run(now);
+      this.#db.prepare('DELETE FROM queue_pairings WHERE expires_at<=?').run(now);
+      this.#db
+        .prepare('INSERT INTO queue_pairings(code_hash,invitation_id,projects,expires_at) VALUES(?,?,?,?)')
+        .run(hash(code.replaceAll('-', '')), invitationId, JSON.stringify(projects), expiresAt);
+      if (allowCustomChecks) {
+        this.#db.prepare('INSERT INTO queue_custom_grants(invitation_id) VALUES(?)').run(invitationId);
+      }
+    });
+    return { code, expiresAt, invitationId };
+  }
+
+  cancelPairing(invitationId: string): boolean {
+    return atomic(this.#db, () => {
+      const removed = this.#db
+        .prepare('DELETE FROM queue_pairings WHERE invitation_id=?')
+        .run(identifier(invitationId));
+      if (removed.changes)
+        this.#db.prepare('DELETE FROM queue_custom_grants WHERE invitation_id=?').run(invitationId);
+      return !!removed.changes;
+    });
+  }
+
+  pair(code: string, deviceName: string): Omit<Credentials, 'url'> {
+    const name = validate.label(deviceName, 'device name');
+    if (typeof code !== 'string' || code.length > 64) deny();
+    const digest = hash(code.replace(/[ -]/g, '').toUpperCase());
+    return atomic(this.#db, () => {
+      const now = this.#now();
+      const pair = this.#db
+        .prepare('DELETE FROM queue_pairings WHERE code_hash=? AND expires_at>? RETURNING *')
+        .get(digest, now);
+      if (!pair) deny();
+      const workerId = randomUUID();
+      const token = randomBytes(32).toString('base64url');
+      const projectIds: string[] = JSON.parse(String(pair.projects));
+      this.#db
+        .prepare('INSERT INTO queue_devices(id,name,paired_at,invitation_id,token_hash) VALUES(?,?,?,?,?)')
+        .run(workerId, name, now, pair.invitation_id, hash(token));
+      this.#grant(workerId, projectIds);
+      return { workerId, deviceName: name, token, projectIds };
+    });
+  }
+
+  #grant(workerId: string, projects: string[]): void {
+    const grant = this.#db.prepare('INSERT OR IGNORE INTO queue_scopes(worker_id,project_id) VALUES(?,?)');
+    for (const projectId of projects) grant.run(workerId, projectId);
+  }
+
+  localWorker(
+    workerId: string,
+    projectIds: string[],
+    deviceName = workerId,
+    extension?: Extension,
+  ): WorkerClient {
+    const projects = identifiers(projectIds, 'projects');
+    ensure(projects.length, 'Choose at least one project');
+    const name = validate.label(deviceName, 'device name');
+    const auth = { workerId: identifier(workerId), projects, hash: null };
+    atomic(this.#db, () => {
+      this.#db
+        .prepare('INSERT OR IGNORE INTO queue_devices(id,name,paired_at) VALUES(?,?,?)')
+        .run(workerId, name, this.#now());
+      this.#authorize(auth);
+      this.#grant(workerId, projects);
+    });
+    return this.#client(auth, extension);
+  }
+
+  authenticate(token: string, extension?: Extension): WorkerClient {
+    if (typeof token !== 'string' || !/^[\w-]{43}$/.test(token)) deny();
+    const digest = hash(token);
+    const row = this.#db
+      .prepare('SELECT id FROM queue_devices WHERE token_hash=? AND revoked_at IS NULL')
+      .get(digest);
+    if (!row) deny();
+    const workerId = String(row.id);
+    const projects = this.#db
+      .prepare('SELECT project_id FROM queue_scopes WHERE worker_id=? ORDER BY project_id')
+      .all(workerId)
+      .map((scope) => String(scope.project_id));
+    return this.#client({ workerId, projects, hash: digest }, extension);
+  }
+
+  #authorize(auth: WorkerAuth, projectId?: string): Row {
+    const row = this.#db
+      .prepare('SELECT * FROM queue_devices WHERE id=? AND revoked_at IS NULL')
+      .get(auth.workerId);
+    if (
+      !row ||
+      row.token_hash !== auth.hash ||
+      (projectId !== undefined && !auth.projects.includes(projectId))
+    )
+      deny();
+    return row;
+  }
+
+  #client(auth: WorkerAuth, extension?: Extension): WorkerClient {
+    return {
+      workerId: auth.workerId,
+      projectIds: [...auth.projects],
+      claim: async (report) => this.#claim(auth, validate.capabilities(report)),
+      renew: async (data) => this.#advance(auth, validate.lease(data), 'renew'),
+      interrupt: async (data) => this.#advance(auth, validate.lease(data), 'interrupt'),
+      complete: async (data, outcome) => this.#finish(auth, validate.lease(data), validate.outcome(outcome)),
+      request: async <T>(projectId: string, path: string, body?: unknown) => {
+        this.#authorize(auth, identifier(projectId));
+        if (!extension) throw new validate.ProtocolError('Unknown operation', 404);
+        return (await extension({
+          projectId,
+          workerId: auth.workerId,
+          path: identifier(path, 'operation'),
+          body,
+        })) as T;
+      },
+    };
+  }
+
+  #claim(auth: WorkerAuth, report: Capabilities): Assignment | null {
+    return atomic(this.#db, () => {
+      const device = this.#authorize(auth);
+      const now = this.#now();
+      this.#expire(now);
+      // A peer's approval list can only narrow the coordinator's original device grant.
+      if (
+        auth.hash !== null &&
+        !this.#db.prepare('SELECT 1 FROM queue_custom_grants WHERE invitation_id=?').get(device.invitation_id)
+      )
+        report.trusted = [];
+      const { workerId, projects } = auth;
+      this.#presence.set(workerId, { capabilities: report, lastSeen: now });
+      if (snooze(device, now, report.power?.plugged) !== null) return null;
+      if (device.snooze !== null) {
+        this.#db.prepare('UPDATE queue_devices SET snooze=NULL WHERE id=?').run(workerId);
+      }
+      if (report.unavailable) return null;
+      // Budget is per device, including active attempts belonging to other projects.
+      const remaining = { ...report.capacity };
+      const busy = new Set<string>(report.occupied);
+      const accounted = new Set(report.accounted);
+      const running = this.#db.prepare(
+        "SELECT attempt_id,submission FROM queue_jobs WHERE worker_id=? AND status='running'",
+      );
+      for (const row of running.iterate(workerId)) {
+        const cost: Resources = JSON.parse(String(row.submission)).resources;
+        if (!accounted.has(String(row.attempt_id))) {
+          remaining.cpu -= cost.cpu;
+          remaining.memoryMb -= cost.memoryMb;
+        }
+        for (const key of cost.exclusive ?? []) busy.add(hash(key));
+      }
+      if (remaining.cpu <= 0 || remaining.memoryMb <= 0) return null;
+      const pending = this.#db.prepare(`
+        SELECT * FROM queue_jobs WHERE status='pending' AND project_id IN (SELECT value FROM json_each(?))
+        ORDER BY rowid
+      `);
+      let selected: Job | undefined;
+      for (const row of pending.iterate(JSON.stringify(projects))) {
+        const candidate = job(row);
+        const { cpu, memoryMb, exclusive } = candidate.resources;
+        if (
+          cpu > remaining.cpu ||
+          memoryMb > remaining.memoryMb ||
+          exclusive?.some((key) => busy.has(hash(key)))
+        )
+          continue;
+        if (!eligible(candidate, workerId, report)) continue;
+        selected = candidate;
+        break;
+      }
+      if (!selected) return null;
+      const id = randomUUID();
+      const until = now + this.#leaseMs;
+      const { platform, arch, toolchain, runtimes, desktop } = report;
+      const environment: Environment = { platform, arch, toolchain, runtimes, desktop };
+      this.#db
+        .prepare(
+          `
+        INSERT INTO queue_attempts(id,job_id,worker_id,environment,started_at,lease_until,status)
+        VALUES (?,?,?,?,?,?,'running')
+      `,
+        )
+        .run(id, selected.id, workerId, JSON.stringify(environment), now, until);
+      this.#db
+        .prepare(
+          `
+        UPDATE queue_jobs SET status='running',attempt_id=?,worker_id=?,lease_until=?,updated_at=?,
+          attempt_count=attempt_count+1 WHERE id=? AND status='pending'
+      `,
+        )
+        .run(id, workerId, until, now, selected.id);
+      return {
+        projectId: selected.projectId,
+        jobId: selected.id,
+        attemptId: id,
+        snapshotId: selected.snapshotId,
+        checkId: selected.checkId,
+        resources: selected.resources,
+        policyVersion: selected.policyVersion,
+        clean: selected.clean,
+        leaseUntil: until,
+        leaseMs: this.#leaseMs,
+      };
+    });
+  }
+
+  #recover(): void {
+    const now = this.#now();
+    if (
+      this.#db.prepare("SELECT 1 FROM queue_jobs WHERE status='running' AND lease_until<=? LIMIT 1").get(now)
+    ) {
+      atomic(this.#db, () => this.#expire(now));
+    }
+  }
+
+  #expire(now: number): void {
+    const expired = this.#db
+      .prepare("SELECT * FROM queue_jobs WHERE status='running' AND lease_until<=?")
+      .all(now);
+    for (const row of expired) this.#abandon(job(row), 'expired', now);
+  }
+
+  #abandon(task: Job, reason: 'interrupted' | 'expired' | 'revoked', now: number): void {
+    this.#db
+      .prepare("UPDATE queue_attempts SET status=?,ended_at=? WHERE id=? AND status='running'")
+      .run(reason, now, task.attemptId!);
+    const exhausted = task.attemptCount >= task.maxAttempts;
+    this.#db
+      .prepare(
+        `
+      UPDATE queue_jobs SET status=?,lease_until=NULL,updated_at=?,attempt_id=?,worker_id=? WHERE id=?
+    `,
+      )
+      .run(
+        exhausted ? 'exhausted' : 'pending',
+        now,
+        exhausted ? task.attemptId! : null,
+        exhausted ? task.workerId! : null,
+        task.id,
+      );
+    if (exhausted) this.#event(task, 'exhausted', now);
+  }
+
+  #current(auth: WorkerAuth, lease: Lease, now: number): Job | null {
+    this.#authorize(auth, lease.projectId);
+    this.#expire(now);
+    const row = this.#db
+      .prepare(
+        `
+      SELECT * FROM queue_jobs WHERE id=? AND project_id=? AND attempt_id=? AND worker_id=?
+    `,
+      )
+      .get(lease.jobId, lease.projectId, lease.attemptId, auth.workerId);
+    if (!row) return null;
+    const task = job(row);
+    return task.snapshotId === lease.snapshotId ? task : null;
+  }
+
+  #advance(auth: WorkerAuth, lease: Lease, action: 'renew' | 'interrupt'): boolean {
+    return atomic(this.#db, () => {
+      const now = this.#now();
+      const task = this.#current(auth, lease, now);
+      if (task?.status !== 'running') return false;
+      if (action === 'interrupt') {
+        this.#abandon(task, 'interrupted', now);
+      } else {
+        const until = now + this.#leaseMs;
+        this.#db
+          .prepare('UPDATE queue_jobs SET lease_until=?,updated_at=? WHERE id=?')
+          .run(until, now, task.id);
+        this.#db.prepare('UPDATE queue_attempts SET lease_until=? WHERE id=?').run(until, lease.attemptId);
+        const presence = this.#presence.get(auth.workerId);
+        if (presence) presence.lastSeen = now;
+      }
+      return true;
+    });
+  }
+
+  #finish(auth: WorkerAuth, lease: Lease, outcome: Outcome): Completion {
+    return atomic(this.#db, () => {
+      const now = this.#now();
+      const task = this.#current(auth, lease, now);
+      if (!task || task.status === 'exhausted') return 'stale';
+      if (task.status !== 'running') {
+        const stored = this.result(task.projectId, task.id);
+        return stored &&
+          stored.status === outcome.status &&
+          stored.summary === outcome.summary &&
+          stored.diagnostics === outcome.diagnostics
+          ? 'duplicate'
+          : 'stale';
+      }
+      const active = attempt(
+        this.#db.prepare('SELECT * FROM queue_attempts WHERE id=?').get(lease.attemptId)!,
+      );
+      const result: Result = {
+        ...lease,
+        ...outcome,
+        workerId: auth.workerId,
+        checkId: task.checkId,
+        environment: active.environment,
+        startedAt: active.startedAt,
+        completedAt: now,
+      };
+      this.#db
+        .prepare('INSERT INTO queue_results(job_id,attempt_id,result) VALUES(?,?,?)')
+        .run(task.id, lease.attemptId, JSON.stringify(result));
+      this.#db
+        .prepare("UPDATE queue_attempts SET status='completed',ended_at=? WHERE id=?")
+        .run(now, lease.attemptId);
+      this.#db
+        .prepare('UPDATE queue_jobs SET status=?,lease_until=NULL,updated_at=? WHERE id=?')
+        .run(outcome.status, now, task.id);
+      this.#event(task, outcome.status, now);
+      return 'accepted';
+    });
+  }
+
+  #event(task: Job, status: QueueEvent['status'], now: number): void {
+    const event: QueueEvent = {
+      id: randomUUID(),
+      projectId: task.projectId,
+      jobId: task.id,
+      snapshotId: task.snapshotId,
+      attemptId: task.attemptId!,
+      status,
+      createdAt: now,
+    };
+    this.#db
+      .prepare('INSERT INTO queue_events(id,project_id,job_id,event) VALUES(?,?,?,?)')
+      .run(event.id, task.projectId, task.id, JSON.stringify(event));
+  }
+}

@@ -1,0 +1,98 @@
+{
+  "name": "ziportal",
+  "author": "Ziportal contributors",
+  "version": "0.1.0",
+  "description": "Private device coordination for development checks, previews and offline workspaces",
+  "private": true,
+  "type": "module",
+  "main": "dist/src/desktop/main.js",
+  "bin": {
+    "ziportal": "dist/src/cli.js"
+  },
+  "engines": {
+    "node": ">=24.13.0"
+  },
+  "scripts": {
+    "build:core": "tsc",
+    "build:ui": "vite build --config scripts/vite.config.ts",
+    "build": "npm run build:core && npm run build:ui",
+    "check": "tsc --noEmit",
+    "format:check": "prettier --check src test scripts examples/atlas",
+    "test": "npm run build:core && node --test \"dist/test/**/*.test.js\"",
+    "test:desktop": "npm run build && node scripts/check-desktop.mjs",
+    "start": "electron .",
+    "dev": "npm run build && npm start",
+    "cli": "node dist/src/cli.js",
+    "demo": "npm run build:core && node scripts/demo.mjs",
+    "package:mac": "npm run build && node scripts/package.mjs mac",
+    "package:windows": "npm run build && node scripts/package.mjs windows",
+    "assets": "node scripts/assets.mjs",
+    "test:all": "npm test && npm run demo && npm run test:preview && npm run test:atlas && npm run test:desktop && node scripts/check-pairing.mjs",
+    "test:preview": "npm run build:core && node scripts/check-preview.mjs",
+    "test:atlas": "npm run build:core && node scripts/check-atlas.mjs",
+    "measure:storage": "npm run build:core && node scripts/measure-storage.mjs",
+    "test:pairing": "npm run build && node scripts/check-pairing.mjs",
+    "test:codex-proxy": "npm run build:core && node scripts/check-codex-proxy.mjs",
+    "package:cli": "npm run build:core && node scripts/package-cli.mjs",
+    "package:cli:windows": "npm run build:core && node scripts/package-cli.mjs --os=win32 --cpu=x64"
+  },
+  "build": {
+    "appId": "dev.ziportal.companion",
+    "productName": "Ziportal",
+    "files": [
+      "dist/src/**/*",
+      "dist/ui/**/*",
+      "examples/atlas/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "directories": {
+      "output": "release"
+    },
+    "mac": {
+      "category": "public.app-category.developer-tools",
+      "target": [
+        "zip"
+      ],
+      "identity": null,
+      "icon": "assets/icon.icns"
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "signExecutable": false,
+      "icon": "assets/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  },
+  "devDependencies": {
+    "@electron/asar": "3.4.1",
+    "@resvg/resvg-js": "2.6.2",
+    "@types/node": "24.19.5",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "axe-core": "4.14.1",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "lucide-react": "1.96.0",
+    "playwright": "1.66.1",
+    "prettier": "3.10.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "6.0.3"
+  },
+  "dependencies": {
+    "commander": "14.0.3",
+    "vite": "8.4.6"
+  },
+  "overrides": {
+    "minimatch@>=7 <11.0.8": "11.0.28",
+    "semver@7.7.4": "7.8.6",
+    "tar@<=8.0.1": "8.2.2"
+  }
+}

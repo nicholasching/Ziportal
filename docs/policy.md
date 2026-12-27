@@ -1,0 +1,68 @@
+# Project enrollment and verification policy
+
+Each project has a stable UUID. The coordinator owns its versioned catalog. The registration database, local checkout and snapshot folder bindings, trust decisions, result evidence and review records belong in private application data. Keep them out of the source tree.
+
+A new registration authorizes the harmless built-in fixture only. Its success proves queue delivery. Configure and review real suites before using a gate as evidence about the project. Discovery reads filenames and hashes package scripts without loading project code. A catalog advertises the framework, safe script names and approved recipe. It carries no checkout, store, user profile, command body or device-local trust decision. Imported revisions start untrusted.
+
+The companion replays the selection examples before accepting a new catalog. A stale revision, a conflicting update with the same version, or failing examples leave the active catalog, trust and folder choices intact. Keep development checkouts separate from replaceable snapshot folders. A combined rebind cannot swap the old folder roles.
+
+Calling `policy.distrust(project)` on a companion clears local approval while preserving the catalog and folder bindings. Restarting the companion and importing the same revision leave it untrusted. Review the current recipe and use `ziportal project trust <project> --revision <number>` to authorize it again.
+
+## From a fixture to an approved script
+
+The service example below assumes a coordinator `Policy` instance, a registered checkout with a reviewed `npm run test` command, and an immutable manifest from `SnapshotStore.capture`. All paths in policies are relative to the source root. The script body hash must match the exact UTF-8 string from `package.json`. Review the body and source locally before approving these operations.
+
+```ts
+const candidate = {
+  suites: [{
+    id: 'unit',
+    script: 'test',
+    scriptDigest: policy.inventory(project.id).test,
+    resources: { cpu: 2, memoryMb: 2048 },
+  }],
+  targets: [{ platform: 'macos' as const }, { platform: 'windows' as const }],
+  rules: [{ id: 'logic', paths: ['src/**', 'test/**'], checks: ['unit'] }],
+  fallback: ['unit'],
+  examples: [
+    { name: 'Logic', paths: ['src/feature.ts'], expected: ['unit'] },
+    { name: 'Unmapped executable', paths: ['tools/new.js'], expected: ['unit'] },
+  ],
+};
+const proposal = policy.propose(project.id, candidate);
+console.table(proposal.comparisons);
+```
+
+Inspect the before/after comparison and proposed executable changes. A failed example or stale proposal cannot activate. The coordinator approves with `policy.approve(project.id, proposal.id)`. Each executing machine must separately trust the exact current revision with `policy.trust(project.id, version)`. The runner checks the script pin again in the isolated workspace. Adding a suite to an untrusted catalog never enables its execution automatically. The [runner guide](runner.md) explains dependency preparation and isolation.
+
+To opt into an application smoke test during [snapshot sync](storage.md), set the recipe's optional `smoke` field to a pinned automatic script suite ID such as `unit`. Ziportal runs the script on the prepared candidate before activation. A failed smoke test prevents activation. The probe receives no verification credit. Built-in fixtures, manual-only suites and unknown names are invalid smoke checks.
+
+## Selection and gates
+
+- `plan(project, manifest, options)` validates the project-scoped source digest. Without `reserve: true` it records an inspection and associated findings. It spends no fallback allowance and cannot verify a snapshot.
+- At dispatch the application wraps planning and all queue submissions in one SQLite transaction. A rollback also undoes a new fallback reservation. Submit only checks with `dispatch` set. Independent checks can run while a mapping or another suite is blocked.
+- A rule contains `id`, `paths` and `checks`. Use `*` within a path component or `**` as an entire component for recursive matching. Unsupported patterns, unknown fields, missing script pins and unknown suite references fail validation. `requires` lists exact mandatory source files. `manualOnly` suites can be explicitly added without making them default gates.
+- Configure `targets` to enforce concrete platform requirements. A caller can refine a target or add another one. The configured platform cannot be silently dropped. Use architecture, worker, runtime, desktop and toolchain constraints when relevant. Success on a constrained target requires the observed environment to match. An unconstrained fixture uses `any`. An empty runtime list or `desktop: false` adds no constraint.
+- Inputs are compared against the last matching successful manifest for each source lineage, suite, requested target and compatible policy definition. Both sides of moves and executable-bit changes count. Passing results retain the observed worker environment. Specify the applicable toolchain and architecture in the requested target to partition evidence at that precision. A pass for `any` cannot substitute for a subsequently requested Windows check.
+- Dispatch order determines which successful baseline is newer. A late result on an earlier plan cannot displace a newer pass. A fresh verification of reverted content can advance a baseline even when the snapshot retains its original capture date. Approving a changed suite or mapping invalidates the affected baselines. Reverting that policy change requires new evidence for those suites.
+- Routine checks use an idempotency key covering the project, manifest, policy revision, lineage, target and suite. The planner reevaluates an identical request when its passing baselines change. For example, after an explicit full run passes, a new routine plan on that exact snapshot may need no more jobs. The earlier blocked plan retains its original decision and the unresolved mapping remains open.
+- `stage`, `full` and `release` generate fresh dispatches and include all applicable automatic suites. Each attempt needs its own successful results. The `required` map is additive. A failed, missing or stale result never advances a baseline.
+- A narrow visual exception requires explicit CSS paths and `visualSelectors`. The supported subset accepts unchanged sequences of approved simple class selectors and properties with hex colors or limited pixel spacing. A changed selector, unsupported syntax, an added file or an executable CSS file is ineligible. A mixed change preserves ordinary rules. Manual review requires `policy.confirm(project, planId)` on the reserved plan. It never advances integration baselines.
+- The visual requirement persists for the same lineage and snapshot across worker completion, restarts and unrelated policy edits. Each reserved plan with that requirement needs its own confirmation.
+- `gate(project, planId)` reports outstanding, failed and passed checks plus blockers and manual review state. Only a reserved plan on the current, locally trusted version can be verified. Never accept evidence from worker-provided metadata directly. The application calls `record` only for matching results the coordinator accepted.
+
+## Rule review and cost
+
+An uncovered change opens a persistent review per project, subsystem and target. Missing or changed approved scripts and missing inputs are surfaced separately. The first optional wider run atomically reserves all affected causes. Identical requests reuse the reservation. Further snapshots with the same unresolved cause return **Rule review needed**. A full run or milestone still follows the normal gate. It does not close the review. A deliberate full verification on one snapshot gives no credit to future snapshots.
+
+Review data includes sample paths, suggested checks, relevant snapshots and extra runner minutes. Shared job time is divided across causes and a replay cannot double count it. Reordering equivalent recipe entries preserves the allowance and applicable evidence. The review shows up to 32 sample paths. Approval checks every recorded path against the repaired mappings, including paths beyond that sample. Include representative passing examples for each repair rule on the affected targets. A missing script or required input still needs repair. Explicit retirement is available when the target really was removed. `reviews(project, true)` includes closed history.
+
+The optional session hook resolves a canonical checkout first. An unbound directory, nested unrelated repository, ambiguous match or untrusted binding returns empty text. The hook emits only a project UUID, counts and fixed guidance. It never inserts a repository path or raw diagnostic into a chat.
+
+## Reproduction and limits
+
+```sh
+npm run build:core
+node --test dist/test/policy.test.js
+```
+
+The suite uses temporary checkouts and starts two real Node processes against one SQLite database. It covers restart, one automatic reservation, independent checks, rollback, script drift, isolation, scoped contexts, cumulative baselines, stale outcomes, fresh release evidence and visual confirmation. Platform identities in these tests are synthetic. No physical Windows execution or real chat delivery is implied. Path rules cannot discover every semantic dependency. Review policy examples and use mandatory broad verification for releases.

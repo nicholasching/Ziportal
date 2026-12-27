@@ -1,0 +1,22 @@
+{
+  "suites": [
+    {
+      "id": "atlas.notes",
+      "script": "test",
+      "scriptDigest": "f90321a3f3beab5b298ce4c7878f7c4db1e376ad5b15295a0dc01c36f1722446",
+      "requires": ["renderer/index.html", "renderer/styles.css", "renderer/app.js", "renderer/notes.js", "test/notes.test.js", "dev.js", "main.cjs", "running.cjs"],
+      "resources": { "cpu": 1, "memoryMb": 128 }
+    }
+  ],
+  "rules": [
+    { "id": "notebook", "paths": ["renderer/**", "test/**"], "checks": ["atlas.notes"] },
+    { "id": "launch", "paths": ["dev.js", "main.cjs", "running.cjs", ".gitignore"], "checks": ["atlas.notes"] }
+  ],
+  "smoke": "atlas.notes",
+  "fallback": ["atlas.notes"],
+  "examples": [
+    { "name": "Edit a note", "paths": ["renderer/notes.js"], "expected": ["atlas.notes"] },
+    { "name": "Change the offline server", "paths": ["dev.js"], "expected": ["atlas.notes"] },
+    { "name": "Add an unmapped module", "paths": ["new.js"], "expected": ["atlas.notes"] }
+  ]
+}

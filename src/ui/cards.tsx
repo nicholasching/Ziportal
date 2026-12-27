@@ -1,0 +1,188 @@
+import { type ReactNode } from 'react';
+import { X } from 'lucide-react';
+import { Branch, JobGlyph, Mosaic, Steps, type Dot } from './glyphs.js';
+import type { Action, DisplayJob, Reply, ViewState } from '../desktop/contract.js';
+import { formatDuration as duration } from './timeline.js';
+import './cards.css';
+
+export function MiniCard({
+  symbol,
+  title,
+  detail,
+  action,
+  click,
+  dismiss,
+  open,
+  alert = false,
+}: {
+  symbol: ReactNode;
+  title: string;
+  detail: ReactNode;
+  action?: string;
+  click?: () => void;
+  dismiss?: () => void;
+  open?: boolean;
+  alert?: boolean;
+}) {
+  const content = (
+    <>
+      {symbol}
+      <span className="copy">
+        <strong title={title}>{title}</strong>
+        <span>{detail}</span>
+      </span>
+      {action && <span className="chip-link">{action}</span>}
+    </>
+  );
+  return (
+    <div className={'mini-card' + (open ? ' selected' : '') + (alert ? ' alert' : '')}>
+      {click ? (
+        <button className="mini-main" aria-expanded={open} onClick={click}>
+          {content}
+        </button>
+      ) : (
+        <div className="mini-main">{content}</div>
+      )}
+      {dismiss && (
+        <button className="icon dismiss" aria-label={'Dismiss ' + title} onClick={dismiss}>
+          <X />
+        </button>
+      )}
+    </div>
+  );
+}
+
+const system = { macos: 'macOS', windows: 'Windows', linux: 'Linux', any: 'Any device' };
+export function assignedTo(j: DisplayJob, s: ViewState) {
+  if (j.target.platform !== 'any' || !j.workerId) return system[j.target.platform];
+  if (j.workerId === s.workerId) return 'This device';
+  return s.devices.find((d) => d.id === j.workerId)?.name ?? 'Paired device';
+}
+export function jobCaption(j: DisplayJob, s: ViewState) {
+  const target = assignedTo(j, s);
+  const lapse = duration(j.updatedAt - j.createdAt);
+  if (j.status === 'pending')
+    return j.attemptCount
+      ? 'Waiting to retry'
+      : j.target.platform === 'any'
+        ? 'Waiting for a device'
+        : 'Waiting for ' + target;
+  if (j.status === 'running') return 'Running · ' + target;
+  if (j.status === 'exhausted') return 'Retry limit reached · ' + target;
+  const result = j.status === 'failed' ? 'Failed' : j.attemptCount > 1 ? 'Passed on retry' : 'Passed';
+  return result + ' · ' + target + ' · ' + lapse;
+}
+
+export function JobCard({
+  s,
+  job,
+  open,
+  click,
+}: {
+  s: ViewState;
+  job: DisplayJob;
+  open: boolean;
+  click: () => void;
+}) {
+  return (
+    <MiniCard
+      symbol={<JobGlyph job={job} jobs={s.jobs} />}
+      title={job.checkId}
+      detail={jobCaption(job, s)}
+      open={open}
+      click={click}
+    />
+  );
+}
+
+export interface Update {
+  title: string;
+  detail: ReactNode;
+  symbol: ReactNode;
+  error?: boolean;
+}
+
+const words = (n: number, singular: string) => n + ' ' + singular + (n === 1 ? '' : 's');
+export function newOutcome(before: ViewState | undefined, after: ViewState): Update | undefined {
+  if (!before?.project || before.project.id !== after.project?.id) return;
+  const previous = new Map(before.jobs.map((j) => [j.id, j.status]));
+  const finished = after.jobs.filter(
+    (j) => ['failed', 'passed', 'exhausted'].includes(j.status) && previous.get(j.id) !== j.status,
+  );
+  if (!finished.length) return;
+  if (finished.length === 1) {
+    const job = finished[0];
+    const title =
+      job.status === 'failed'
+        ? 'Check failed'
+        : job.status === 'exhausted'
+          ? 'Check interrupted'
+          : 'Check passed';
+    return {
+      title,
+      detail: job.checkId + ' · ' + duration(job.updatedAt - job.createdAt),
+      symbol: <JobGlyph job={job} jobs={after.jobs} />,
+    };
+  }
+  const passed = finished.filter((j) => j.status === 'passed').length;
+  const issues = finished.length - passed;
+  const label = passed + ' passed' + (issues ? ' · ' + words(issues, 'issue') : '');
+  return {
+    title: words(finished.length, 'check') + ' finished',
+    detail: label,
+    symbol: <Mosaic items={finished.map((j) => j.status)} label={label} />,
+  };
+}
+
+export function actionUpdate(action: Action, reply: Reply): Update | undefined {
+  const s = reply.state;
+  const project = s.project?.name ?? 'Ziportal';
+  const route = <Branch label="Connected" />;
+  if (action.kind === 'sync' && reply.transfer) {
+    const { changed, removed } = reply.transfer;
+    const n = changed + removed;
+    const dots: Dot[] = Array.from({ length: Math.min(n, 30) }, (_, i) =>
+      i < Math.round((changed / Math.max(1, n)) * Math.min(n, 30)) ? 'passed' : 'failed',
+    );
+    return {
+      title: n ? 'Snapshot synced' : 'Already up to date',
+      detail: n ? (
+        <>
+          {project} · <b className="good">+{changed}</b> <b className="bad">−{removed}</b>
+        </>
+      ) : (
+        project
+      ),
+      symbol: n ? <Mosaic label={changed + ' changed and ' + removed + ' removed'} items={dots} /> : route,
+    };
+  }
+  if (action.kind === 'check' && !s.lastPlan?.blocked.length) {
+    return {
+      title: s.lastPlan?.verified ? 'Plan verified' : 'Check plan saved',
+      detail: project,
+      symbol: <Steps label="Plan" status={s.lastPlan?.verified ? 'passed' : 'pending'} />,
+    };
+  }
+  if (action.kind === 'preview' && !action.device) {
+    return {
+      title: action.stop ? 'Preview stopped' : 'Preview opened',
+      detail: project + ' · ' + action.profile,
+      symbol: <Branch state={action.stop ? 'offline' : 'connected'} label="Preview" />,
+    };
+  }
+  if (action.kind === 'configure') {
+    const paused = !!s.settings.snooze || !s.settings.enabled;
+    return {
+      title: s.settings.snooze
+        ? 'Testing snoozed'
+        : !s.settings.enabled
+          ? 'Testing off'
+          : 'snooze' in action.settings || 'enabled' in action.settings
+            ? 'Testing resumed'
+            : 'Limits saved',
+      detail: 'This device',
+      symbol: <Branch state={paused ? 'paused' : 'connected'} label="Testing" />,
+    };
+  }
+  if (reply.message) return { title: reply.message, detail: project, symbol: route };
+}

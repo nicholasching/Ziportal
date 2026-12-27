@@ -1,0 +1,366 @@
+import { randomUUID } from 'node:crypto';
+import {
+  ProtocolError,
+  type Attempt,
+  type ExtensionRequest,
+  type Job,
+  type Result,
+  type Target,
+  type WorkerClient,
+} from '../queue/index.js';
+import { submission } from '../queue/validation.js';
+import { publicSession, validateManifest, type PreviewSession, type Publication } from '../storage/index.js';
+import { MAX_FILE_BYTES, MAX_SOURCE_BYTES } from '../storage/manifest.js';
+import type { CatalogItem } from '../policy/index.js';
+import type { Portal } from './portal.js';
+import { atomic } from './state.js';
+
+interface Catalog {
+  item: CatalogItem;
+  shared: boolean;
+  sessions: PreviewSession[];
+}
+
+interface LocalRequest {
+  id: string;
+  workerId: string;
+  projectId: string;
+  target: Target;
+  checkId: 'fixture.pass' | 'fixture.fail';
+  snapshotId: string;
+  jobId?: string;
+}
+
+const chunkSize = 1024 * 1024;
+const deny = (): never => {
+  throw new ProtocolError('This pairing does not grant that operation.', 403);
+};
+type Inspection = { job: Job; attempts: Attempt[] };
+
+function publicJob({ origin, dedupeKey, ...job }: Job): Job {
+  return job;
+}
+
+/** Runs only after transport authentication and the project membership check. */
+export class Bridge {
+  preview?: (req: ExtensionRequest) => unknown;
+  private retry?: { workerId: string; failures: number; nextAt: number; error: unknown };
+
+  constructor(private portal: Portal) {
+    portal.state.db.exec(`CREATE TABLE IF NOT EXISTS zp_requests (
+      id TEXT PRIMARY KEY, project TEXT NOT NULL, data TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS zp_remote_receipts (
+      project TEXT NOT NULL, worker TEXT NOT NULL, request TEXT NOT NULL, job TEXT NOT NULL,
+      PRIMARY KEY(project,worker,request)
+    );
+    CREATE TABLE IF NOT EXISTS zp_presence (
+      id TEXT PRIMARY KEY, pid INTEGER NOT NULL, secret TEXT NOT NULL
+    )`);
+  }
+
+  receive = (req: ExtensionRequest): unknown => {
+    const { projectId, workerId, path, body } = req;
+    const { state, policy, storage, queue, previews } = this.portal;
+    const p = policy.get(projectId);
+    if (!p.authority || p.id !== projectId) return deny();
+    const device = queue.workers(projectId).find((w) => w.id === workerId && !w.revoked);
+    if (!device) return deny();
+    const shared = !!device.invitationId && state.get('source.' + device.invitationId) === true;
+    const args = (body || {}) as Record<string, unknown>;
+    if (path === 'catalog')
+      return {
+        item: policy.export(projectId),
+        shared,
+        sessions: shared ? previews.list(projectId).map(publicSession) : [],
+      } satisfies Catalog;
+    if (path === 'jobs') return queue.list(projectId).slice(0, 200).map(publicJob);
+    if (path === 'inspect') {
+      const job = queue.inspect(projectId, String(args.jobId));
+      return job && { job: publicJob(job), attempts: queue.attempts(projectId, job.id) };
+    }
+    if (path === 'result') return queue.result(projectId, String(args.jobId));
+    if (path === 'submit') {
+      if (
+        !shared ||
+        typeof args.id !== 'string' ||
+        !/^[a-f0-9-]{36}$/.test(args.id) ||
+        !['fixture.pass', 'fixture.fail'].includes(String(args.checkId))
+      )
+        return deny();
+      const snapshotId = String(args.snapshotId);
+      const request = args.id;
+      const normalized = submission({
+        projectId,
+        snapshotId,
+        checkId: String(args.checkId),
+        target: args.target as Target,
+      });
+      // A lost reply must survive changes to the current policy and the coordinator restarting.
+      return atomic(state.db, () => {
+        const old = state.db
+          .prepare('SELECT job FROM zp_remote_receipts WHERE project=? AND worker=? AND request=?')
+          .get(projectId, workerId, request);
+        if (old) {
+          const job = queue.inspect(projectId, String(old.job));
+          if (
+            !job ||
+            job.snapshotId !== snapshotId ||
+            job.checkId !== normalized.checkId ||
+            JSON.stringify(job.target) !== JSON.stringify(normalized.target)
+          ) {
+            throw new ProtocolError('Request ID already used for a different fixture.', 409);
+          }
+          return job.id;
+        }
+        storage.manifest(projectId, snapshotId);
+        const job = queue.submit({
+          ...normalized,
+          policyVersion: p.version,
+          dedupeKey: `device:${workerId}:${request}`,
+        });
+        state.db
+          .prepare('INSERT INTO zp_remote_receipts VALUES (?,?,?,?)')
+          .run(projectId, workerId, request, job.id);
+        return job.id;
+      });
+    }
+    if (!shared) return deny();
+    if (path === 'published') return storage.latest(projectId, args.preview === true) ?? null;
+    if (path === 'manifest') return storage.manifest(projectId, String(args.id));
+    if (path === 'blob') {
+      const offset = args.offset as number;
+      if (!Number.isSafeInteger(offset) || offset < 0 || offset >= MAX_FILE_BYTES) return deny();
+      const blob = storage.readBlob(projectId, String(args.id), String(args.digest));
+      return { bytes: blob.subarray(offset, offset + chunkSize).toString('base64'), length: blob.length };
+    }
+    if (path.startsWith('preview.') && this.preview) return this.preview(req);
+    return deny();
+  };
+
+  /** A credential denial is terminal for that worker ID. An explicit refresh or a new pairing can recover. */
+  revoked(workerId: string) {
+    return this.portal.state.get<string>('deniedWorker') === workerId;
+  }
+
+  rejectCredentials(workerId: string) {
+    atomic(this.portal.state.db, () => {
+      if (this.portal.credentials()?.workerId === workerId) this.portal.state.set('deniedWorker', workerId);
+    });
+  }
+
+  private checkCurrent(client: WorkerClient, retry = false) {
+    if (this.portal.credentials()?.workerId !== client.workerId)
+      throw new ProtocolError('Coordinator pairing changed.', 403);
+    if (!retry && this.revoked(client.workerId)) {
+      throw new ProtocolError('Device access denied. Refresh to retry or disconnect and pair again.', 403);
+    }
+  }
+
+  private async request<T>(
+    client: WorkerClient,
+    project: string,
+    path: string,
+    body?: unknown,
+    retry = false,
+  ): Promise<T> {
+    if (!client.projectIds.includes(project)) return deny();
+    this.checkCurrent(client, retry);
+    const result = await client.request<T>(project, path, body).catch((err) => {
+      // A fixture-only grant legitimately lacks source access. Only universal operations can
+      // establish a credential denial independently of the worker's claim endpoint.
+      if (
+        err instanceof ProtocolError &&
+        err.status === 403 &&
+        ['catalog', 'jobs', 'inspect', 'result'].includes(path)
+      ) {
+        this.rejectCredentials(client.workerId);
+      }
+      throw err;
+    });
+    this.checkCurrent(client, retry);
+    return result;
+  }
+
+  async refresh(project?: string) {
+    const client = this.portal.remote();
+    const retry = this.revoked(client.workerId);
+    for (const id of project ? [project] : client.projectIds) {
+      const data = await this.request<Catalog>(client, id, 'catalog', undefined, retry);
+      if (data.item.id !== id || typeof data.shared !== 'boolean' || !Array.isArray(data.sessions))
+        return deny();
+      atomic(this.portal.state.db, () => {
+        this.checkCurrent(client, retry);
+        this.portal.policy.import(data.item);
+        this.portal.state.set('shared.' + id, data.shared);
+        this.portal.state.set(
+          'sessions.' + id,
+          data.sessions.filter((s) => s.projectId === id).map(publicSession),
+        );
+      });
+    }
+    if (retry)
+      atomic(this.portal.state.db, () => {
+        this.checkCurrent(client, true);
+        this.portal.state.set('deniedWorker', undefined);
+      });
+    this.retry = undefined;
+  }
+
+  /** Discover the first catalog from the saved grant, even after pairing while the peer drops out. */
+  async maintain(now = Date.now()) {
+    const credentials = this.portal.credentials();
+    if (!credentials) return;
+    const { workerId, projectIds } = credentials;
+    if (this.revoked(workerId)) {
+      throw new ProtocolError('Device access denied. Refresh to retry or disconnect and pair again.', 403);
+    }
+    const retry = this.retry?.workerId === workerId ? this.retry : undefined;
+    if (retry && now < retry.nextAt) throw retry.error;
+    try {
+      await this.refresh();
+      for (const id of projectIds) {
+        await this.sendPending(id);
+        await this.jobs(id);
+      }
+    } catch (error) {
+      const failures = Math.min(5, (retry?.failures ?? 0) + 1);
+      this.retry = { workerId, failures, nextAt: now + Math.min(30_000, 1000 * 2 ** failures), error };
+      throw error;
+    }
+  }
+
+  sessions(projectId: string): PreviewSession[] {
+    return this.portal.project(projectId).authority
+      ? this.portal.previews.list(projectId)
+      : (this.portal.state.get<PreviewSession[]>('sessions.' + projectId) ?? []);
+  }
+
+  async fetchPublished(projectId: string, preview: boolean) {
+    const c = this.portal.remote();
+    const published = await this.request<Publication | null>(c, projectId, 'published', { preview });
+    if (!published) return;
+    if (published.projectId !== projectId || (!preview && published.verified !== true)) return deny();
+    await this.fetchSnapshot(projectId, published.snapshotId, c);
+    return published;
+  }
+
+  /** Each object can resume independently. Hash and scope are verified before registration. */
+  async fetchSnapshot(
+    projectId: string,
+    id: string,
+    client: WorkerClient = this.portal.remote(),
+    signal?: AbortSignal,
+  ) {
+    const { storage } = this.portal;
+    signal?.throwIfAborted();
+    const manifest = validateManifest(await this.request(client, projectId, 'manifest', { id }));
+    signal?.throwIfAborted();
+    if (manifest.projectId !== projectId || manifest.id !== id) return deny();
+    let received = 0;
+    for (const digest of storage.missing(manifest)) {
+      let offset = 0;
+      const chunks: Buffer[] = [];
+      do {
+        signal?.throwIfAborted();
+        const part = await this.request<{ length: number; bytes: string }>(client, projectId, 'blob', {
+          id,
+          digest,
+          offset,
+        });
+        signal?.throwIfAborted();
+        const data = Buffer.from(part.bytes, 'base64');
+        if (
+          !Number.isSafeInteger(part.length) ||
+          part.length > MAX_FILE_BYTES ||
+          data.length !== Math.min(chunkSize, part.length - offset)
+        )
+          return deny();
+        chunks.push(data);
+        offset += data.length;
+        received += data.length;
+        if (received > MAX_SOURCE_BYTES) return deny();
+        if (offset === part.length) break;
+      } while (offset < MAX_FILE_BYTES);
+      storage.putBlob(digest, Buffer.concat(chunks));
+    }
+    this.checkCurrent(client);
+    return storage.importManifest(manifest);
+  }
+
+  enqueue(projectId: string, checkId: LocalRequest['checkId'], target: Target) {
+    const p = this.portal.project(projectId);
+    if (p.authority || !p.store || !this.portal.state.get('shared.' + p.id)) return deny();
+    const snapshotId = this.portal.storage.status(p.id, p.store).snapshotId;
+    if (!snapshotId) throw new Error('Sync a published snapshot before requesting remote work.');
+    const client = this.portal.remote();
+    this.checkCurrent(client);
+    if (!client.projectIds.includes(p.id)) return deny();
+    const approved = submission({ projectId: p.id, target, checkId, snapshotId });
+    const request: LocalRequest = {
+      id: randomUUID(),
+      workerId: client.workerId,
+      projectId: p.id,
+      target: approved.target,
+      checkId,
+      snapshotId,
+    };
+    this.portal.state.db
+      .prepare('INSERT INTO zp_requests VALUES (?,?,?)')
+      .run(request.id, p.id, JSON.stringify(request));
+    return request;
+  }
+
+  requests(projectId: string): LocalRequest[] {
+    return this.portal.state.db
+      .prepare('SELECT data FROM zp_requests WHERE project=? ORDER BY rowid DESC')
+      .all(projectId)
+      .map((r) => JSON.parse(String(r.data)));
+  }
+
+  async sendPending(projectId: string) {
+    const client = this.portal.remote();
+    for (const request of this.requests(projectId)
+      .reverse()
+      .filter((r) => !r.jobId && r.workerId === client.workerId)) {
+      const jobId = await this.request<string>(client, projectId, 'submit', request);
+      this.portal.state.db
+        .prepare('UPDATE zp_requests SET data=? WHERE project=? AND id=?')
+        .run(JSON.stringify({ ...request, jobId }), projectId, request.id);
+    }
+  }
+
+  async jobs(projectId: string): Promise<Job[]> {
+    if (this.portal.project(projectId).authority) return this.portal.reconcile(projectId);
+    const client = this.portal.remote();
+    const jobs = await this.request<Job[]>(client, projectId, 'jobs');
+    if (jobs.some((job) => job.projectId !== projectId)) return deny();
+    this.portal.state.set('jobs.' + projectId, jobs);
+    return jobs;
+  }
+
+  async inspect(projectId: string, jobId: string): Promise<Inspection | null> {
+    if (this.portal.project(projectId).authority) {
+      const job = this.portal.queue.inspect(projectId, jobId);
+      return job && { job, attempts: this.portal.queue.attempts(projectId, jobId) };
+    }
+    const client = this.portal.remote();
+    const data = await this.request<Inspection | null>(client, projectId, 'inspect', { jobId });
+    if (
+      data &&
+      (data.job.projectId !== projectId ||
+        data.job.id !== jobId ||
+        data.attempts.some((attempt) => attempt.jobId !== jobId))
+    )
+      return deny();
+    return data;
+  }
+
+  async result(projectId: string, jobId: string): Promise<Result | null> {
+    if (this.portal.project(projectId).authority) return this.portal.queue.result(projectId, jobId);
+    const client = this.portal.remote();
+    const result = await this.request<Result | null>(client, projectId, 'result', { jobId });
+    if (result && (result.projectId !== projectId || result.jobId !== jobId)) return deny();
+    return result;
+  }
+}

@@ -1,0 +1,145 @@
+.glyph {
+  --yes: light-dark(#38cf68, #3ad361);
+  --no: light-dark(#dc344f, #ff414c);
+  --live: light-dark(#5085ed, #6a9aff);
+  --gold: light-dark(#e7a21b, #ffb30c);
+  --inactive: light-dark(#e5e5e6, #424243);
+  --neutral: light-dark(#c6c6c8, #676769);
+  --violet: light-dark(#8451da, #9763ff);
+  display: block;
+  width: 78px;
+  height: 25px;
+  overflow: visible;
+  flex-shrink: 0;
+  stroke-width: 1.6;
+}
+.glyph .passed {
+  fill: var(--yes);
+}
+.glyph .failed,
+.glyph .exhausted {
+  fill: var(--no);
+}
+.glyph .pending {
+  fill: var(--gold);
+}
+.glyph .running {
+  fill: var(--live);
+}
+.glyph .synced {
+  fill: var(--violet);
+}
+.glyph .idle {
+  fill: var(--inactive);
+}
+.glyph .prior {
+  fill: var(--neutral);
+}
+.glyph path {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.glyph .base {
+  stroke: var(--inactive);
+}
+.glyph .route {
+  stroke-dasharray: 1;
+  animation: draw-route 0.42s ease-out backwards;
+}
+.glyph rect,
+.glyph circle {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: dot-in 0.25s cubic-bezier(0.15, 1.5, 0.4, 1) var(--delay, 0ms) backwards;
+  transition: fill 0.26s;
+}
+.glyph.bars rect {
+  transform-origin: center bottom;
+  animation-name: grow-bar;
+}
+.branch {
+  --branch: var(--violet);
+}
+.branch.offline {
+  --branch: var(--neutral);
+}
+.branch.syncing {
+  --branch: var(--live);
+}
+.branch.paused {
+  --branch: var(--gold);
+}
+.branch .start {
+  fill: var(--neutral);
+}
+.branch .route {
+  stroke: color-mix(in srgb, var(--branch) 70%, var(--surface));
+}
+.branch .beat {
+  fill: var(--branch);
+  stroke: var(--surface);
+}
+.branch.syncing .beat {
+  animation: pulse-dot 1s ease-in-out var(--delay, 0ms) infinite alternate;
+}
+.steps .route {
+  stroke: var(--yes);
+  stroke-width: 2;
+}
+.steps .past,
+.steps .current {
+  fill: var(--yes);
+}
+.steps .future,
+.steps.pending .current,
+.steps.running .current {
+  fill: var(--surface);
+  stroke: var(--neutral);
+}
+.steps.pending .current,
+.steps.running .current {
+  stroke-width: 2.1;
+  stroke: var(--live);
+  animation: pulse-dot 1s ease-in-out infinite alternate;
+}
+.steps.pending .current {
+  stroke: var(--gold);
+}
+.steps.exhausted .current,
+.steps.failed .current {
+  fill: var(--no);
+}
+.steps .symbol {
+  stroke: #fff;
+  stroke-width: 2.1;
+  animation: draw-route 0.24s 0.32s backwards;
+  stroke-dasharray: 18;
+}
+@keyframes dot-in {
+  from {
+    transform: scale(0.18);
+    opacity: 0.18;
+  }
+}
+@keyframes pulse-dot {
+  to {
+    transform: scale(0.76);
+    opacity: 0.6;
+  }
+}
+@keyframes grow-bar {
+  from {
+    transform: scaleY(0.1);
+  }
+}
+@keyframes draw-route {
+  from {
+    stroke-dashoffset: 1;
+    opacity: 0.1;
+  }
+  to {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}

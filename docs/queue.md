@@ -1,0 +1,67 @@
+# Queue and companion
+
+One coordinator owns the SQLite queue. A companion pulls work over an outbound connection and keeps its own database in its private application directory. The local companion can use the same database as the coordinator. Keep the application directory outside all source checkouts.
+
+## Behavior
+
+- A submission pins its project, snapshot, approved check, target and, for custom checks, policy version. Missing, sleeping, snoozed and mismatched devices leave it pending. API callers can submit an optional deduplication key for repeat routine work. Use a fresh request for a release.
+- A transaction claims a single pending job and issues an attempt ID with a 60-second lease by default. Active workers renew at one third of the lease duration. A partial unique index permits one running attempt per job even with multiple writers. Reads and claims reconcile expired leases after coordinator restarts.
+- A companion can request a fixture against its synced snapshot while disconnected. It retains the request locally and sends pending requests for the current pairing in order. The coordinator saves a receipt with the submitted job. If the acknowledgement is lost, retrying the same request returns the original job even after a restart or policy change. Reusing the request ID for different work is rejected.
+- The worker stores a completed outcome locally before transmitting. On reconnect it flushes saved outcomes first. An authenticated completion must match project, worker, job, snapshot and active attempt. The result, terminal state and unique event commit together. Replaying an accepted outcome returns `duplicate`. Changed or late outcomes return `stale`.
+- There is **one accepted outcome per job**. A retry may run the check again. Use isolated and retry-safe checks. The default limit is three attempts including interrupted, expired and revoked leases. Exhaustion emits one event and leaves verification unmet. An actual failed check records its failure immediately.
+- The built-in checks are `fixture.pass` and `fixture.fail`. Both are deterministic and run without invoking another program. Remote project checks require a coordinator grant on the original invitation. Every project check also requires an exact local approval for its project, check ID and policy version. The worker checks trust again before calling the runner. The queue protocol has no shell command field. The `clean` flag distinguishes checks requiring fresh dependency preparation from routine work.
+- Originating host and thread metadata remain on the coordinator. A worker receives the assignment without conversation metadata. A project-scoped application extension can expose job status and results to its paired clients.
+
+## Connection and authorization
+
+The versioned JSON API uses POST requests beneath `/v1/`. The listener defaults to `127.0.0.1` and an ephemeral port. Use a literal Tailscale interface address for access from another device. Use a trusted HTTPS certificate with a matching tailnet hostname where available. Plain HTTP on a tailnet address requires explicit opt-in on both ends and relies on an existing private Tailscale connection. Check the interface and peer on each device. Address range checks alone cannot establish that traffic is routed through a VPN. Keep the listener private and restrict peer access.
+
+A coordinator invitation selects the exact project list, expires in five minutes by default and can be used once. By default a remote worker may claim only fixtures. The coordinator can authorize custom checks when granting project source access. Trust the paired device as a producer of results for the permitted checks. The resulting per-device bearer credential is secret. The coordinator stores its digest. Keep the companion database private. Revocation invalidates authorization for new claims, renewals, completions and project operations, and releases in-flight leases. It cannot erase copies already delivered to a device.
+
+The authenticated project extension receives a coordinator-verified worker ID and project ID. Handlers must use those values for authorization and treat the body as untrusted data. They must enforce any additional source-sharing or operation-specific permission. The transport caps requests at 2 MiB and responses at 8 MiB. Browser-origin requests, redirects to other servers, arbitrary listener interfaces and remote queue administration are unsupported.
+
+If pairing succeeds while the first catalog transfer fails, run `ziportal project refresh` or leave the paired companion running. It retries with backoff. A denied credential stops background retries across processes and restarts until an explicit refresh succeeds or the user pairs again. Use `ziportal disconnect` to forget the local credential, clear remote project approvals and retain cached catalogs and snapshots. A transfer checks the pairing between chunks and before registering the manifest. A coordinator can independently invalidate the original grant with `ziportal -p sample revoke <device-id>`.
+
+Run `ziportal -p sample devices` on the coordinator to see current capabilities. A separate CLI process can query the live companion through an authenticated local socket or Windows named pipe. The companion registers its endpoint in the private application database during startup. Polling uses transient heartbeats without periodic presence writes. The process serving the heartbeat must be running.
+
+## Node and npm
+
+Run `ziportal settings` to check the CLI's selected toolchain. The desktop companion can have a different launch environment. Inspect its live worker entry for the actual Node version, ABI, architecture and npm version used for project checks. For example, a target can specify `runtimes: ["node:24", "npm"]` to accept Node 24 with npm. An exact `toolchain` also pins the Node patch release and ABI.
+
+The desktop probes external Node and npm installations. It checks absolute PATH entries and common installation locations, including nvm, Homebrew, Volta and Windows Program Files. It skips checkout, snapshot store, private application and project `node_modules/.bin` paths. With multiple installations, set `ZIPORTAL_NODE` in the companion's launch environment to the absolute path of a trusted `node` or `node.exe` executable installed with npm 7 or newer. The CLI defaults to its own Node installation. An explicit invalid override disables project script execution. Restart the companion after changing the setting or upgrading the installation.
+
+Without usable tools, unrelated fixtures still work and approved scripts remain pending. Dependency-free snapshot preparation can continue. Dependency installation requires both tools. Each worker pins the selected installation for its lifetime. The dependency cache and snapshot preparation keys include that installation's fingerprint. The queue records platform and version information without local executable paths.
+
+## Device limits
+
+Testing off, explicit snooze, and an optional unplugged battery threshold are applied before resource sampling. Unknown power readings cannot satisfy a configured battery threshold. Manual, timed and until-plugged choices survive restarts. Settings affect automated checks. Preview and ordinary application use have separate lifecycles.
+
+Auto starts at up to 75% of CPU parallelism and installed or constrained memory. Current load and available memory can reduce admission. Windows samples processor time deltas. Other platforms use one-minute load averages. macOS can count reclaimable pages through Node's available-memory estimate. A limit can reduce immediately and recovery is gradual. This is an admission estimate. It does not enforce a hard runtime memory limit or learn a suite's actual peak usage.
+
+The coordinator accounts for all active claims on a worker. A second transaction reserves the local budget before execution across identities sharing the same companion database. The same exclusive resource identifier serializes checks that use a desktop, port, profile or output directory. An expired reservation stays busy while the owning process is alive, including after sleep. Crashed processes lose their slots after expiry. Device limits cannot coordinate separate application directories, unaffiliated processes or activity outside Ziportal.
+
+The worker checks power, available resources and local settings both before requesting work and after receiving a lease. An orderly shutdown stops claiming work and drains active checks. A requested interruption signals the runner to abort and returns the lease. A short interruption in connectivity can recover on the next renewal. If renewal stalls, the companion signals cancellation at the last confirmed lease deadline, estimated from local request times to avoid depending on synchronized device clocks. Runners must cooperate with cancellation. Network failures use backoff and preserve unsent results. A revoked worker exits the long-running loop.
+
+## Reproduction and evidence
+
+Use the supported Node runtime in a clean checkout.
+
+```sh
+npm ci
+npm run build:core
+node --test "dist/test/queue*.test.js" "dist/test/remote*.test.js" dist/test/runner.test.js
+```
+
+The focused suite covers real process restarts against the same temporary SQLite file, competing writers, scoped local and network claims, idempotent completion, interruption, lease expiry, acceptance after a listener restart, one-time pairing, revocation, transport limits, outbox recovery, cross-project budgets, power and snooze controls. An approved script runs in a disposable snapshot through a paired worker using the detected Node installation. Automated platform, load and battery cases use simulated inputs. The network tests run on loopback.
+
+A separate manual check used a physical Windows x64 companion over Tailscale. Pairing, snooze, resumed execution, coordinator shutdown and restart, reconnect and a second successful fixture were observed. Both executions were harmless fixtures. Wi-Fi changes, actual OS sleep and project workloads still need physical validation. No device identifiers, private endpoints or credentials are needed to reproduce the automated tests.
+
+## CLI pairing
+
+Run `ziportal serve --worker` in the foreground on the coordinator to run both roles. The default address is loopback on port 45822. For a verified private Tailscale connection, set `--host TAILNET_IP --tailnet` on the coordinator. To use HTTPS instead, configure `--cert CERT_FILE --key KEY_FILE` and connect over the matching trusted HTTPS name. Avoid running the desktop listener and the CLI listener on the same address simultaneously.
+
+In another terminal, run `ziportal -p sample invite` for fixtures or add `--share-source` after reviewing the grant. Use `--also SECOND_PROJECT` to include another selected project. To withdraw an unused invitation, run `ziportal cancel-invite INVITATION_ID`.
+
+On the companion provide the one-time code as `ZIPORTAL_PAIR_CODE` for the pairing command and run `ziportal pair COORDINATOR_URL --name Notebook`. Add `--tailnet` to opt into private tailnet HTTP. Remove the code from the environment afterward. Use `ziportal project list` and `ziportal -p sample rules show` to inspect the catalog. For custom scripts, approve the exact version locally with `ziportal project trust sample --revision VERSION` after review. Then run `ziportal worker --paired` or leave the desktop companion running. A newly paired device defaults to declining remote window requests.
+
+Paired CLI fixture submissions require source access and a synced publication as their source. If a connection drops, the companion keeps the request ID until the coordinator acknowledges it. Replays return the original job ID even after an intervening recipe change. Unsent requests belong to the specific pairing that created them. Dispatch executable project plans from the source coordinator.

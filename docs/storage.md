@@ -1,0 +1,65 @@
+# Source snapshots and offline copies
+
+The coordinator captures a checkpoint independently of a live preview. A trusted companion can download one publication into its **Local snapshot folder** and start the project from there while disconnected. The folder is a replaceable copy. Keep working files in a separate checkout and application data in a separate profile.
+
+## Publish and use a checkpoint
+
+Run the CLI examples with `node dist/src/cli.js` in place of `ziportal` when working from the source tree. The example assumes a registered project named `sample`, an approved verification plan and a destination that has reviewed the current project revision. Remote devices need a source-sharing invitation.
+
+```sh
+# Coordinator
+ziportal -p sample publish reviewed --plan "$PLAN_ID"
+
+# Companion
+ziportal project link sample --store "$HOME/Ziportal-Sample"
+ziportal sync sample
+ziportal -p sample snapshot
+cd "$HOME/Ziportal-Sample"
+npm run dev
+```
+
+The existing project must supply its own `dev` script. Dependencies, project-specific services and network features still have their own prerequisites. Sync prepares trusted npm dependencies and parses the package manifest in staging. A configured, reviewed smoke suite also runs in staging with a disposable profile. The storage API accepts a `SyncOptions.validate` callback for project-specific migration checks. A generic copy cannot determine whether personal application data is compatible with an older release. See [trusted npm checks](runner.md).
+
+On Windows use a new or empty local folder, for example `ziportal project link sample --store "$HOME\Ziportal-Sample"` in PowerShell. Keep both the folder and its hidden sibling staging directory on the same local disk. Avoid shared or synchronized directories. Only one authority can own the destination.
+
+- `publish --plan` checks the current gate before publishing a verified revision. Use `ziportal -p sample publish candidate --preview` for an explicitly unverified checkpoint. Ordinary sync selects the latest verified publication. `ziportal sync sample --preview` permits the latest publication even when unverified.
+- `ziportal -p sample snapshot` shows the active revision, activation time, previous revision and whether recovery is pending.
+- `ziportal rollback sample` restores the previous source and compatible dependencies without contacting the coordinator. It leaves application data and the Git checkout alone.
+
+## Capture boundary
+
+For Git checkouts, capture reads tracked working-tree contents including edits and deletions. The dispatch flag `--include-untracked` also selects nonignored new files. In the API, `CaptureOptions.include` selects only listed relative files or directories, including untracked files. `exclude` skips additional paths. Outside Git, capture walks the selected source tree. Nested Git metadata, dependencies, generated output, common credentials, local databases, user data and caches are excluded. Review the source before granting access. Filename rules cannot identify secrets embedded in ordinary source or arbitrary personal file names.
+
+Two complete scans must agree on all paths, content hashes and executable markers. Three failed attempts stop capture. A project-scoped SHA-256 ID covers this canonical manifest. Capturing identical contents returns the original creation timestamp. Portable names reject path traversal, Windows device names, alternate streams, case collisions and incompatible file/directory pairs. Source links and special files are unsupported. Limits are 50,000 files, 64 MiB per file and 512 MiB of source per snapshot. Transport response limits can also bound the manifest size.
+
+Private content-addressed storage retains each distinct object once. The transport checks the requesting device and project. `readBlob` additionally requires membership in that exact project manifest. Partial downloads resume at object boundaries, and import requires a valid manifest and every matching object. Automatic garbage collection of historical manifests and blobs is not implemented. Monitor the private data directory. Keep objects referenced by outstanding jobs, baselines and retained copies.
+
+Each check gets a separate disposable source tree and profile. Its writes cannot mutate the immutable object files or another check's workspace through shared links. The runner supplies the execution environment. This is process-level separation for trusted projects, without OS-level confinement.
+
+## Activation and recovery
+
+1. Resolve real directory paths. Refuse Git checkouts, overlapping source or application folders, unrecognized staging directories and nonempty unmanaged destinations.
+2. Reserve the destination using a SQLite owner token. A live owner blocks concurrent updates across connections. A dead owner can be reclaimed. If the PID has been reused, wait for the owner to exit before retrying.
+3. Verify the current directory identity and source. A substitute directory with identical files, local source edits, unexpected files or links stop activation. Generated build directories, dependencies and caches are disposable. Keep user files out of these locations.
+4. Build the next version in a private sibling slot. Initial copies may use copy-on-write where supported. Active, rollback and warm staging slots rotate to limit repeated writes. Warm slots retain identical source files. Compatibility checks include package manifests, lockfiles, local tar archives, runtime, ABI, platform, architecture and the adapter's toolchain identifier.
+5. Check the candidate in isolation. Verify its source and installed dependencies again, recheck the destination and running state, then journal the swap. The companion checks for its own active previews. A cooperating application can create `.ziportal-running` at the destination before opening it and remove the marker after exiting. The store honors this marker during sync, rollback and recovery. Close other ordinary project processes before updating because arbitrary external writers cannot be detected reliably.
+6. Rename the existing directory into retained storage and rename the prepared one into place. A rename failure restores the old directory when possible. A process exit between these operations leaves a durable journal. The next update or `SnapshotStore.recover` restores the previous directory or verifies the completed swap against its expected directory, manifest and dependency records. Ownership or content mismatches leave the journal pending and files in place. Preserve the sibling directory and private database while investigating.
+
+### Installed dependencies
+
+The store fingerprints installed package paths, modes, contents and relative link targets. It permits relative links resolving inside the staged copy. Absolute links, external links, hard-linked files and special files stop preparation. Some workspace managers use absolute Windows junctions and need a project-specific installation strategy. Top-level `.vite`, `.vite-temp` and `.cache` directories inside each dependency tree are disposable and excluded from the fingerprint and ordinary reuse.
+
+Changed or missing package contents cannot be silently reused. A trusted preparation can repair a damaged tree while keeping the previous usable revision available. Rollback checks the earlier tree and its toolchain offline and refuses damaged dependencies. It never reruns an installer or a smoke script. Fingerprinting adds read work for large dependency trees. The [synthetic storage benchmark](measurements.md) uses a dependency-free project.
+
+Directory swaps briefly leave the destination name absent. This recovery design covers process interruption on the same filesystem. It does not promise recovery after disk failure or loss of private state. Keep separate backups of important data. The `writtenBytes` statistic counts changed source bytes only. It excludes dependency installation, staging copies, caches and filesystem overhead and cannot measure physical SSD wear.
+
+## Verification
+
+```sh
+npm run build:core
+node --test dist/test/storage.test.js dist/test/storage-transfer.test.js
+```
+
+Synthetic tests cover immutable capture, an isolated temporary Git index, scoped incremental transfer, corrupt objects, scratch isolation, file-to-directory transitions, bounded staging, lock contention, a simulated locked rename, running and edited destinations, ownership loss, dependency damage and rollback. Four real child processes exit on opposite sides of the directory swap during sync and rollback. A paired loopback transfer resumes after a simulated interruption, installs a local npm archive, downloads a single changed object, refuses an archive with a stale integrity pin and starts a disposable project with its usual `npm run dev` in offline npm mode before and after rollback. These checks run on the current operating system. Native Windows file locking and physical device sleep need separate testing.
+
+To inspect a linked copy use `ziportal -p sample snapshot`. If `recoveryPending` is true, close any active app using that directory and choose **Recover locally** under **Snapshots**, or run `ziportal -p sample recover`. Recovery requires neither a coordinator connection nor approval of new code. A recovery reconciles an interrupted swap. A separate `ziportal -p sample rollback` deliberately selects an earlier retained version.

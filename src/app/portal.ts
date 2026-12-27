@@ -1,0 +1,522 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  Queue,
+  Worker,
+  pair,
+  remoteWorker,
+  serve,
+  type Credentials,
+  type Job,
+  type Origin,
+  type ServeOptions,
+  type Target,
+  type WorkerClient,
+  type WorkerOptions,
+} from '../queue/index.js';
+import { Policy, type Bindings, type PlanOptions, type Project } from '../policy/index.js';
+import { PreviewRegistry, SnapshotStore, type CaptureOptions, type SyncOptions } from '../storage/index.js';
+import { canonicalDir, keyOf, overlaps } from '../storage/files.js';
+import { registerSource } from '../storage/roots.js';
+import { Delivery, type DeliveryMode } from './delivery.js';
+import { atomic, State } from './state.js';
+import { Bridge } from './bridge.js';
+import { prepare, runApproved, scriptRuntime, smokeCandidate } from './runner.js';
+
+export interface Dispatch {
+  origin?: Origin;
+  mode?: DeliveryMode;
+  capture?: CaptureOptions;
+}
+
+export class Portal {
+  readonly state: State;
+  readonly queue: Queue;
+  readonly policy: Policy;
+  readonly storage: SnapshotStore;
+  readonly previews: PreviewRegistry;
+  readonly delivery: Delivery;
+  readonly bridge: Bridge;
+
+  constructor(home?: string) {
+    this.state = new State(home);
+    const { db } = this.state;
+    this.queue = new Queue(db);
+    this.storage = new SnapshotStore(db, this.state.home);
+    this.previews = new PreviewRegistry(db, this.state.home);
+    this.policy = new Policy(db, Date.now, this.storage.readBlob.bind(this.storage));
+    this.delivery = new Delivery(this.state);
+    this.bridge = new Bridge(this);
+    db.exec(`CREATE TABLE IF NOT EXISTS zp_plan_jobs (
+      project TEXT NOT NULL, plan TEXT NOT NULL, job TEXT NOT NULL,
+      recorded INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(project, plan, job)
+    )`);
+  }
+
+  project(name?: string, cwd = process.cwd()): Project {
+    const p = name ? this.policy.get(name) : this.policy.resolve(cwd);
+    if (!p) throw new Error('Select a project with --project or use an enrolled checkout.');
+    return p;
+  }
+
+  add(folder: string, name?: string) {
+    return atomic(this.state.db, () => {
+      const p = this.policy.add(folder, name);
+      this.previews.register({
+        projectId: p.id,
+        hostId: this.state.hostId,
+        checkout: p.checkout!,
+        name: 'Main checkout',
+      });
+      return p;
+    });
+  }
+
+  link(project: string, bindings: Bindings) {
+    return atomic(this.state.db, () => {
+      const p = this.project(project);
+      if (bindings.store) this.storage.assertDestination(p.id, bindings.store);
+      const linked = this.policy.link(p.id, bindings);
+      if (linked.checkout && p.checkout !== linked.checkout) {
+        this.previews.assertSeparate(p.id, linked.checkout);
+        registerSource(this.state.db, this.state.home, linked.checkout);
+        if (p.authority) {
+          // An old source must not be advertised to paired renderers after a rebind.
+          for (const old of this.previews.list(p.id)) {
+            if (old.checkout === p.checkout) this.previews.forget(p.id, old.id);
+          }
+          const primary = this.addSession(p.id, linked.checkout, 'Main checkout');
+          this.preferSession(p.id, primary.id);
+        }
+      }
+      return linked;
+    });
+  }
+
+  addSession(project: string, folder: string, name?: string, configuration?: string) {
+    return atomic(this.state.db, () => {
+      const p = this.project(project);
+      if (!p.authority) throw new Error('Register preview sessions on the source coordinator.');
+      const checkout = canonicalDir(folder);
+      for (const peer of this.policy.list()) {
+        if (
+          (peer.store && overlaps(checkout, peer.store)) ||
+          (peer.id !== p.id && peer.checkout && overlaps(checkout, peer.checkout))
+        )
+          throw new Error('Choose a checkout separate from other projects and snapshot folders.');
+      }
+      return this.previews.register({
+        projectId: p.id,
+        hostId: this.state.hostId,
+        checkout,
+        name,
+        configuration,
+      });
+    });
+  }
+
+  removeSession(project: string, id: string) {
+    atomic(this.state.db, () => {
+      const p = this.project(project);
+      const source = this.previews.select(p.id, id);
+      if (
+        !p.authority ||
+        !source.checkout ||
+        !p.checkout ||
+        (keyOf(source.checkout) === keyOf(p.checkout) && source.configuration === 'default')
+      ) {
+        throw new Error('Keep the main checkout. Relink the project to change it.');
+      }
+      this.previews.forget(p.id, id);
+    });
+  }
+
+  preferSession(project: string, sessionId: string) {
+    const p = this.project(project);
+    if (p.authority) this.previews.prefer(p.id, sessionId);
+    else {
+      if (!this.bridge.sessions(p.id).some((s) => s.id === sessionId))
+        throw new Error('Choose a current preview session.');
+      this.state.set('session.' + p.id, sessionId);
+    }
+  }
+
+  selectedSession(project: string, sessionId?: string) {
+    const p = this.project(project);
+    const sessions = this.bridge.sessions(p.id);
+    const id =
+      sessionId ?? (p.authority ? this.previews.preferred(p.id) : this.state.get<string>('session.' + p.id));
+    const selected = sessions.find((s) => s.id === id);
+    return selected ?? (sessionId === undefined && sessions.length === 1 ? sessions[0] : undefined);
+  }
+
+  allowPreviewRequests(project: string, allow: boolean) {
+    const p = this.project(project);
+    const credentials = this.credentials();
+    if (
+      p.authority ||
+      (allow &&
+        (!credentials?.projectIds.includes(p.id) ||
+          this.bridge.revoked(credentials.workerId) ||
+          !this.state.get('shared.' + p.id)))
+    )
+      throw new Error('A paired project with source access is required for remote preview requests.');
+    this.state.set('remote-preview.' + p.id, allow);
+  }
+
+  capture(project: string, options?: CaptureOptions) {
+    const p = this.project(project);
+    if (!p.authority || !p.checkout) throw new Error('Capture requires a coordinator checkout.');
+    return this.storage.capture(p.id, p.checkout, options);
+  }
+
+  private origin(options: Dispatch) {
+    const origin = options.origin ?? { hostId: this.state.hostId };
+    if (origin.hostId !== this.state.hostId) throw new Error('Dispatch from the originating device.');
+    if (options.mode && options.mode !== 'local' && !origin.threadId) {
+      throw new Error('Codex continuation requires a validated originating thread.');
+    }
+    return origin;
+  }
+
+  submit(project: string, checkId: string, target: Target, options: Dispatch = {}) {
+    const p = this.project(project);
+    const origin = this.origin(options);
+    // Standalone requests have no gate authority. Executable recipes always go through planning.
+    if (!['fixture.pass', 'fixture.fail'].includes(checkId))
+      throw new Error('Use plan --extra for approved project scripts.');
+    const snapshotId = this.capture(p.id, options.capture).id;
+    return atomic(this.state.db, () => {
+      const job = this.queue.submit({
+        projectId: p.id,
+        snapshotId,
+        checkId,
+        target,
+        origin,
+        policyVersion: p.version,
+      });
+      this.delivery.watch(p.id, [job], origin, options.mode ?? 'local');
+      return job;
+    });
+  }
+
+  plan(project: string, config: PlanOptions = {}, options: Dispatch = {}) {
+    const p = this.project(project);
+    const origin = this.origin(options);
+    const manifest = this.capture(p.id, options.capture);
+    this.reconcile(p.id);
+    return atomic(this.state.db, () => {
+      const plan = this.policy.plan(p.id, manifest, config);
+      const jobs: Job[] = [];
+      if (config.reserve) {
+        this.state.set('last-plan.' + p.id, plan.id);
+        for (const check of plan.checks.filter((c) => c.dispatch)) {
+          const job = this.queue.submit({
+            projectId: p.id,
+            snapshotId: manifest.id,
+            checkId: check.checkId,
+            target: check.target,
+            policyVersion: plan.version,
+            clean: plan.milestone !== 'routine',
+            planId: plan.id,
+            origin,
+            resources: check.resources,
+            dedupeKey: check.dedupeKey,
+          });
+          jobs.push(job);
+          this.state.db
+            .prepare('INSERT OR IGNORE INTO zp_plan_jobs(project,plan,job) VALUES (?,?,?)')
+            .run(p.id, plan.id, job.id);
+        }
+        this.delivery.watch(p.id, jobs, origin, options.mode ?? 'local', plan.id);
+        this.reconcile(p.id);
+      }
+      return { plan, jobs };
+    });
+  }
+
+  /** A crash between worker acceptance and gate credit is safe. Only accepted results qualify. */
+  reconcile(project: string) {
+    const p = this.project(project);
+    const db = this.state.db;
+    const jobs = this.queue.list(p.id);
+    const outstanding = db
+      .prepare('SELECT plan,job FROM zp_plan_jobs WHERE project=? AND recorded=0')
+      .all(p.id);
+    for (const row of outstanding) {
+      const job = jobs.find((j) => j.id === row.job);
+      if (!job || job.status === 'running' || job.status === 'pending') continue;
+      const result = this.queue.result(p.id, job.id);
+      atomic(db, () => {
+        if (result && job.policyVersion === p.version)
+          this.policy.record({
+            projectId: p.id,
+            planId: String(row.plan),
+            jobId: job.id,
+            snapshotId: job.snapshotId,
+            checkId: job.checkId,
+            target: job.target,
+            passed: result.status === 'passed',
+            durationMs: Math.max(0, result.completedAt - result.startedAt),
+            environment: result.environment,
+            workerId: result.workerId,
+          });
+        db.prepare('UPDATE zp_plan_jobs SET recorded=1 WHERE project=? AND plan=? AND job=?').run(
+          p.id,
+          row.plan,
+          job.id,
+        );
+      });
+    }
+    this.delivery.reconcile(p.id, jobs, p.version);
+    return jobs;
+  }
+
+  gate(project: string, planId: string) {
+    const p = this.project(project);
+    const jobs = this.reconcile(p.id);
+    return this.gateStatus(p.id, planId, jobs);
+  }
+
+  /** The overview already reconciles these jobs. Avoid a second full history read. */
+  gateStatus(projectId: string, planId: string, jobs: Job[]) {
+    const gate = this.policy.gate(projectId, planId);
+    const members = new Set(
+      this.state.db
+        .prepare('SELECT job FROM zp_plan_jobs WHERE project=? AND plan=?')
+        .all(projectId, planId)
+        .map((row) => row.job),
+    );
+    const exhausted = jobs.filter((j) => j.status === 'exhausted' && members.has(j.id));
+    if (exhausted.length) {
+      gate.blocked.push(
+        'Retry limit reached for ' +
+          [...new Set(exhausted.map((j) => j.checkId))].join(', ') +
+          '. Run full verification.',
+      );
+      gate.verified = false;
+    }
+    return gate;
+  }
+
+  publish(project: string, name: string, planId?: string) {
+    const p = this.project(project);
+    if (!p.authority) throw new Error('Publish from the coordinator.');
+    if (!planId) return this.storage.publish(p.id, this.capture(p.id).id, name);
+    return atomic(this.state.db, () => {
+      const plan = this.policy.getPlan(p.id, planId);
+      if (plan.version !== p.version || !plan.reserved || !this.gate(p.id, planId).verified) {
+        throw new Error('This plan has not met the current verification gate.');
+      }
+      return this.storage.publish(p.id, plan.snapshotId, name, true);
+    });
+  }
+
+  scriptRuntime() {
+    const paths = this.policy.list().flatMap((p) => [p.checkout, p.store].filter((v): v is string => !!v));
+    return scriptRuntime({ exclude: [this.state.home, ...paths] });
+  }
+
+  private syncOptions(p: Project, rollback = false): SyncOptions {
+    const runtime = this.scriptRuntime();
+    const recipe = this.policy.policy(p.id);
+    const smoke = recipe.suites.find((s) => s.id === recipe.smoke);
+    const worker = p.authority ? undefined : this.credentials()?.workerId;
+    const assertTrusted = () => {
+      const current = this.project(p.id);
+      if (
+        !current.trusted ||
+        current.version !== p.version ||
+        current.store !== p.store ||
+        (!p.authority &&
+          (!worker ||
+            this.credentials()?.workerId !== worker ||
+            this.bridge.revoked(worker) ||
+            !this.state.get('shared.' + p.id)))
+      )
+        throw new Error('Local access changed. Review this project again.');
+    };
+    return {
+      toolchain: runtime.fingerprint,
+      prepare: (stage) => {
+        assertTrusted();
+        return prepare(stage, undefined, runtime);
+      },
+      smoke: async (stage) => {
+        if (!p.authority) await this.bridge.refresh(p.id);
+        assertTrusted();
+        const pkg = join(stage.path, 'package.json');
+        if (existsSync(pkg)) JSON.parse(readFileSync(pkg, 'utf8'));
+        if (smoke) await smokeCandidate(stage, smoke, runtime);
+      },
+      isRunning: (path) => {
+        if (!rollback) assertTrusted();
+        return existsSync(join(path, '.ziportal-running')) || this.previews.active(p.id).length > 0;
+      },
+    };
+  }
+
+  async sync(project: string, allowPreview = false) {
+    let p = this.project(project);
+    if (!p.authority) {
+      await this.bridge.refresh(p.id);
+      p = this.project(p.id);
+    }
+    if (!p.store || !p.trusted)
+      throw new Error('Link a local snapshot folder and trust the current revision first.');
+    const published = p.authority
+      ? this.storage.latest(p.id, allowPreview)
+      : await this.bridge.fetchPublished(p.id, allowPreview);
+    if (!published) throw new Error('No eligible publication found.');
+    if (!allowPreview && !published.verified) throw new Error('Select a verified publication.');
+    return this.storage.sync(p.id, published.snapshotId, p.store, this.syncOptions(p));
+  }
+
+  async rollback(project: string) {
+    const p = this.project(project);
+    if (!p.store) throw new Error('No local snapshot folder.');
+    return this.storage.rollback(p.id, p.store, this.syncOptions(p, true));
+  }
+
+  recover(project: string) {
+    const p = this.project(project);
+    if (!p.store) throw new Error('No local snapshot folder.');
+    if (this.previews.active(p.id).length)
+      throw new Error('Close the preview before recovering this snapshot.');
+    return this.storage.recover(p.id, p.store);
+  }
+
+  cancelInvite(invitationId: string) {
+    return atomic(this.state.db, () => {
+      if (!this.queue.cancelPairing(invitationId)) return false;
+      this.state.set('source.' + invitationId, undefined);
+      return true;
+    });
+  }
+
+  invite(projects: string[], source: boolean) {
+    return atomic(this.state.db, () => {
+      const ids = projects.map((name) => {
+        const p = this.project(name);
+        if (!p.authority) throw new Error('Only the coordinator can issue pairing codes.');
+        return p.id;
+      });
+      const invite = this.queue.issuePairing(ids, undefined, source);
+      if (source) this.state.set('source.' + invite.invitationId, true);
+      return invite;
+    });
+  }
+
+  async pair(url: string, code: string, name: string, allowTailnetHttp = false) {
+    if (this.credentials()) throw new Error('Disconnect the existing coordinator before pairing again.');
+    const credentials = await pair(url, code, name, { allowTailnetHttp });
+    this.state.set('credentials', credentials);
+    await this.bridge.refresh();
+    return {
+      workerId: credentials.workerId,
+      projects: this.policy.list().filter((p) => !p.authority && credentials.projectIds.includes(p.id)),
+    };
+  }
+
+  disconnect() {
+    atomic(this.state.db, () => {
+      const credentials = this.credentials();
+      if (!credentials) return;
+      for (const project of this.policy.list()) {
+        if (project.authority || !credentials.projectIds.includes(project.id)) continue;
+        this.policy.distrust(project.id);
+        for (const key of ['shared.', 'sessions.', 'session.', 'remote-preview.', 'device.'])
+          this.state.set(key + project.id, undefined);
+      }
+      this.state.set('credentials', undefined);
+      this.state.set('deniedWorker', undefined);
+    });
+  }
+
+  credentials() {
+    return this.state.get<Credentials>('credentials');
+  }
+  remote() {
+    const credentials = this.credentials();
+    if (!credentials) throw new Error('Pair with a coordinator first.');
+    return remoteWorker(credentials);
+  }
+
+  serve(options: Omit<ServeOptions, 'extension'> = {}) {
+    return serve(this.queue, { ...options, extension: this.bridge.receive });
+  }
+
+  local(projects?: string[], id = this.state.hostId, name = 'This device') {
+    const ids =
+      projects?.map((p) => this.project(p).id) ??
+      this.policy
+        .list()
+        .filter((p) => p.authority)
+        .map((p) => p.id);
+    if (ids.some((id) => !this.project(id).authority))
+      throw new Error('Use the paired worker for a remote project.');
+    return this.queue.localWorker(id, ids, name, this.bridge.receive);
+  }
+
+  worker(client: WorkerClient, options: Partial<WorkerOptions> = {}) {
+    const runtime = this.scriptRuntime();
+    return new Worker(client, {
+      db: this.state.db,
+      trusted: () =>
+        runtime.issue
+          ? []
+          : this.policy.list().flatMap((p) =>
+              !client.projectIds.includes(p.id) ||
+              !p.trusted ||
+              (!p.authority && !this.state.get('shared.' + p.id))
+                ? []
+                : this.policy
+                    .policy(p.id)
+                    .suites.filter((s) => s.script)
+                    .map((s) => ({
+                      checkId: s.id,
+                      projectId: p.id,
+                      policyVersion: p.version,
+                    })),
+            ),
+      runner: async (task, signal) => {
+        let p = this.project(task.projectId);
+        if (!p.authority) {
+          await this.bridge.refresh(p.id);
+          p = this.project(p.id);
+        }
+        const suite = this.policy.policy(p.id).suites.find((s) => s.id === task.checkId);
+        if (!suite || !p.trusted || p.version !== task.policyVersion) throw new Error('Recipe needs review.');
+        if (!p.authority) await this.bridge.fetchSnapshot(p.id, task.snapshotId, undefined, signal);
+        signal.throwIfAborted();
+        const current = this.project(p.id);
+        if (
+          !current.trusted ||
+          current.version !== p.version ||
+          (!p.authority &&
+            (client.workerId !== this.credentials()?.workerId ||
+              this.bridge.revoked(client.workerId) ||
+              !this.state.get('shared.' + p.id)))
+        )
+          throw new Error('Project access changed during preparation.');
+        const workspace = this.storage.workspace(p.id, task.snapshotId);
+        try {
+          return await runApproved(workspace, suite, signal, {
+            runtime,
+            cacheDir: join(this.state.home, 'dependency-cache'),
+            projectId: p.id,
+            clean: task.clean,
+          });
+        } finally {
+          workspace.dispose();
+        }
+      },
+      ...options,
+      capabilities: { ...runtime.environment, ...options.capabilities },
+    });
+  }
+
+  close() {
+    this.state.close();
+  }
+}

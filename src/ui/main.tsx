@@ -44,7 +44,6 @@ import { MiniCard, newOutcome, actionUpdate, type Update } from './cards.js';
 import { Branch, Steps, Mosaic } from './glyphs.js';
 import { Checks, ActivityPage } from './tracking.js';
 import { ScriptReview } from './script-review.js';
-import mark from '../../assets/mark.svg';
 import './style.css';
 
 const compact = new URLSearchParams(location.search).has('panel');
@@ -79,12 +78,7 @@ const ago = (t: number) => {
 };
 const short = (s?: string) => s?.slice(0, 8);
 function Logo() {
-  return (
-    <div className="logo">
-      <img src={mark} alt="" />
-      Ziportal
-    </div>
-  );
+  return <div className="logo">Ziportal</div>;
 }
 function Badge({ tone = 'quiet', children }: { tone?: string; children: ReactNode }) {
   return <span className={'badge ' + tone}>{children}</span>;
@@ -239,7 +233,7 @@ function Preview({ s, run }: Screen) {
   const isRemote = !!s.selectedDevice;
   const active = !isRemote && s.active.find((i) => i.profile === s.profile && i.sessionId === s.selected);
   const source = s.sessions.find((a) => a.id === s.selected);
-  const inaccessible = !p.authority && (!s.paired || s.denied);
+  const inaccessible = !p.authority && (!s.projectPaired || s.denied);
   const awaiting = request && ['pending', 'received'].includes(request.status);
   if (inaccessible || !s.shared)
     return (
@@ -411,11 +405,13 @@ function Testing({ s, run }: Screen) {
               ? 'Power level unknown'
               : low
                 ? 'Battery cutoff'
-                : s.project && !s.project.authority && !s.connected
-                  ? 'Coordinator offline'
-                  : s.runtime.issue || (s.project && !s.project.trusted)
-                    ? 'Fixture checks only'
-                    : 'Ready for checks';
+                : s.project && !s.project.authority && !s.projectPaired
+                  ? 'Project not paired'
+                  : s.project && !s.project.authority && !s.connected
+                    ? 'Coordinator offline'
+                    : s.runtime.issue || (s.project && !s.project.trusted)
+                      ? 'Fixture checks only'
+                      : 'Ready for checks';
   return (
     <div className="tools">
       <div className="row">
@@ -531,14 +527,7 @@ function Panel({ s, run, children }: Screen & { children?: ReactNode }) {
   return (
     <main className="compact" ref={content}>
       <header>
-        {s.project ? (
-          <>
-            <img src={mark} alt="Ziportal" />
-            <Projects s={s} run={run} />
-          </>
-        ) : (
-          <Logo />
-        )}
+        {s.project ? <Projects s={s} run={run} /> : <Logo />}
         <button
           className="icon"
           title="Open settings"
@@ -602,7 +591,7 @@ function Overview({ s, run }: Screen) {
         <div className="grow">
           <h1 title={p.name}>{p.name}</h1>
           <p>
-            {p.authority ? 'Local project' : 'Paired project'} ·{' '}
+            {p.authority ? 'Local project' : s.projectPaired ? 'Paired project' : 'Offline project'} ·{' '}
             {s.rules?.suites.every((s) => !s.script) ? 'Fixture checks only' : 'Policy v' + p.version}
           </p>
         </div>
@@ -626,11 +615,13 @@ function Overview({ s, run }: Screen) {
             <span className="grow right">
               {p.authority
                 ? s.devices.filter((d) => d.online).length + ' online'
-                : s.connected
-                  ? 'Connected'
-                  : s.denied
-                    ? 'Access denied'
-                    : 'Offline'}
+                : !s.projectPaired
+                  ? 'Not paired'
+                  : s.connected
+                    ? 'Connected'
+                    : s.denied
+                      ? 'Access denied'
+                      : 'Offline'}
             </span>
             <ChevronRight />
           </button>
@@ -1293,6 +1284,22 @@ function Rules({ s, run }: Screen) {
 }
 
 function Settings({ s, run }: Screen) {
+  const project = s.project;
+  const capacity = (
+    <div className="metrics" title={s.capacity.limiting}>
+      <div>
+        <strong>{s.capacity.cpu}</strong>
+        <small>CPU units</small>
+      </div>
+      <div>
+        <strong>{(s.capacity.memoryMb / 1024).toFixed(1)}</strong>
+        <small>GiB available</small>
+      </div>
+    </div>
+  );
+  const tools = s.runtime.environment.runtimes
+    ?.filter((tool) => /^(node|npm):[0-9]+[.]/.test(tool))
+    .map((tool) => tool.replace('node:', 'Node.js ').replace('npm:', 'npm '));
   const save = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const data = new FormData(e.currentTarget);
@@ -1307,109 +1314,130 @@ function Settings({ s, run }: Screen) {
       <div className="title">
         <h1>Settings</h1>
       </div>
-      <div className="columns align-start">
-        <section className="card form">
-          <div className="heading">
-            <Cpu />
-            This device
-          </div>
-          <Testing s={s} run={run} />
-          <p>Snoozing pauses new automated work. Manual previews and offline use stay available.</p>
-          <small>
-            {s.runtime.issue ??
-              'Runner · ' +
-                s.runtime.environment.runtimes
-                  ?.filter((tool) => /^(node|npm):[0-9]+[.]/.test(tool))
-                  .join(' · ')}
-          </small>
-          {!!s.runningHere && s.settings.enabled && !s.settings.snooze && (
-            <Confirm
-              label="Interrupt active checks"
-              title="Interrupt running checks?"
-              onConfirm={() => run({ kind: 'interrupt' })}
-            >
-              Ziportal will ask to requeue {s.runningHere} active check{s.runningHere === 1 ? '' : 's'}. New
-              work can start while testing stays on.
-            </Confirm>
-          )}
-        </section>
-        <section className="card">
-          <form className="form" onSubmit={save}>
+      <div className="columns settings-grid">
+        <div className="settings-stack">
+          <section className="card form device-settings">
             <div className="heading">
-              <SlidersHorizontal />
-              Capacity
+              <Laptop />
+              This device
             </div>
-            <div className="metrics">
-              <div>
-                <strong>{s.capacity.cpu}</strong>
-                <small>CPU units</small>
+            <Testing s={s} run={run} />
+            <small>When testing is paused, you can still run previews and work offline.</small>
+            {!!s.runningHere && s.settings.enabled && !s.settings.snooze && (
+              <Confirm
+                label="Interrupt active checks"
+                title="Interrupt running checks?"
+                onConfirm={() => run({ kind: 'interrupt' })}
+              >
+                Ziportal will ask to requeue {s.runningHere} active check{s.runningHere === 1 ? '' : 's'}. New
+                work can start while testing stays on.
+              </Confirm>
+            )}
+            {s.runtime.issue ? (
+              <small className="warning">{s.runtime.issue}</small>
+            ) : (
+              !!tools?.length && (
+                <div className="runner-versions">
+                  <Code2 />
+                  <small>{tools.join(' · ')}</small>
+                </div>
+              )
+            )}
+          </section>
+          {project?.authority ? (
+            <section className="card form source-settings">
+              <div className="heading">
+                <GitBranch />
+                Preview sources
               </div>
-              <div>
-                <strong>{(s.capacity.memoryMb / 1024).toFixed(1)}</strong>
-                <small>GiB available</small>
+              {s.sessions.map((session) => (
+                <div key={session.id} className="row">
+                  <div className="grow">
+                    <strong title={session.name}>{session.name}</strong>
+                    <small className="path" title={session.checkout}>
+                      <bdi dir="ltr">{session.checkout}</bdi>
+                    </small>
+                  </div>
+                  {(session.checkout !== project.checkout || session.configuration !== 'default') && (
+                    <Confirm
+                      label="Remove"
+                      title="Remove this preview source?"
+                      onConfirm={() => run({ kind: 'remove-session', id: session.id })}
+                    >
+                      Paired devices will lose access to {session.name}. The checkout and its files will stay
+                      on this device.
+                    </Confirm>
+                  )}
+                </div>
+              ))}
+              <button onClick={() => run({ kind: 'add-session' })}>
+                <Plus />
+                Add checkout
+              </button>
+            </section>
+          ) : (
+            <section className="card form capacity-summary">
+              <div className="heading">
+                <Cpu />
+                Available now
               </div>
-            </div>
-            <small>{s.capacity.limiting}. Leave fields blank for automatic limits.</small>
-            <Field label="CPU units">
-              <input
-                name="cpu"
-                type="number"
-                min={1}
-                placeholder="Auto"
-                defaultValue={s.settings.cpu ?? ''}
-              />
-            </Field>
-            <Field label="Memory in MiB">
-              <input
-                name="memory"
-                type="number"
-                min={64}
-                placeholder="Auto"
-                defaultValue={s.settings.memoryMb ?? ''}
-              />
-            </Field>
-            <Field label="Battery cutoff when unplugged (%)">
-              <input
-                name="battery"
-                type="number"
-                min={0}
-                max={100}
-                placeholder="Off"
-                defaultValue={s.settings.batteryCutoff ?? ''}
-              />
-            </Field>
-            <button type="submit">Save limits</button>
-          </form>
-        </section>
-      </div>
-      {s.project?.authority && (
-        <section className="card form">
+              {capacity}
+            </section>
+          )}
+        </div>
+        <form className="card form capacity-settings" onSubmit={save}>
           <div className="heading">
-            <GitBranch />
-            Preview sources
+            <SlidersHorizontal />
+            {project?.authority ? 'Capacity' : 'Testing limits'}
           </div>
-          {s.sessions.map((session) => (
-            <div key={session.id} className="row">
-              <div className="grow">
-                <strong>{session.name}</strong>
-                <small className="path">{session.checkout}</small>
-              </div>
-              {(session.checkout !== s.project?.checkout || session.configuration !== 'default') && (
-                <Confirm
-                  label="Remove"
-                  title="Remove this preview source?"
-                  onConfirm={() => run({ kind: 'remove-session', id: session.id })}
-                >
-                  Paired devices will lose access to {session.name}. The checkout and its files will stay on
-                  this device.
-                </Confirm>
-              )}
-            </div>
-          ))}
-          <button onClick={() => run({ kind: 'add-session' })}>
-            <Plus />
-            Add checkout
-          </button>
+          {project?.authority && capacity}
+          <small>Leave CPU and memory blank for automatic limits.</small>
+          <Field label="CPU units">
+            <input name="cpu" type="number" min={1} placeholder="Auto" defaultValue={s.settings.cpu ?? ''} />
+          </Field>
+          <Field label="Memory in MiB">
+            <input
+              name="memory"
+              type="number"
+              min={64}
+              placeholder="Auto"
+              defaultValue={s.settings.memoryMb ?? ''}
+            />
+          </Field>
+          <Field label="Battery cutoff when unplugged (%)">
+            <input
+              name="battery"
+              type="number"
+              min={0}
+              max={100}
+              placeholder="Off"
+              defaultValue={s.settings.batteryCutoff ?? ''}
+            />
+          </Field>
+          {!project?.authority && (
+            <small>On battery power, new tests pause when the charge reaches this level.</small>
+          )}
+          <button type="submit">Save limits</button>
+        </form>
+      </div>
+      {project && (
+        <section className="card row project-settings">
+          <Box />
+          <div className="grow">
+            <strong title={project.name}>{project.name}</strong>
+            <small>Stop tracking this project and keep its files on disk.</small>
+          </div>
+          <Confirm
+            danger
+            label="Remove project"
+            title={`Remove ${project.name} from Ziportal?`}
+            onConfirm={() => run({ kind: 'remove-project', id: project.id })}
+          >
+            {project.authority
+              ? 'Queued checks will stop. Paired devices will lose access to this project and pending invitations that include it will be canceled.'
+              : 'This device will stop tracking the project. Other devices can keep using it.'}{' '}
+            Your folders and files will stay on disk.
+          </Confirm>
         </section>
       )}
     </>
@@ -1452,7 +1480,11 @@ function App() {
         window.clearTimeout(timer.current);
         timer.current = window.setTimeout(() => setNotice(undefined), 3800);
       }
-      if (action.kind === 'add' || action.kind === 'pair' || action.kind === 'sample') setPage('overview');
+      if (
+        ['add', 'pair', 'sample', 'remove-project'].includes(action.kind) ||
+        (changed && !reply.state.project)
+      )
+        setPage('overview');
       return reply;
     } catch (e) {
       setError(e instanceof Error ? e.message.replace(/^.*?Error: /, '') : 'Request failed.');

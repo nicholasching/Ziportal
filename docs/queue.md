@@ -24,6 +24,14 @@ If pairing succeeds while the first catalog transfer fails, run `ziportal projec
 
 Run `ziportal -p sample devices` on the coordinator to see current capabilities. A separate CLI process can query the live companion through an authenticated local socket or Windows named pipe. The companion registers its endpoint in the private application database during startup. Polling uses transient heartbeats without periodic presence writes. The process serving the heartbeat must be running.
 
+### Project removal
+
+Use `ziportal project remove NAME_OR_ID` or **Settings → Remove project**. The coordinator checks for active work and commits the changes to the registry, grants, enrollment codes, pending work, preview requests and notices in a single transaction. Existing terminal results remain in local history. Pending jobs close as interrupted so even an older local worker cannot claim them. Canceling an unused code affects the whole invitation. Existing grants for other projects survive.
+
+A paired device that previously had access receives HTTP 410 for a retired project. It drops that project from its polling and worker scope, withdraws trust and keeps its offline registration and completed history until its owner removes them. An unrelated or revoked device receives the ordinary authorization error. A conflict with the name of a new project leaves both sets of files untouched. Remove the obsolete registration on the companion and choose **Devices → Refresh projects** to finish importing the replacement.
+
+On a companion, removal narrows the local project list even while offline. A claim can specify the remaining projects, which the coordinator intersects with its own grant. The device forgets its credential when the last project leaves the pairing. The original device entry can still appear offline on the coordinator. Use **Revoke** there to invalidate that credential. Upgrade both ends before removing individual projects from a multi-project pairing. A new worker returns an unwanted lease from an older listener once and asks for an update before retrying.
+
 ## Node and npm
 
 Run `ziportal settings` to check the CLI's selected toolchain. The desktop companion can have a different launch environment. Inspect its live worker entry for the actual Node version, ABI, architecture and npm version used for project checks. For example, a target can specify `runtimes: ["node:24", "npm"]` to accept Node 24 with npm. An exact `toolchain` also pins the Node patch release and ABI.

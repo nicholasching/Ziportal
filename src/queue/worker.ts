@@ -80,7 +80,8 @@ export class Worker {
     const { trusted, runner } = this.#options;
     if (!runner) return [];
     const approvals = typeof trusted === 'function' ? trusted() : (trusted ?? []);
-    return approvals.filter((check) => this.#client.projectIds.includes(check.projectId));
+    const projects = new Set(this.#client.projectIds);
+    return approvals.filter((check) => projects.has(check.projectId));
   }
 
   // Serialize flushes across concurrent runs. An uncertain reply leaves a row for reconciliation.
@@ -94,7 +95,13 @@ export class Worker {
       for (const row of rows) {
         const ref = lease(JSON.parse(String(row.lease)));
         if (!this.#client.projectIds.includes(ref.projectId)) continue;
-        status = await this.#client.complete(ref, JSON.parse(String(row.outcome)));
+        try {
+          status = await this.#client.complete(ref, JSON.parse(String(row.outcome)));
+        } catch (error) {
+          // A retired project can never accept this result. Keep delivering for sibling scopes.
+          if (!(error instanceof ProtocolError && error.status === 410)) throw error;
+          status = 'stale';
+        }
         ensure(status === 'accepted' || status === 'duplicate' || status === 'stale', 'Unconfirmed delivery');
         db.prepare('DELETE FROM queue_outbox WHERE attempt_id=?').run(row.attempt_id);
       }
@@ -117,14 +124,17 @@ export class Worker {
     const budget = unavailable
       ? { cpu: 0, memoryMb: 0 }
       : this.#budget.capacity((opts.sample ?? sampleHost)(), settings, now);
-    const task = await this.#client.claim({
-      ...hostEnvironment(),
-      ...opts.capabilities,
-      power,
-      unavailable,
-      ...this.#budget.advertise(budget, now),
-      trusted: unavailable ? [] : this.#trusted(),
-    });
+    const task = await this.#client.claim(
+      {
+        ...hostEnvironment(),
+        ...opts.capabilities,
+        power,
+        unavailable,
+        ...this.#budget.advertise(budget, now),
+        trusted: unavailable ? [] : this.#trusted(),
+      },
+      this.#client.projectIds,
+    );
     opts.onConnected?.();
     return task ? { task: assignment(task), sentAt: now, generation } : null;
   }
@@ -145,7 +155,16 @@ export class Worker {
         this.#client.projectIds.includes(task.projectId)
       ) {
         const budget = this.#budget.capacity((opts.sample ?? sampleHost)(), settings, now);
-        admitted = this.#budget.reserve(task, budget, now);
+        // Another process may narrow access between sampling and acquiring the SQLite lock.
+        admitted = this.#budget.reserve(
+          task,
+          budget,
+          now,
+          () =>
+            this.#client.projectIds.includes(task.projectId) &&
+            generation === this.#generation &&
+            this.#now() < deadline,
+        );
       }
     } catch (error) {
       await this.#client.interrupt(task).catch(() => {});
@@ -178,7 +197,7 @@ export class Worker {
           expiry = timeout();
         } catch (err) {
           if (!this.#active.has(task.attemptId)) return;
-          if (err instanceof ProtocolError && err.status === 403) abort.abort();
+          if (err instanceof ProtocolError && (err.status === 403 || err.status === 410)) abort.abort();
           opts.onError?.(err as Error);
         } finally {
           renewing = false;

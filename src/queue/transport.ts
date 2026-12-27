@@ -4,6 +4,7 @@ import { isIP } from 'node:net';
 import { once } from 'node:events';
 import type { Queue } from './queue.js';
 import type {
+  Assignment,
   Capabilities,
   Credentials,
   Lease,
@@ -13,7 +14,7 @@ import type {
   WorkerClient,
 } from './types.js';
 import { PROTOCOL_VERSION } from './types.js';
-import { deny, ensure, identifier, lease, object, ProtocolError } from './validation.js';
+import { deny, ensure, identifier, identifiers, lease, object, ProtocolError } from './validation.js';
 
 export { ProtocolError } from './validation.js';
 
@@ -116,7 +117,7 @@ function handler(queue: Queue, options: ServeOptions) {
     if (input.workerId !== client.workerId) deny();
     switch (op) {
       case 'claim':
-        return client.claim(input.capabilities as Capabilities);
+        return client.claim(input.capabilities as Capabilities, input.projectIds as string[] | undefined);
       case 'renew':
         return client.renew(input.lease as Lease);
       case 'interrupt':
@@ -222,14 +223,38 @@ export async function pair(
 }
 
 export function remoteWorker(credentials: Credentials): WorkerClient {
-  const { token, workerId, projectIds } = credentials;
+  const { token, workerId } = credentials;
+  const projectIds = identifiers(credentials.projectIds, 'projects');
   const address = endpoint(credentials.url, !!credentials.allowTailnetHttp);
   identifier(workerId);
   ensure(/^[\w-]{43}$/.test(token), 'Invalid worker credentials');
+  let ignoredFilter: string | undefined;
+  const incompatible = () =>
+    new ProtocolError(
+      'The coordinator ignored the project selection. Update the coordinator and reconnect this worker.',
+      409,
+    );
   return {
     workerId,
     projectIds: [...projectIds],
-    claim: (capabilities) => post(address, 'claim', { workerId, capabilities }, token),
+    claim: async (capabilities, requested = projectIds) => {
+      const allowed = identifiers(requested, 'projects').filter((id) => projectIds.includes(id));
+      if (ignoredFilter && !allowed.includes(ignoredFilter)) throw incompatible();
+      const task = await post<Assignment | null>(
+        address,
+        'claim',
+        { workerId, capabilities, projectIds: allowed },
+        token,
+      );
+      if (task && !allowed.includes(task.projectId)) {
+        // Earlier v1 listeners ignore unknown fields. Return the unexpected lease once and
+        // avoid repeatedly consuming attempts while the coordinator ignores a local opt-out.
+        ignoredFilter = task.projectId;
+        await post(address, 'interrupt', { workerId, lease: lease(task) }, token).catch(() => {});
+        throw incompatible();
+      }
+      return task;
+    },
     renew: (data) => post(address, 'renew', { workerId, lease: lease(data) }, token),
     interrupt: (data) => post(address, 'interrupt', { workerId, lease: lease(data) }, token),
     complete: (data, outcome) => post(address, 'complete', { workerId, lease: lease(data), outcome }, token),

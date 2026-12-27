@@ -29,7 +29,7 @@ import {
 
 const program = new Command()
   .name('ziportal')
-  .version('0.1.0')
+  .version('0.1.1')
   .description('Coordinate local and paired devices, trusted checks, previews and offline snapshots.')
   .option('-p, --project <id-or-name>', 'enrolled project, inferred from the current checkout')
   .option('--home <path>', 'private application data directory')
@@ -89,12 +89,16 @@ const dispatchOptions = (o: Options): Dispatch => ({
   capture: { includeUntracked: o.includeUntracked },
 });
 
-const projects = program.command('project').description('Enroll a checkout or link a paired project');
+const projects = program.command('project').description('Manage tracked projects and local folders');
 projects
   .command('add [path]')
   .option('--name <name>')
   .action((path = '.', o) => print(portal.add(resolve(path), o.name)));
 projects.command('list').action(() => print(portal.policy.list()));
+projects
+  .command('remove <id-or-name>')
+  .description('Stop tracking a project and keep all files on disk')
+  .action((project) => print(portal.removeProject(project)));
 projects.command('current').action(() => print(current()));
 projects
   .command('link <name>')

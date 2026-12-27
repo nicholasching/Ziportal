@@ -2,7 +2,7 @@
 
 Ziportal queues development checks for your own machines, opens a live preview on a chosen desktop and keeps an optional source copy usable offline. A Mac or PC can coordinate work and run checks at the same time. The CLI, menu bar and system tray share the same local state.
 
-**Development preview · 0.1.0** · [What has been tested](docs/progress.md) · [Desktop builds](docs/packaging.md) · [Try the sample project](examples/README.md)
+**Development preview · 0.1.1** · [What has been tested](docs/progress.md) · [Desktop builds](docs/packaging.md) · [Try the sample project](examples/README.md)
 
 ![Ziportal in dark mode with synthetic waiting, failed, retried and passing checks](docs/images/manager-dark.png)
 
@@ -26,6 +26,16 @@ Closing the manager leaves Ziportal in the menu bar or notification area. Click 
 4. After verification, open **Snapshots** to name and publish the checked snapshot. Link a new or empty **Local snapshot folder** outside any Git checkout, then **Sync verified**. Run `npm run dev` there without a coordinator. Atlas uses local browser storage, so use disposable notes.
 
 For your own project, use **Add project** and select the actual checkout. Review [what gets captured](docs/storage.md) and [what can execute](docs/runner.md) first. Generic live preview supports a self-contained web renderer. A native shell, existing personal profile or custom build pipeline requires a reviewed adapter.
+
+## Stop tracking a project
+
+Select **Atlas** in the sidebar, open **Settings**, choose **Remove project** and confirm the name. The CLI equivalent is `ziportal project remove Atlas`. Close previews and let active checks or snapshot updates finish first. Resolve any pending snapshot recovery before removing the project.
+
+The checkout, extra source folders, preview profiles and offline copies stay on disk. Ziportal removes the registration, local approvals and preview selections. The startup hook stops matching that checkout. Private history and snapshot ownership records remain in the application data directory.
+
+- On the coordinator, removal stops queued checks, withdraws project access and cancels unused pairing codes that include the project. Paired devices can keep their offline copies.
+- On a companion, removal stops tracking on that device. Other projects on the pairing keep working. To withdraw a device's authorization at the source, use **Devices → Revoke** on the coordinator. This affects all projects on that device grant.
+- To use Atlas again, choose **Add project** and select its existing folder. This creates a new project with the default fixture rules. Use a new or empty folder for its snapshots. If you rejoin the exact same project ID on a companion, you can relink a verified, unchanged offline copy.
 
 ## Use the CLI
 
@@ -56,6 +66,7 @@ The running desktop companion may collect the job before the one-shot worker. Ru
 | Publish verified source and install it locally | `ziportal publish checkpoint --plan PLAN_ID` then `ziportal sync` |
 | Recover an interrupted update or restore the previous copy | `ziportal recover` or `ziportal rollback` |
 | Remove local approval for revision 2 | `ziportal project distrust sample --revision 2` |
+| List tracked projects or stop tracking one | `ziportal project list` or `ziportal project remove sample` |
 
 Run these commands from the enrolled checkout or add `-p sample`. A result exits with status 0 for a pass, 1 for a failed check or error and 2 for pending or exhausted work. A gate exits with status 2 until verification is complete. The guarantee is **one accepted result per job**. Expired attempts can execute again. Use retry-safe checks.
 

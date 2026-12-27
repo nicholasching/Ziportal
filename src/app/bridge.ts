@@ -12,6 +12,7 @@ import { submission } from '../queue/validation.js';
 import { publicSession, validateManifest, type PreviewSession, type Publication } from '../storage/index.js';
 import { MAX_FILE_BYTES, MAX_SOURCE_BYTES } from '../storage/manifest.js';
 import type { CatalogItem } from '../policy/index.js';
+import { ProjectNameConflict } from '../policy/registry.js';
 import type { Portal } from './portal.js';
 import { checkoutCommands, matchingCommands } from './script-review.js';
 import { atomic } from './state.js';
@@ -62,6 +63,7 @@ function conditional(req: ExtensionRequest, match: unknown, value: View): View |
 /** Runs only after transport authentication and the project membership check. */
 export class Bridge {
   preview?: (req: ExtensionRequest) => unknown;
+  catalogIssue?: string;
   private retry?: { workerId: string; failures: number; nextAt: number; error: unknown };
 
   constructor(private portal: Portal) {
@@ -176,9 +178,41 @@ export class Bridge {
     });
   }
 
-  private checkCurrent(client: WorkerClient, retry = false) {
-    if (this.portal.credentials()?.workerId !== client.workerId)
-      throw new ProtocolError('Coordinator pairing changed.', 403);
+  /** Narrow this device's pairing without interrupting unrelated projects. A coordinator
+   * retirement also disables local trust, but leaves offline folders for the owner to inspect. */
+  leave(project: string, workerId?: string) {
+    const { state, policy } = this.portal;
+    atomic(state.db, () => {
+      const current = this.portal.credentials();
+      if (workerId && (current?.workerId !== workerId || !current.projectIds.includes(project))) return;
+      if (current?.projectIds.includes(project)) {
+        const projectIds = current.projectIds.filter((id) => id !== project);
+        state.set('credentials', projectIds.length ? { ...current, projectIds } : undefined);
+        if (!projectIds.length) state.set('deniedWorker', undefined);
+      }
+      if (policy.list().some((p) => p.id === project && !p.authority)) {
+        policy.distrust(project);
+        for (const key of ['shared.', 'sessions.', 'session.', 'remote-preview.', 'device.'])
+          state.set(key + project, undefined);
+        // A permanently retired source has no live work. Keep only completed offline history.
+        const cached = state.get<Job[]>('jobs.' + project);
+        if (workerId && cached)
+          state.set(
+            'jobs.' + project,
+            cached.filter((job) => !['pending', 'running'].includes(job.status)),
+          );
+      }
+      state.db
+        .prepare("DELETE FROM zp_requests WHERE project=? AND json_extract(data,'$.jobId') IS NULL")
+        .run(project);
+    });
+  }
+
+  private checkCurrent(client: WorkerClient, retry = false, project?: string) {
+    const current = this.portal.credentials();
+    if (current?.workerId !== client.workerId) throw new ProtocolError('Coordinator pairing changed.', 403);
+    if (project && !current.projectIds.includes(project))
+      throw new ProtocolError('This project is no longer paired.', 410);
     if (!retry && this.revoked(client.workerId)) {
       throw new ProtocolError('Device access denied. Refresh to retry or disconnect and pair again.', 403);
     }
@@ -192,8 +226,9 @@ export class Bridge {
     retry = false,
   ): Promise<T> {
     if (!client.projectIds.includes(project)) return deny();
-    this.checkCurrent(client, retry);
+    this.checkCurrent(client, retry, project);
     const result = await client.request<T>(project, path, body).catch((err) => {
+      if (err instanceof ProtocolError && err.status === 410) this.leave(project, client.workerId);
       // A fixture-only grant legitimately lacks source access. Only universal operations can
       // establish a credential denial independently of the worker's claim endpoint.
       if (
@@ -205,7 +240,7 @@ export class Bridge {
       }
       throw err;
     });
-    this.checkCurrent(client, retry);
+    this.checkCurrent(client, retry, project);
     return result;
   }
 
@@ -237,7 +272,7 @@ export class Bridge {
         continue;
       }
       const stored = atomic(this.portal.state.db, () => {
-        this.checkCurrent(client, retry);
+        this.checkCurrent(client, retry, project);
         if (tag(read()) !== match) return false;
         save(reply);
         return true;
@@ -260,34 +295,45 @@ export class Bridge {
   async refresh(project?: string) {
     const client = this.portal.remote();
     const retry = this.revoked(client.workerId);
+    let conflict: ProjectNameConflict | undefined;
     for (const id of project ? [project] : client.projectIds) {
-      await this.poll<Catalog>(
-        client,
-        id,
-        'catalog',
-        () => this.cachedCatalog(id),
-        (data) => {
-          if (
-            data.item?.id !== id ||
-            typeof data.shared !== 'boolean' ||
-            !Array.isArray(data.sessions) ||
-            (!data.shared && data.sessions.length) ||
-            data.sessions.some((s) => s?.projectId !== id)
-          )
-            return deny();
-          this.portal.policy.import(data.item);
-          this.portal.state.set('shared.' + id, data.shared);
-          this.portal.state.set('sessions.' + id, data.sessions.map(publicSession));
-        },
-        retry,
-      );
+      try {
+        await this.poll<Catalog>(
+          client,
+          id,
+          'catalog',
+          () => this.cachedCatalog(id),
+          (data) => {
+            if (
+              data.item?.id !== id ||
+              typeof data.shared !== 'boolean' ||
+              !Array.isArray(data.sessions) ||
+              (!data.shared && data.sessions.length) ||
+              data.sessions.some((s) => s?.projectId !== id)
+            )
+              return deny();
+            this.portal.policy.import(data.item);
+            this.portal.state.set('shared.' + id, data.shared);
+            this.portal.state.set('sessions.' + id, data.sessions.map(publicSession));
+          },
+          retry,
+        );
+      } catch (error) {
+        if (!project && error instanceof ProjectNameConflict) {
+          conflict ??= error;
+          continue;
+        }
+        if (project || !(error instanceof ProtocolError && error.status === 410)) throw error;
+      }
     }
-    if (retry)
+    if (retry && this.portal.credentials()?.workerId === client.workerId)
       atomic(this.portal.state.db, () => {
         this.checkCurrent(client, true);
         this.portal.state.set('deniedWorker', undefined);
       });
     this.retry = undefined;
+    if (!project) this.catalogIssue = conflict?.message;
+    if (conflict) throw conflict;
   }
 
   /** Discover the first catalog from the saved grant, even after pairing while the peer drops out. */
@@ -301,10 +347,28 @@ export class Bridge {
     const retry = this.retry?.workerId === workerId ? this.retry : undefined;
     if (retry && now < retry.nextAt) throw retry.error;
     try {
-      await this.refresh();
+      try {
+        await this.refresh();
+      } catch (error) {
+        // Keep the saved invitation usable for a refresh after local name conflicts are resolved.
+        if (!(error instanceof ProjectNameConflict)) throw error;
+      }
+      const registered = new Set(
+        this.portal.policy
+          .list()
+          .filter((p) => !p.authority)
+          .map((p) => p.id),
+      );
       for (const id of projectIds) {
-        await this.sendPending(id);
-        await this.jobs(id);
+        const current = this.portal.credentials();
+        if (current?.workerId !== workerId || !current.projectIds.includes(id) || !registered.has(id))
+          continue;
+        try {
+          await this.sendPending(id);
+          await this.jobs(id);
+        } catch (error) {
+          if (!(error instanceof ProtocolError && error.status === 410)) throw error;
+        }
       }
     } catch (error) {
       const failures = Math.min(5, (retry?.failures ?? 0) + 1);
@@ -401,7 +465,7 @@ export class Bridge {
       } while (offset < MAX_FILE_BYTES);
       storage.putBlob(digest, Buffer.concat(chunks));
     }
-    this.checkCurrent(client);
+    this.checkCurrent(client, false, projectId);
     return storage.importManifest(manifest);
   }
 
@@ -411,7 +475,7 @@ export class Bridge {
     const snapshotId = this.portal.storage.status(p.id, p.store).snapshotId;
     if (!snapshotId) throw new Error('Sync a published snapshot before requesting remote work.');
     const client = this.portal.remote();
-    this.checkCurrent(client);
+    this.checkCurrent(client, false, projectId);
     if (!client.projectIds.includes(p.id)) return deny();
     const approved = submission({ projectId: p.id, target, checkId, snapshotId });
     const request: LocalRequest = {

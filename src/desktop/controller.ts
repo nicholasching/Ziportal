@@ -197,6 +197,8 @@ export class Controller {
       p?.authority ? liveWorkers(portal, p.id) : [],
       this.power.read(),
     ]);
+    // Another window or CLI can remove the selected project while the device probe runs.
+    if (this.selected()?.id !== p?.id) return this.view();
     const previewDevices = p ? this.previewDevices(devices) : [];
     const selectedDevice = previewDevices.find((id) => id === state.get('device.' + p?.id));
     const profile = state.get<'default' | 'sandbox'>('profile.' + p?.id) ?? 'default';
@@ -218,6 +220,7 @@ export class Controller {
       plan?.version === p?.version && p && plan ? portal.gateStatus(p.id, plan.id, jobs) : undefined;
     const credentials = portal.credentials();
     const denied = !!credentials && portal.bridge.revoked(credentials.workerId);
+    const projectPaired = !!p && !p.authority && !!credentials?.projectIds.includes(p.id);
     return {
       platform: process.platform,
       projects: policy.list(),
@@ -271,14 +274,19 @@ export class Controller {
       reviews: p ? policy.reviews(p.id) : [],
       proposals: p ? policy.proposals(p.id).filter((r) => !r.approved && r.baseVersion === p.version) : [],
       paired: !!credentials,
+      projectPaired,
       denied,
-      workerId: p?.authority ? state.hostId : credentials?.workerId,
+      workerId: p?.authority ? state.hostId : projectPaired ? credentials?.workerId : undefined,
       connected: !!credentials && this.online && !denied,
       coordinator: this.coordinator?.url,
       tailnet: !!tailnet(),
       listening: state.get('listen'),
       lastAddress: state.get('last-listen'),
-      error: this.listenerError ?? this.error ?? this.companion.errors[0],
+      error:
+        this.listenerError ??
+        this.error ??
+        (credentials && portal.bridge.catalogIssue) ??
+        this.companion.errors[0],
       allowRemote: state.get('remote-preview.' + p?.id) ?? false,
       lastPlan:
         gate && plan
@@ -366,6 +374,13 @@ export class Controller {
       case 'remove-session':
         portal.removeSession(id, action.id);
         this.routing.checkRevocations();
+        break;
+      case 'remove-project':
+        if (action.id !== project().id) throw new Error('Selection changed. Review the selected project.');
+        portal.removeProject(id);
+        this.sent.delete(id);
+        this.routing.checkRevocations();
+        await this.companion.update();
         break;
       case 'select':
         state.set('selected', portal.project(action.id).id);

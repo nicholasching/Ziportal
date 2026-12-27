@@ -45,7 +45,7 @@ export type Action =
   | { kind: 'sync'; preview?: boolean }
   | { kind: 'recover' | 'stop-sharing' | 'start-sharing' }
   | { kind: 'cancel-invite'; id: string }
-  | { kind: 'select'; id: string }
+  | { kind: 'select' | 'remove-project'; id: string }
   | { kind: 'trust' | 'distrust'; projectId: string; version: number }
   | { kind: 'review-commands'; version: number; proposalId?: string }
   | { kind: 'manage'; page: Page }
@@ -101,6 +101,7 @@ export interface ViewState {
   allowRemote: boolean;
   connected: boolean;
   paired: boolean;
+  projectPaired: boolean;
   denied: boolean;
   workerId?: string;
   coordinator?: string;

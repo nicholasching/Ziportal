@@ -101,6 +101,22 @@ export class Delivery {
     return this.matching(project, ['local', 'uncertain'], true);
   }
 
+  stopTracking(project: string) {
+    atomic(this.state.db, () => {
+      for (const notice of this.matching(project, ['waiting', 'ready', 'deferred', 'local', 'sending'])) {
+        if (notice.status === 'sending' && this.now() - notice.updatedAt < 60_000)
+          throw new Error('Wait for the current notification to finish before removing the project.');
+        this.change(
+          project,
+          notice.id,
+          [notice.status],
+          notice.status === 'sending' ? 'uncertain' : 'stale',
+          { seen: true },
+        );
+      }
+    });
+  }
+
   private change(
     project: string,
     id: string,

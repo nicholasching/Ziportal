@@ -1,7 +1,7 @@
 import { assignedTo, JobCard } from './cards.js';
 import { RunCard } from './swimlanes.js';
 import { completed as done, issue as failed, formatDuration as duration } from './timeline.js';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
   ArrowRight,
   ArrowUpRight,
@@ -38,7 +38,8 @@ function deviceName(s: ViewState, id: string) {
   return id === s.workerId ? 'This device' : (s.devices.find((d) => d.id === id)?.name ?? short(id));
 }
 function reason(s: ViewState, j: DisplayJob) {
-  if (!s.project?.authority && !s.connected) return 'Offline. Showing the last known state.';
+  if (!s.project?.authority && (!s.projectPaired || !s.connected))
+    return 'Offline. Showing the last known state.';
   const candidates = s.devices.filter(
     (d) =>
       !d.revoked &&
@@ -94,10 +95,80 @@ function Timing({ job, attempts }: { job: DisplayJob; attempts: Attempt[] }) {
   );
 }
 
+function CopyId({ label, value, inline = false }: { label: string; value: string; inline?: boolean }) {
+  const [status, setStatus] = useState('');
+  useEffect(() => {
+    if (!status) return;
+    const timeout = window.setTimeout(() => setStatus(''), 1800);
+    return () => window.clearTimeout(timeout);
+  }, [status]);
+  const hint = status || 'Copy ' + label + ' ID';
+  return (
+    <button
+      className={inline ? 'icon' : 'text'}
+      title={hint}
+      aria-label={inline ? hint : undefined}
+      aria-live="polite"
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(value);
+          setStatus('Copied');
+        } catch {
+          setStatus('Copy failed');
+        }
+      }}
+    >
+      {status === 'Copied' ? <Check className="good" /> : status ? <CircleX className="bad" /> : <Copy />}
+      {!inline && (status || 'Copy ID')}
+    </button>
+  );
+}
+
+function JobDetails({ job }: { job: DisplayJob }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const fields = [
+    { label: 'Job', value: job.id },
+    { label: 'Snapshot', value: job.snapshotId },
+    { label: 'Plan', value: job.planId },
+  ];
+  return (
+    <div className="job-metadata">
+      <button className="disclosure" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+        Job details <ChevronRight />
+      </button>
+      <div id={id} className="disclosure-content" aria-hidden={!open} inert={!open}>
+        <div>
+          <dl>
+            {fields.map(
+              ({ label, value }) =>
+                value && (
+                  <div key={label}>
+                    <dt>{label}</dt>
+                    <dd>
+                      <code>{value}</code>
+                      <CopyId label={label.toLowerCase()} value={value} inline />
+                    </dd>
+                  </div>
+                ),
+            )}
+            <div>
+              <dt>Attempts</dt>
+              <dd>
+                {job.attemptCount} of {job.maxAttempts}
+              </dd>
+            </div>
+          </dl>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function Details({ job, s, run }: Screen & { job: DisplayJob }) {
   const [info, setInfo] = useState<{ attempts: Attempt[]; result?: Result | null }>();
-  const [copied, setCopied] = useState(false);
   useEffect(() => {
+    if (!s.project?.authority && (!s.projectPaired || !s.connected)) return;
     let alive = true;
     void run({ kind: 'result', id: job.id }).then((r) => {
       if (alive && r?.attempts) setInfo({ attempts: r.attempts, result: r.result });
@@ -105,7 +176,7 @@ function Details({ job, s, run }: Screen & { job: DisplayJob }) {
     return () => {
       alive = false;
     };
-  }, [job.id, job.status, job.attemptCount, s.connected]);
+  }, [job.id, job.status, job.attemptCount, s.projectPaired, s.connected]);
   const result = info?.result;
   return (
     <div className="job-detail">
@@ -118,16 +189,7 @@ function Details({ job, s, run }: Screen & { job: DisplayJob }) {
                 ? 'Retry limit reached'
                 : styles[job.status][0])}
         </strong>
-        <button
-          className="text"
-          onClick={async () => {
-            await navigator.clipboard.writeText(job.id);
-            setCopied(true);
-          }}
-        >
-          {copied ? <Check /> : <Copy />}
-          {copied ? 'Copied' : 'Copy ID'}
-        </button>
+        <CopyId label="job" value={job.id} />
       </div>
       {info && (
         <>
@@ -151,7 +213,7 @@ function Details({ job, s, run }: Screen & { job: DisplayJob }) {
               <li>
                 {result.status === 'passed' ? <CircleCheck className="good" /> : <CircleX className="bad" />}
                 <span>
-                  Result stored · {result.environment.platform} {result.environment.arch}
+                  Result stored · {platform[result.environment.platform]} {result.environment.arch}
                 </span>
                 <time>{clock(result.completedAt)}</time>
               </li>
@@ -160,25 +222,7 @@ function Details({ job, s, run }: Screen & { job: DisplayJob }) {
         </>
       )}
       {result?.diagnostics && <pre>{result.diagnostics}</pre>}
-      <details>
-        <summary>Job details</summary>
-        <dl>
-          <dt>Job</dt>
-          <dd>{job.id}</dd>
-          <dt>Snapshot</dt>
-          <dd>{job.snapshotId}</dd>
-          {job.planId && (
-            <>
-              <dt>Plan</dt>
-              <dd>{job.planId}</dd>
-            </>
-          )}
-          <dt>Attempts</dt>
-          <dd>
-            {job.attemptCount} of {job.maxAttempts}
-          </dd>
-        </dl>
-      </details>
+      <JobDetails job={job} />
     </div>
   );
 }
@@ -402,7 +446,11 @@ export function ActivityPage({ s, run }: Screen) {
           <h1>Activity</h1>
           <p>
             {s.project?.name ?? 'Choose a project'} ·{' '}
-            {s.jobs.length === 200 ? '200 most recent checks' : 'Check history'}
+            {s.project && !s.project.authority && !s.projectPaired
+              ? 'Offline history'
+              : s.jobs.length === 200
+                ? '200 most recent checks'
+                : 'Check history'}
           </p>
         </div>
         {s.project?.authority && (

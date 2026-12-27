@@ -27,6 +27,10 @@ export function deny(): never {
   throw new ProtocolError('Pairing or authorization required', 403);
 }
 
+export function retired(): never {
+  throw new ProtocolError('This project is no longer tracked by the coordinator.', 410);
+}
+
 export function identifier(value: unknown, field = 'identifier'): string {
   ensure(typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._:@-]{0,255}$/.test(value), `Invalid ${field}`);
   return value;

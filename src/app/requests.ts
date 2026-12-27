@@ -50,6 +50,12 @@ export class Requests {
     });
   }
 
+  cancelProject(project: string) {
+    this.state.db
+      .prepare("UPDATE zp_open SET status='expired' WHERE project=? AND status='pending'")
+      .run(project);
+  }
+
   finish(project: string, device: string, id: string, ok: boolean) {
     this.state.db
       .prepare("UPDATE zp_open SET status=? WHERE id=? AND project=? AND device=? AND status='received'")

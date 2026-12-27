@@ -1,6 +1,10 @@
 # Development status
 
-Ziportal 0.1.0 is a local development build. The generic application, CLI and sample project work together. Packaging and hardware validation are separate. [The setup guide](../README.md) starts with a disposable project.
+Ziportal 0.1.1 is a local development build. The generic application, CLI and sample project work together. Packaging and hardware validation are separate. [The setup guide](../README.md) starts with a disposable project.
+
+## Changes in 0.1.1
+
+The desktop and CLI can stop tracking a project without deleting its files. Tests cover removal, cancellation, re-enrollment, hook scope, a delayed catalog reply, preserved snapshot ownership and continued work on a second project. The desktop checks measure both sides of the activity inset and the settings grid, exercise keyboard disclosure and copy feedback, and verify the example folder survives removal and re-enrollment.
 
 ## Architecture
 

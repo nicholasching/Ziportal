@@ -5,7 +5,7 @@ import { atomic } from './db.js';
 import type { Assignment, Capacity, HostSample, Resources, WorkerSettings } from './types.js';
 
 type Allocation = { capacity: Capacity; occupied: string[]; accounted: string[] };
-type Reservation = Resources & { ownerPid?: number };
+type Reservation = Resources & { ownerPid?: number; projectId?: string };
 
 function ownerRunning(pid?: number): boolean {
   if (!pid || !Number.isSafeInteger(pid) || pid < 1) return false;
@@ -14,8 +14,28 @@ function ownerRunning(pid?: number): boolean {
     process.kill(pid, 0);
     return true;
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
+    return (error as NodeJS.ErrnoException).code !== 'ESRCH';
   }
+}
+
+function inUse(slot: Reservation, expiresAt: number, now: number) {
+  return expiresAt > now || ownerRunning(slot.ownerPid);
+}
+
+/**
+ * Check inside the same writer transaction that withdraws local access. Older reservations
+ * lack a project ID and must conservatively protect every project until released or expired.
+ */
+export function hasActiveReservation(db: DatabaseSync, projectId: string): boolean {
+  if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='queue_slots'").get())
+    return false;
+  const now = Date.now();
+  for (const row of db.prepare('SELECT resources,expires_at FROM queue_slots').iterate()) {
+    const slot: Reservation = JSON.parse(String(row.resources));
+    if (slot.projectId && slot.projectId !== projectId) continue;
+    if (inUse(slot, Number(row.expires_at), now)) return true;
+  }
+  return false;
 }
 
 /**
@@ -67,7 +87,7 @@ export class DeviceBudget {
     const accounted: string[] = [];
     for (const row of this.#db.prepare('SELECT * FROM queue_slots').all()) {
       const cost: Reservation = JSON.parse(String(row.resources));
-      if (Number(row.expires_at) <= now && !ownerRunning(cost.ownerPid)) {
+      if (!inUse(cost, Number(row.expires_at), now)) {
         if (cleanup) this.#db.prepare('DELETE FROM queue_slots WHERE attempt_id=?').run(row.attempt_id);
         continue;
       }
@@ -92,8 +112,9 @@ export class DeviceBudget {
     };
   }
 
-  reserve(task: Assignment, budget: Capacity, now: number): boolean {
+  reserve(task: Assignment, budget: Capacity, now: number, eligible?: () => boolean): boolean {
     return atomic(this.#db, () => {
+      if (eligible && !eligible()) return false;
       const { capacity, occupied } = this.#remaining(budget, now, true);
       const { cpu, memoryMb, exclusive } = task.resources;
       if (
@@ -107,7 +128,7 @@ export class DeviceBudget {
         .run(
           task.attemptId,
           this.#id,
-          JSON.stringify({ ...task.resources, ownerPid: process.pid }),
+          JSON.stringify({ ...task.resources, ownerPid: process.pid, projectId: task.projectId }),
           now + task.leaseMs,
         ).changes;
     });

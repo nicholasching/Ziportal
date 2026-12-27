@@ -193,7 +193,8 @@ export type Completion = 'accepted' | 'duplicate' | 'stale';
 export interface WorkerClient {
   readonly workerId: string;
   readonly projectIds: string[];
-  claim(capabilities: Capabilities): Promise<Assignment | null>;
+  /** A device may further restrict this pull to locally enabled projects, including none. */
+  claim(capabilities: Capabilities, projectIds?: string[]): Promise<Assignment | null>;
   renew(lease: Lease): Promise<boolean>;
   interrupt(lease: Lease): Promise<boolean>;
   complete(lease: Lease, outcome: Outcome): Promise<Completion>;

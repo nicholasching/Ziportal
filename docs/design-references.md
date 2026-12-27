@@ -26,6 +26,12 @@ The application uses original SVG marks, components and motion. The links above 
 
 ![Compact controls in dark appearance](images/panel-dark.png)
 
+The sidebar uses the Ziportal name and the quick panel leads with the project name. The system icon remains the entry point. Settings groups device controls and preview sources alongside capacity limits, with project removal in a separate row. On a companion, available capacity takes the place of local preview sources.
+
+In each expanded check, the timing panel starts at the status icon. **Job details** toggles a list of selectable identifiers and the attempt count. Each identifier has a copy action. The disclosure works with the keyboard and respects reduced motion.
+
+![Expanded job details and copy actions in dark mode](images/job-details-dark.png)
+
 In Activity use **Cmd/Ctrl+F** to search, **Enter** or **Space** to expand the timeline, and **Left**, **Right**, **Home** or **End** to explore the history strip. **Escape** clears the current inspection or dismisses feedback. The tray also closes on Escape.
 
 Run `npm run test:desktop` and `npm run test:pairing` to generate synthetic screenshots in `out/desktop/`. Review the two appearance modes, the 125% zoom case, long project names, empty and disconnected states, the rule comparison, the failure explanation and the confirmation dialog. The desktop suite runs axe-core on its captured management and tray states. OS title bars, native menus, focus behavior, magnification and screen-reader use still need manual checks on each platform.

@@ -58,7 +58,7 @@ function slot(lock: Lock, name: string): string {
   return join(lock.meta, name);
 }
 
-function checkOwner(lock: Lock): void {
+function checkOwner(lock: Pick<Lock, 'meta' | 'marker'>): void {
   const marker = join(lock.meta, 'owner');
   if (
     !fs.lstatSync(lock.meta, { throwIfNoEntry: false })?.isDirectory() ||
@@ -102,6 +102,23 @@ export class ManagedStores {
     return row;
   }
 
+  /** Check every binding, including earlier destinations, without reclaiming a lock or journal. */
+  assertIdle(projectId: string): void {
+    checkIdentifier(projectId);
+    const rows = this.db
+      .prepare('SELECT owner, pid, journal FROM storage_managed WHERE project_id=?')
+      .all(projectId);
+    for (const row of rows) {
+      const pid = Number(row.pid);
+      if (row.owner !== null && (!Number.isSafeInteger(pid) || pid < 1 || processAlive(pid))) {
+        throw new Error('A snapshot update is in progress. Wait for it to finish.');
+      }
+      if (row.journal !== null) {
+        throw new Error('Recover the interrupted snapshot update before changing this project.');
+      }
+    }
+  }
+
   assertDestination(projectId: string, input: string): string {
     const destination = canonicalDestination(input);
     const row = this.row(projectId, destination);
@@ -123,6 +140,42 @@ export class ManagedStores {
     }
     if (!row && (!empty(destination) || present(metadata(destination)))) {
       throw new Error('Choose a new or empty local snapshot folder');
+    }
+    return destination;
+  }
+
+  /** Reattach only a previously activated, unchanged directory. Never create or recover a slot here. */
+  verifiedDestination(projectId: string, input: string): string | undefined {
+    const destination = this.assertDestination(projectId, input);
+    const row = this.row(projectId, destination);
+    if (!row) return;
+    this.assertIdle(projectId);
+    if (
+      this.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='storage_previews'").get() &&
+      this.db.prepare('SELECT 1 FROM storage_previews WHERE project_id=? LIMIT 1').get(projectId)
+    ) {
+      throw new Error('Close all previews for this project before reconnecting its snapshot folder.');
+    }
+    checkStopped(destination);
+    const owner = { meta: metadata(destination), marker: String(row.marker) };
+    checkOwner(owner);
+    const { current } = JSON.parse(String(row.layout)) as Layout;
+    if (!current && empty(destination)) return;
+    if (
+      !current?.directoryId ||
+      !present(destination) ||
+      keyOf(String(row.destination)) !== keyOf(destination)
+    ) {
+      throw new Error('Cannot verify the original snapshot directory. Files preserved.');
+    }
+    const manifest = this.store.manifest(projectId, current.snapshotId);
+    const modules = verifyTree(destination, manifest, current.directoryId);
+    checkRecoveredDependencies(destination, modules, current);
+    // Recheck external state after hashing a potentially large dependency tree.
+    checkOwner(owner);
+    checkStopped(destination);
+    if (canonicalDestination(input) !== destination || directoryId(destination) !== current.directoryId) {
+      throw new Error('Snapshot directory changed during verification. Files preserved.');
     }
     return destination;
   }

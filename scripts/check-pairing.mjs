@@ -80,7 +80,7 @@ const screenshot = async (page, id) => {
 try {
   const trial = join(root, 'example');
   mkdirSync(trial);
-  const sample = await open('sample', [trial]);
+  const sample = await open('sample', [trial, join(trial, 'Atlas')]);
   await button(sample.page, 'Create Atlas example').click();
   await sample.page.getByRole('heading', { name: 'Atlas', exact: true }).waitFor();
   assert.ok(existsSync(join(trial, 'Atlas', 'test', 'notes.test.js')));
@@ -91,8 +91,32 @@ try {
   await button(sample.page, 'Sandbox').click();
   await button(sample.page, 'Start preview').click();
   await button(sample.page, 'Stop preview').waitFor();
+  const remove = async (page) => {
+    await button(page, 'Remove project').click();
+    const dialog = page.getByRole('dialog', { name: 'Remove Atlas from Ziportal?' });
+    await button(dialog, 'Remove project').click();
+  };
+  await go(sample.page, 'Settings');
+  await remove(sample.page);
+  await sample.page
+    .getByRole('alert')
+    .getByText(/Close all previews/)
+    .waitFor();
+  await sample.page.keyboard.press('Escape');
+  await go(sample.page, 'Overview');
   await button(sample.page, 'Stop preview').click();
   await button(sample.page, 'Start preview').waitFor();
+  await go(sample.page, 'Settings');
+  const oldId = await sample.page.getByLabel('Active project').inputValue();
+  await button(sample.page, 'Remove project').click();
+  await button(sample.page.getByRole('dialog'), 'Cancel').click();
+  assert.equal(await sample.page.getByLabel('Active project').inputValue(), oldId);
+  await remove(sample.page);
+  await sample.page.getByRole('heading', { name: 'Connect your first project' }).waitFor();
+  assert.ok(existsSync(join(trial, 'Atlas', 'test', 'notes.test.js')));
+  await button(sample.page, 'Add project').click();
+  await sample.page.getByRole('heading', { name: 'Atlas', exact: true }).waitFor();
+  assert.notEqual(await sample.page.getByLabel('Active project').inputValue(), oldId);
   await sample.app.close();
   applications.pop();
   const { page: host } = await open('host', [source, feature]);
@@ -234,10 +258,17 @@ try {
   await button(host, 'Resume sharing').click();
   await host.getByText('Sharing enabled', { exact: true }).waitFor();
   await go(host, 'Settings');
+  await screenshot(host, 'settings-multiple');
   await button(host, 'Remove').click();
   await button(host.getByRole('dialog'), 'Remove').click();
   await host.getByText('Alternate', { exact: true }).waitFor({ state: 'detached' });
   assert.ok(existsSync(join(feature, 'package.json')));
+  await go(peer, 'Settings');
+  await screenshot(peer, 'settings-peer');
+  await remove(peer);
+  await peer.getByRole('heading', { name: 'Connect your first project' }).waitFor();
+  assert.ok(existsSync(join(store, 'dev.js')));
+  await go(host, 'Overview');
   assert.deepEqual(errors, []);
   console.log(
     'Desktop round trip passed: enrolled, reviewed, trusted, paired, executed, published, synced, previewed, revoked.',

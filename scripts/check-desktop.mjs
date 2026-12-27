@@ -72,6 +72,15 @@ try {
     if (result.length) failures.push([name, result]);
   };
   const capture = async (page, name) => {
+    // Native zoom captures and the accessibility scan must see the final theme colors.
+    await page.evaluate(() =>
+      Promise.allSettled(
+        document
+          .getAnimations()
+          .filter((a) => a.playState === 'running' && a.effect?.getComputedTiming().endTime < 1000)
+          .map((a) => a.finished),
+      ),
+    );
     if (page === panel)
       await page.waitForFunction(
         () => Math.abs(document.querySelector('main').clientHeight - innerHeight) < 2,
@@ -102,6 +111,14 @@ try {
   };
   await manager.getByRole('heading', { name: p.name }).waitFor();
   await panel.getByRole('button', { name: 'Start preview' }).waitFor();
+  for (const page of [manager, panel])
+    assert.equal(await page.locator('header img, aside img, link[rel="icon"]').count(), 0);
+  assert.ok(await manager.locator('.logo').evaluate((el) => parseFloat(getComputedStyle(el).fontSize) >= 24));
+  assert.ok(
+    await panel
+      .getByLabel('Active project')
+      .evaluate((el) => parseFloat(getComputedStyle(el).fontSize) >= 18),
+  );
   for (const mode of ['light', 'dark']) {
     await application.evaluate(({ nativeTheme }, mode) => {
       nativeTheme.themeSource = mode;
@@ -174,6 +191,57 @@ try {
   await manager.getByRole('button', { name: /Snapshot checks/ }).press('Space');
   await manager.locator('.lane-chart button.failed').click();
   await manager.getByText('Fixture failed as requested').waitFor();
+  const expanded = manager.locator('.job-block.open');
+  const gutter = await expanded.evaluate((row) => {
+    const bounds = (selector) => row.querySelector(selector).getBoundingClientRect();
+    const inset = bounds('.job-detail');
+    const card = row.closest('.checks').getBoundingClientRect();
+    return [
+      inset.left - bounds('.job > svg:first-child').left,
+      inset.right - bounds('.job > svg:last-child').right,
+      inset.left - card.left - (card.right - inset.right),
+    ];
+  });
+  assert.ok(
+    gutter.every((diff) => Math.abs(diff) <= 1),
+    'Uneven job detail gutters: ' + gutter,
+  );
+  const details = manager.getByRole('button', { name: 'Job details' });
+  assert.equal(await details.getAttribute('aria-expanded'), 'false');
+  const copySnapshot = manager.getByRole('button', { name: 'Copy snapshot ID' });
+  assert.equal(await copySnapshot.count(), 0);
+  await details.press('Space');
+  assert.equal(await details.getAttribute('aria-expanded'), 'true');
+  await copySnapshot.waitFor();
+  await details.evaluate((button) => button.blur());
+  await expanded.evaluate((row) => row.scrollIntoView({ block: 'center' }));
+  await capture(manager, 'job-details-dark');
+  await theme('light');
+  await capture(manager, 'job-details-light');
+  // Check the exact copy value without overwriting the user's system clipboard.
+  await manager.evaluate(() => {
+    Object.defineProperty(navigator.clipboard, 'writeText', {
+      configurable: true,
+      value: async (value) => {
+        window.copiedId = value;
+      },
+    });
+  });
+  const value = await expanded.locator('dd code').nth(1).textContent();
+  await copySnapshot.click();
+  await manager.getByRole('button', { name: 'Copied', exact: true }).waitFor();
+  assert.equal(await manager.evaluate(() => window.copiedId), value);
+  await manager.evaluate(() => {
+    delete navigator.clipboard.writeText;
+    delete window.copiedId;
+  });
+  await manager.emulateMedia({ reducedMotion: 'reduce' });
+  await details.press('Enter');
+  assert.equal(await details.getAttribute('aria-expanded'), 'false');
+  await details.evaluate((button) => button.blur());
+  assert.equal(await expanded.locator('.disclosure-content').evaluate((el) => el.clientHeight), 0);
+  await manager.emulateMedia({ reducedMotion: 'no-preference' });
+  await capture(manager, 'job-summary-light');
   await manager.keyboard.press('Escape');
   await manager.getByRole('button', { name: /^Issues/ }).click();
   await manager.getByLabel('Search checks').fill('fixture');
@@ -186,6 +254,26 @@ try {
     await manager.getByRole('heading', { name: page, exact: true }).waitFor();
     await capture(manager, page.replace(' ', '-').toLowerCase());
   }
+  const aligned = await manager.locator('.settings-grid').evaluate((grid) => {
+    const bounds = (selector) => grid.querySelector(selector).getBoundingClientRect();
+    return [
+      bounds('.device-settings').top - bounds('.capacity-settings').top,
+      bounds('.source-settings').bottom - bounds('.capacity-settings').bottom,
+      bounds('.source-settings > button').bottom - bounds('.capacity-settings > button').bottom,
+    ];
+  });
+  assert.ok(
+    aligned.every((diff) => Math.abs(diff) <= 1),
+    'Uneven settings cards: ' + aligned,
+  );
+  await theme('dark');
+  await capture(manager, 'settings-dark');
+  await manager.getByRole('button', { name: 'Remove project' }).click();
+  const dialog = manager.getByRole('dialog', { name: 'Remove Project Atlas from Ziportal?' });
+  await dialog.waitFor();
+  await capture(manager, 'remove-project-dark');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await theme('light');
   await manager.getByRole('button', { name: 'Overview', exact: true }).click();
   await manager.getByLabel('Active project').selectOption(longProject.id);
   await manager.getByRole('heading', { name: longProject.name }).waitFor();
@@ -196,6 +284,11 @@ try {
   await manager.waitForFunction(() => devicePixelRatio >= 1.25, undefined, { polling: 50 });
   await manager.waitForFunction(() => innerWidth <= 840, undefined, { polling: 50 });
   await capture(manager, 'manager-enlarged');
+  await manager.locator('nav').getByRole('button', { name: 'Settings' }).click();
+  await capture(manager, 'settings-enlarged');
+  await manager.getByRole('button', { name: 'Remove project' }).click();
+  await capture(manager, 'remove-long-enlarged');
+  await manager.keyboard.press('Escape');
   await panel.getByLabel('Active project').selectOption(longProject.id);
   await capture(panel, 'panel-long');
   await manager.keyboard.press('Tab');

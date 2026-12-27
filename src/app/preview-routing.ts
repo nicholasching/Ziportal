@@ -53,6 +53,7 @@ export class PreviewRouting {
 
   private allowed(device: string, project: string, session: string) {
     return (
+      this.portal.policy.list().some((p) => p.id === project && p.trusted) &&
       this.portal.queue
         .workers(project)
         .some(
@@ -62,7 +63,6 @@ export class PreviewRouting {
             w.invitationId &&
             this.portal.state.get('source.' + w.invitationId) === true,
         ) &&
-      this.portal.project(project).trusted &&
       this.portal.previews.list(project).some((s) => s.id === session)
     );
   }

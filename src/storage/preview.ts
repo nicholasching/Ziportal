@@ -41,6 +41,7 @@ export class PreviewRegistry {
   private readonly pending = new Map<
     string,
     {
+      projectId: string;
       hostId: string;
       opening: Promise<PreviewInstance>;
       cancellation: AbortController;
@@ -117,6 +118,27 @@ export class PreviewRegistry {
       .prepare('DELETE FROM storage_preferred_session WHERE project_id=? AND session_id=?')
       .run(projectId, sessionId);
     this.db.prepare('DELETE FROM storage_sessions WHERE project_id=? AND id=?').run(projectId, sessionId);
+  }
+
+  /** Release source selection and checkout bindings. Keep profiles, source protections and files intact. */
+  detachProject(projectId: string): void {
+    checkIdentifier(projectId);
+    const ownTransaction = !this.db.isTransaction;
+    if (ownTransaction) this.db.exec('BEGIN IMMEDIATE');
+    try {
+      if (
+        [...this.pending.values()].some((item) => item.projectId === projectId) ||
+        this.db.prepare('SELECT 1 FROM storage_previews WHERE project_id=? LIMIT 1').get(projectId)
+      ) {
+        throw new Error('Close all previews for this project before removing it.');
+      }
+      this.db.prepare('DELETE FROM storage_preferred_session WHERE project_id=?').run(projectId);
+      this.db.prepare('DELETE FROM storage_sessions WHERE project_id=?').run(projectId);
+      if (ownTransaction) this.db.exec('COMMIT');
+    } catch (error) {
+      if (ownTransaction && this.db.isTransaction) this.db.exec('ROLLBACK');
+      throw error;
+    }
   }
 
   preferred(projectId: string): string | undefined {
@@ -237,7 +259,7 @@ export class PreviewRegistry {
     if (pending) return pending.opening;
     const cancellation = new AbortController();
     const opening = this.open(source, profile, adapter, options, cancellation.signal);
-    this.pending.set(key, { hostId: source.hostId, opening, cancellation });
+    this.pending.set(key, { projectId: source.projectId, hostId: source.hostId, opening, cancellation });
     try {
       return await opening;
     } finally {
@@ -294,8 +316,15 @@ export class PreviewRegistry {
       startedAt: Date.now(),
       state: 'starting',
     };
+    // A different process may detach this checkout while the prior writer is being checked.
+    // Reserve against the same registration atomically. Remote sessions have no local checkout.
     const reserved = this.db
-      .prepare('INSERT OR IGNORE INTO storage_previews VALUES (?,?,?,?,?,?)')
+      .prepare(
+        `INSERT OR IGNORE INTO storage_previews
+        SELECT ?,?,?,?,?,? WHERE ? IS NULL OR EXISTS (
+          SELECT 1 FROM storage_sessions WHERE id=? AND project_id=? AND host_id=? AND checkout=? AND config=?
+        )`,
+      )
       .run(
         id,
         projectId,
@@ -303,8 +332,15 @@ export class PreviewRegistry {
         profile,
         keyOf(profilePath),
         JSON.stringify({ ...instance, transitionPid: process.pid }),
+        session.checkout ?? null,
+        session.id,
+        projectId,
+        hostId,
+        session.checkout ?? null,
+        session.configuration,
       );
-    if (!reserved.changes) throw new Error('Profile or preview already in use');
+    if (!reserved.changes)
+      throw new Error('Profile or preview already in use, or source no longer registered');
     const request = (): PreviewRequest => ({
       ...instance,
       expiresAt: options.expiresAt,

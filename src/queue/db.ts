@@ -33,6 +33,15 @@ export function initialize(db: DatabaseSync): void {
       project_id TEXT NOT NULL,
       PRIMARY KEY (worker_id, project_id)
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS queue_retired_projects (
+      project_id TEXT PRIMARY KEY,
+      retired_at INTEGER NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS queue_retired_scopes (
+      worker_id TEXT NOT NULL REFERENCES queue_devices(id),
+      project_id TEXT NOT NULL REFERENCES queue_retired_projects(project_id),
+      PRIMARY KEY (worker_id, project_id)
+    ) STRICT;
     CREATE TABLE IF NOT EXISTS queue_pairings (
       code_hash TEXT PRIMARY KEY,
       invitation_id TEXT NOT NULL UNIQUE,

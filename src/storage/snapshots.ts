@@ -201,8 +201,18 @@ export class SnapshotStore {
     }
   }
 
+  /** Call inside the same immediate transaction as the project registry change. */
+  assertCanDetach(projectId: string): void {
+    this.managed.assertIdle(projectId);
+  }
+
   assertDestination(projectId: string, destination: string): string {
     return this.managed.assertDestination(projectId, destination);
+  }
+
+  /** Read-only proof for restoring a binding to the same project. New folders need ordinary enrollment. */
+  verifiedDestination(projectId: string, path: string): string | undefined {
+    return this.managed.verifiedDestination(projectId, path);
   }
 
   status(projectId: string, destination: string): StoreStatus {

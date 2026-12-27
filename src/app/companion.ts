@@ -176,31 +176,55 @@ export function pairedClient(portal: Portal): WorkerClient {
   function current() {
     return portal.credentials()?.workerId === client.workerId && !portal.bridge.revoked(client.workerId);
   }
-  function check() {
-    if (!current()) throw new ProtocolError('Coordinator pairing is no longer active.', 403);
+  function scopes() {
+    const credentials = portal.credentials();
+    if (credentials?.workerId !== client.workerId || portal.bridge.revoked(client.workerId)) return [];
+    const projects = portal.state.db.prepare('SELECT id FROM policy_projects WHERE authority=0').all();
+    const enrolled = new Set(projects.map((row) => String(row.id)));
+    return credentials.projectIds.filter((id) => enrolled.has(id));
   }
-  async function authenticated<T>(operation: () => Promise<T>) {
-    check();
+  function check(project?: string) {
+    if (!current()) throw new ProtocolError('Coordinator pairing is no longer active.', 403);
+    if (project && !scopes().includes(project))
+      throw new ProtocolError('This project is no longer paired.', 410);
+  }
+  async function authenticated<T>(operation: () => Promise<T>, project?: string) {
+    check(project);
     try {
       return await operation();
     } catch (error) {
       if (error instanceof ProtocolError && error.status === 403)
         portal.bridge.rejectCredentials(client.workerId);
+      if (project && error instanceof ProtocolError && error.status === 410)
+        portal.bridge.leave(project, client.workerId);
       throw error;
     }
   }
   return {
     ...client,
-    claim: async (capabilities) => {
-      const task = await authenticated(() => client.claim(capabilities));
-      if (task && !current()) await client.interrupt(task).catch(() => {});
+    get projectIds() {
+      return scopes();
+    },
+    claim: async (capabilities, requested) => {
+      const task = await authenticated(() =>
+        client.claim(
+          capabilities,
+          scopes().filter((id) => !requested || requested.includes(id)),
+        ),
+      );
+      if (task && !scopes().includes(task.projectId)) {
+        await client.interrupt(task).catch(() => {});
+        check();
+        return null;
+      }
       check();
       return task;
     },
-    renew: async (task) => current() && (await authenticated(() => client.renew(task))),
-    complete: (task, outcome) => authenticated(() => client.complete(task, outcome)),
+    renew: async (task) =>
+      scopes().includes(task.projectId) && (await authenticated(() => client.renew(task), task.projectId)),
+    complete: (task, outcome) => authenticated(() => client.complete(task, outcome), task.projectId),
     request: (project, path, body) => {
-      check();
+      check(project);
       return client.request(project, path, body);
     },
   };

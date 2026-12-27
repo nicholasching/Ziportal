@@ -72,6 +72,8 @@ export class Registry {
       'CREATE TABLE IF NOT EXISTS policy_projects (' +
         'id TEXT PRIMARY KEY, name_key TEXT NOT NULL UNIQUE, version INTEGER NOT NULL, authority INTEGER NOT NULL, ' +
         'trusted_version INTEGER, checkout TEXT, store TEXT, inventory TEXT);' +
+        'CREATE TABLE IF NOT EXISTS policy_detached (' +
+        'id TEXT PRIMARY KEY, version INTEGER NOT NULL, authority INTEGER NOT NULL);' +
         'CREATE TABLE IF NOT EXISTS policy_catalog (' +
         'id TEXT NOT NULL, version INTEGER NOT NULL, catalog TEXT NOT NULL, PRIMARY KEY(id, version));' +
         'CREATE TABLE IF NOT EXISTS policy_proposals (' +
@@ -103,6 +105,16 @@ export class Registry {
       .prepare(projects + ' ORDER BY p.name_key')
       .all()
       .map(unpack);
+  }
+
+  /** Forget the active binding and approval. Keep the revision boundary for future pairings. */
+  detach(projectId: string): void {
+    this.atomic(() => {
+      const p = this.get(projectId);
+      assert(p.id === projectId, 'Expected a project ID');
+      this.db.prepare('INSERT INTO policy_detached VALUES (?,?,?)').run(p.id, p.version, Number(p.authority));
+      this.db.prepare('DELETE FROM policy_projects WHERE id=?').run(p.id);
+    });
   }
 
   get(idOrName: string): Project {
@@ -188,7 +200,11 @@ export class Registry {
     });
   }
 
-  link(project: string, bindings: Bindings = {}): Project {
+  link(
+    project: string,
+    bindings: Bindings = {},
+    verifiedDestination?: (projectId: string, path: string) => string | undefined,
+  ): Project {
     objectKeys(bindings, ['checkout', 'store']);
     return this.atomic(() => {
       const p = this.get(project);
@@ -202,8 +218,13 @@ export class Registry {
         assert(!overlaps(store, p.checkout), 'Snapshot folder overlaps previous checkout');
       if (store && store !== p.store) {
         assert(!hasGitAncestor(store), 'Store must be outside a Git checkout');
+        // A missing or emptied directory can still have a previous owner and snapshot.
+        const restored = verifiedDestination?.(p.id, store) === store;
         const stat = lstatSync(store, { throwIfNoEntry: false });
-        assert(!stat || (stat.isDirectory() && !readdirSync(store).length), 'Store must be new or empty');
+        assert(
+          !stat || (stat.isDirectory() && (restored || !readdirSync(store).length)),
+          'Store must be new, empty or a verified copy of this project',
+        );
       }
       this.checkBindings(p.id, { checkout, store });
       const revoke = p.checkout !== checkout && this.policy(p.id).suites.some((s) => s.script);
@@ -230,16 +251,23 @@ export class Registry {
     const item = validateCatalog(value);
     return this.atomic(() => {
       const existing = this.db.prepare(projects + ' WHERE p.id=?').get(item.id);
-      if (existing) {
-        const p = unpack(existing);
+      const previous =
+        existing ??
+        this.db
+          .prepare(
+            'SELECT d.*, c.catalog FROM policy_detached d JOIN policy_catalog c USING (id, version) WHERE d.id=?',
+          )
+          .get(item.id);
+      if (previous) {
+        const p = unpack(previous);
         assert(!p.authority, 'Cannot replace a coordinator project');
         assert(item.version >= p.version, 'Stale catalog revision');
         if (item.version === p.version) {
           assert(
-            isDeepStrictEqual(item, JSON.parse(String(existing.catalog))),
+            isDeepStrictEqual(item, JSON.parse(String(previous.catalog))),
             'Conflicting catalog revision',
           );
-          return p;
+          if (existing) return p;
         }
       }
       // Independently replay the coordinator's policy examples before replacing
@@ -248,7 +276,12 @@ export class Registry {
         compare(item.recipe, item.recipe).every((c) => c.matches),
         'Policy examples failed',
       );
-      this.save(item);
+      const conflict = this.db
+        .prepare('SELECT id FROM policy_projects WHERE name_key=? AND id<>?')
+        .get(key(item.name), item.id);
+      if (conflict) throw new ProjectNameConflict(item.name);
+      if (item.version !== previous?.version) this.save(item);
+      this.db.prepare('DELETE FROM policy_detached WHERE id=?').run(item.id);
       this.db
         .prepare(
           'INSERT INTO policy_projects(id, name_key, version, authority) VALUES (?,?,?,0) ' +
@@ -387,5 +420,13 @@ export class Registry {
       .prepare('UPDATE policy_proposals SET proposal=? WHERE id=?')
       .run(JSON.stringify(proposal), proposal.id);
     return recipe;
+  }
+}
+
+export class ProjectNameConflict extends Error {
+  constructor(name: string) {
+    super(
+      `This device already tracks a different project named “${name}”. To replace it, select the old project, choose Settings → Remove project, then Devices → Refresh projects.`,
+    );
   }
 }

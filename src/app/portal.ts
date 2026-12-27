@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import {
   Queue,
   Worker,
+  hasActiveReservation,
   pair,
   remoteWorker,
   serve,
@@ -21,6 +22,7 @@ import { registerSource } from '../storage/roots.js';
 import { Delivery, type DeliveryMode } from './delivery.js';
 import { atomic, State } from './state.js';
 import { Bridge } from './bridge.js';
+import { Requests } from './requests.js';
 import { prepare, runApproved, scriptRuntime, smokeCandidate } from './runner.js';
 
 export interface Dispatch {
@@ -73,11 +75,46 @@ export class Portal {
     });
   }
 
+  /** Stop new work and release the active registration without filesystem operations. */
+  removeProject(project: string) {
+    return atomic(this.state.db, () => {
+      const { id, name, authority } = this.policy.get(project);
+      if (hasActiveReservation(this.state.db, id))
+        throw new Error('Wait for active checks to finish before removing this project.');
+      this.storage.assertCanDetach(id);
+      this.previews.detachProject(id);
+      if (authority) {
+        for (const invite of this.queue.retire(id)) this.state.set('source.' + invite, undefined);
+      } else {
+        this.bridge.leave(id);
+      }
+      this.delivery.stopTracking(id);
+      new Requests(this.state).cancelProject(id);
+      this.policy.detach(id);
+      for (const key of [
+        'device.',
+        'profile.',
+        'session.',
+        'remote-preview.',
+        'last-plan.',
+        'jobs.',
+        'sessions.',
+        'shared.',
+      ])
+        this.state.set(key + id, undefined);
+      if (this.state.get('selected') === id) this.state.set('selected', undefined);
+      return { removed: id, name, filesPreserved: true };
+    });
+  }
+
   link(project: string, bindings: Bindings) {
     return atomic(this.state.db, () => {
       const p = this.project(project);
-      if (bindings.store) this.storage.assertDestination(p.id, bindings.store);
-      const linked = this.policy.link(p.id, bindings);
+      if (bindings.store && this.storage.assertDestination(p.id, bindings.store) !== p.store)
+        this.storage.assertCanDetach(p.id);
+      const linked = this.policy.link(p.id, bindings, (id, path) =>
+        this.storage.verifiedDestination(id, path),
+      );
       if (linked.checkout && p.checkout !== linked.checkout) {
         this.previews.assertSeparate(p.id, linked.checkout);
         registerSource(this.state.db, this.state.home, linked.checkout);
@@ -370,7 +407,11 @@ export class Portal {
         if (smoke) await smokeCandidate(stage, smoke, runtime);
       },
       isRunning: (path) => {
-        if (!rollback) assertTrusted();
+        // Rollback works offline without trust but still requires the same live binding.
+        if (rollback) {
+          if (this.project(p.id).store !== p.store)
+            throw new Error('The local snapshot folder changed. Select the project again.');
+        } else assertTrusted();
         return existsSync(join(path, '.ziportal-running')) || this.previews.active(p.id).length > 0;
       },
     };

@@ -78,4 +78,14 @@ test('opted-in startup hook emits only a count and enrolled ID and is silent els
   const nested = join(source, 'nested');
   mkdirSync(join(nested, '.git'), { recursive: true });
   assert.equal(hook(nested), '');
+  const updated = new Portal(home);
+  try {
+    updated.removeProject(a.id);
+    assert.equal(hook(source), '');
+    const next = updated.add(source);
+    assert.notEqual(next.id, a.id);
+    assert.equal(hook(source), '');
+  } finally {
+    updated.close();
+  }
 });

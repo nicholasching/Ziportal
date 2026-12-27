@@ -138,6 +138,13 @@ export function actionUpdate(action: Action, reply: Reply): Update | undefined {
   const s = reply.state;
   const project = s.project?.name ?? 'Ziportal';
   const route = <Branch label="Connected" />;
+  if (action.kind === 'remove-project') {
+    return {
+      title: 'Project removed',
+      detail: 'Your files are still on disk.',
+      symbol: <Branch state="offline" label="Tracking stopped" />,
+    };
+  }
   if (action.kind === 'sync' && reply.transfer) {
     const { changed, removed } = reply.transfer;
     const n = changed + removed;

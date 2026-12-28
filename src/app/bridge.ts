@@ -8,8 +8,10 @@ import {
   type Result,
   type Target,
   type WorkerClient,
+  type WorkerInfo,
 } from '../queue/index.js';
 import { submission } from '../queue/validation.js';
+import { nextWaiting } from '../queue/queue.js';
 import {
   publicSession,
   type PreviewSession,
@@ -114,12 +116,14 @@ export class Bridge {
   receive = (req: ExtensionRequest): unknown =>
     req.path === 'policy.approve' ? atomic(this.portal.state.db, () => this.route(req)) : this.route(req);
 
-  withLevels(project: string, jobs: Job[]) {
+  displayJobs(project: string, jobs: Job[], workers: WorkerInfo[]) {
+    const head = nextWaiting(jobs, workers);
     const levels = new Map<string, Job['milestone']>();
     const read = this.portal.state.db.prepare(
       "SELECT json_extract(payload,'$.milestone') level FROM policy_plans WHERE project_id=? AND id=?",
     );
     return jobs.map((j) => {
+      if (j === head) j = { ...j, queueHead: true };
       if (!j.planId) return j;
       if (!levels.has(j.planId)) levels.set(j.planId, read.get(project, j.planId)?.level as Job['milestone']);
       return { ...j, milestone: levels.get(j.planId) };
@@ -131,7 +135,8 @@ export class Bridge {
     const { state, policy, storage, queue, previews } = this.portal;
     const p = policy.get(projectId);
     if (!p.authority || p.id !== projectId) return deny();
-    const device = queue.workers(projectId).find((w) => w.id === workerId && !w.revoked);
+    const workers = queue.workers(projectId);
+    const device = workers.find((w) => w.id === workerId && !w.revoked);
     if (!device) return deny();
     const shared = !!device.invitationId && state.get('source.' + device.invitationId) === true;
     const args = (body || {}) as Record<string, unknown>;
@@ -171,7 +176,7 @@ export class Bridge {
       return conditional(
         req,
         args.ifNoneMatch,
-        this.withLevels(projectId, queue.list(projectId, 200)).map(publicJob),
+        this.displayJobs(projectId, queue.list(projectId, 200), workers).map(publicJob),
       );
     if (path === 'inspect') {
       const job = queue.inspect(projectId, String(args.jobId));

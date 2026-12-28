@@ -180,6 +180,7 @@ try {
   await button(host, 'Review proposal').click();
   await button(host, 'Approve revision').waitFor();
   const script = (page) => page.locator('.review-script code', { hasText: /^node --test$/ });
+  await host.locator('.review-suite > summary').click();
   await script(host).waitFor();
   await host.getByText('Script fingerprint').click();
   await host.getByText(/SHA-256 · f90321a3f3be/).waitFor();
@@ -203,6 +204,7 @@ try {
   const reviewed = host
     .locator('section.card.form')
     .filter({ has: host.locator('.pin-entry').getByText(included, { exact: true }) });
+  await reviewed.locator('.review-suite > summary').click();
   await script(reviewed).waitFor();
   assert.equal(await button(host, 'Approve revision').count(), 2);
   await button(reviewed, 'Approve revision').click();
@@ -617,6 +619,7 @@ try {
   await poll(peer, () => button(peer, 'Review changes').isVisible(), 'pending proposal');
   await button(peer, 'Review changes').click();
   const pending = peer.locator('section.proposal');
+  await pending.locator('.review-suite > summary').click();
   await script(pending).waitFor();
   assert.equal(await pending.locator('.comparison, .source-pins').count(), 0);
   await button(pending, 'Full plan').click();

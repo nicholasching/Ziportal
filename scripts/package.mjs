@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { listPackage } from '@electron/asar';
 import { Arch, Platform, build } from 'electron-builder';
+import { stageLauncher } from './package-mxc.mjs';
 import { exampleFiles } from '../dist/src/desktop/sample.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -74,7 +75,7 @@ function installRuntime(stage) {
 }
 
 function stageFiles(stage) {
-  for (const file of ['native-preview.cjs', 'native-shell.mjs'])
+  for (const file of ['native-preview.cjs', 'native-shell.mjs', 'windows-guest.cjs'])
     cpSync(join(root, 'scripts', file), join(stage, 'scripts', file));
   for (const file of exampleFiles) {
     const source = join(root, 'examples', 'atlas', file);
@@ -101,11 +102,14 @@ function stageFiles(stage) {
 
 function verifyArchive({ appOutDir, packager }) {
   const archive = join(packager.getResourcesDir(appOutDir), 'app.asar');
+  if (windows && !statSync(join(packager.getResourcesDir(appOutDir), 'mxc', cpu, 'wxc-exec.exe')).size)
+    throw new Error('Missing Windows isolation launcher.');
   const entries = new Set(listPackage(archive).map((name) => name.replaceAll('\\', '/').replace(/^\//, '')));
   for (const file of [
     manifest.main,
     'scripts/native-preview.cjs',
     'scripts/native-shell.mjs',
+    'scripts/windows-guest.cjs',
     'dist/ui/index.html',
     'node_modules/vite/package.json',
     ...exampleFiles.map((f) => 'examples/atlas/' + f),
@@ -140,6 +144,11 @@ try {
     publish: 'never',
     config: {
       ...config,
+      ...(windows && {
+        extraResources: [
+          { from: await stageLauncher(cpu), to: 'mxc/' + cpu, filter: ['wxc-exec.exe', 'LICENSE.md'] },
+        ],
+      }),
       directories: { ...config.directories, output },
       artifactName: `${config.productName}-${manifest.version}-${target}-${cpu}.\${ext}`,
       electronVersion: manifest.devDependencies.electron,

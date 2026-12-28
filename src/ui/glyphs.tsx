@@ -48,6 +48,13 @@ export function Branch({
   );
 }
 
+// The two card glyphs share their frame and the outside edges of a completed status line.
+const frame = '-3 0 97 26';
+const start = 5;
+const step = 26;
+const dot = 4.3;
+const result = 9;
+
 export function Steps({
   status,
   label,
@@ -61,18 +68,18 @@ export function Steps({
   const index = { pending: 1, running: 2, exhausted: 2, passed: 3, failed: 3 }[status];
   const error = status === 'failed' || status === 'exhausted';
   const active = status === 'pending' || status === 'running';
-  const terminal = 5 + 26 * index;
+  const terminal = start + step * index;
   return (
-    <svg className={'glyph steps ' + status} viewBox="-3 0 97 26" role="img" aria-label={label}>
+    <svg className={'glyph steps ' + status} viewBox={frame} role="img" aria-label={label}>
       {showTitle && <title>{label}</title>}
-      <path d="M5 13H83" className="base" />
-      <path d={'M5 13H' + terminal} className="route" pathLength="1" />
+      <path d={'M' + start + ' 13H' + (start + step * 3)} className="base" />
+      <path d={'M' + start + ' 13H' + terminal} className="route" pathLength="1" />
       {[0, 1, 2, 3].map((i) => (
         <circle
           key={i}
-          cx={5 + i * 26}
+          cx={start + i * step}
           cy="13"
-          r={i === index ? (active ? 5.5 : 9) : 4.3}
+          r={i === index ? (active ? 5.5 : result) : dot}
           className={i === index ? 'current' : i > index ? 'future' : 'past'}
           style={delay(i, 90)}
         />
@@ -91,23 +98,26 @@ export function Steps({
 export function Bars({ values, good = true, label }: { values: number[]; good?: boolean; label: string }) {
   const shown = values.slice(-8);
   const scale = Math.max(1, ...shown);
+  const span = step * 3 + dot + result;
+  const width = Math.min(14, (span - 3 * (shown.length - 1)) / shown.length);
+  const stride = (span - width) / Math.max(1, shown.length - 1);
   return (
     <svg
       className="glyph bars"
-      viewBox="0 0 89 25"
+      viewBox={frame}
       preserveAspectRatio="xMidYMax meet"
       role="img"
       aria-label={label}
     >
       <title>{label}</title>
       {shown.map((v, i) => {
-        const height = 4 + (v / scale) * 21;
+        const height = 4 + (v / scale) * 22;
         return (
           <rect
             key={i}
-            x={1 + i * (89 / shown.length)}
-            y={25 - height}
-            width={Math.min(13, 89 / shown.length - 3)}
+            x={start - dot + i * stride}
+            y={26 - height}
+            width={width}
             height={height}
             rx="1.8"
             className={i < shown.length - 1 ? 'prior' : good ? 'passed' : 'pending'}

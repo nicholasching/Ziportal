@@ -23,8 +23,9 @@ Both commands accept `--arch=x64` or `--arch=arm64`. The `--dir` option stops af
 
 1. `scripts/package.mjs` creates a temporary project with the compiled application, renderer assets, icons and a copy of the npm lockfile. Tests, source maps, local state and the development dependency tree stay out of the staging copy.
 2. A separate `npm ci` selects the target OS and CPU, includes optional dependencies and disables install scripts. This supplies native Rolldown and Lightning CSS packages for Vite on the destination OS, even during a cross-build. Native code is unpacked beside `app.asar`. A post-pack check verifies both native modules, the desktop entry point, UI entry point and Vite package.
-3. Electron Builder uses the pinned Electron version and a unified NSIS compiler bundle compatible with Apple Silicon. The Windows installer defaults to the current user. The build retains application icon and version resources and disables signing, notarization and publication. There is no automatic installation.
-4. The helper writes a SHA-256 checksum for the ZIP or installer and removes its staging project. Build output may also contain debug metadata, block maps and unpacked apps. Keep these in the ignored output directory.
+3. Windows builds stage only the architecture-specific `wxc-exec.exe` launcher and MIT license from `@microsoft/mxc-sdk@1.3.0`. The build checks the SDK archive digest and the launcher digest. Desktop and CLI verify the launcher before use. A first Windows build requires npm registry access or a populated npm cache. No runtime SDK download is required.
+4. Electron Builder uses the pinned Electron version and a unified NSIS compiler bundle compatible with Apple Silicon. The Windows installer defaults to the current user. The build retains application icon and version resources and disables signing, notarization and publication. There is no automatic installation.
+5. The helper writes a SHA-256 checksum for the ZIP or installer and removes its staging project. Build output may also contain debug metadata, block maps and unpacked apps. Keep these in the ignored output directory.
 
 To check the local artifacts on macOS, run the following in the release directory.
 
@@ -80,7 +81,7 @@ On an Apple silicon Mac with a user-owned npm prefix, install the local file fro
 
 ```sh
 npm run package:cli
-npm install --global --offline --ignore-scripts --no-fund --no-audit ./release/ziportal-0.1.19-cli-darwin-arm64.tgz
+npm install --global --offline --ignore-scripts --no-fund --no-audit ./release/ziportal-0.1.20-cli-darwin-arm64.tgz
 ziportal --version
 ```
 
@@ -89,7 +90,7 @@ For an Intel Mac use the corresponding x64 file. With a Node version manager the
 `npm run package:cli:windows` produces the Windows x64 CLI even on a Mac. A cross-build checks the archive's native dependencies but cannot execute the Windows program. In PowerShell on the target, use the following after verifying its checksum.
 
 ```powershell
-npm.cmd install --global --offline --ignore-scripts --no-fund --no-audit .\release\ziportal-0.1.19-cli-win32-x64.tgz
+npm.cmd install --global --offline --ignore-scripts --no-fund --no-audit .\release\ziportal-0.1.20-cli-win32-x64.tgz
 ziportal.cmd --version
 ```
 

@@ -1,7 +1,7 @@
 {
   "name": "ziportal",
   "author": "Ziportal contributors",
-  "version": "0.1.19",
+  "version": "0.1.20",
   "description": "Private device coordination for development checks, previews and offline workspaces",
   "private": true,
   "type": "module",
@@ -13,7 +13,7 @@
     "node": ">=24.13.0"
   },
   "scripts": {
-    "build:core": "tsc",
+    "build:core": "tsc && node scripts/package-mxc.mjs",
     "build:ui": "vite build --config scripts/vite.config.ts",
     "build": "npm run build:core && npm run build:ui",
     "check": "tsc --noEmit",
@@ -44,6 +44,7 @@
       "dist/src/**/*",
       "scripts/native-preview.cjs",
       "scripts/native-shell.mjs",
+      "scripts/windows-guest.cjs",
       "dist/ui/**/*",
       "examples/atlas/**/*",
       "assets/**/*",
@@ -87,6 +88,7 @@
     "prettier": "3.10.3",
     "react": "19.3.1",
     "react-dom": "19.3.1",
+    "tar": "8.2.2",
     "typescript": "6.0.3"
   },
   "dependencies": {

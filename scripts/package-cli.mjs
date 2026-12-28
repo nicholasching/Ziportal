@@ -1,5 +1,6 @@
 // Build a self-contained archive for the selected platform. Install only the runtime tree
 // resolved by this checkout's lockfile. Neither packing nor installing needs lifecycle hooks.
+import { stageLauncher } from './package-mxc.mjs';
 import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
@@ -71,6 +72,13 @@ try {
     os: [os],
     cpu: [cpu],
   };
+  if (os === 'win32') {
+    for (const name of ['wxc-exec.exe', 'LICENSE.md']) {
+      const path = 'dist/mxc/' + cpu + '/' + name;
+      manifest.files.push(path);
+      cpSync(join(await stageLauncher(cpu), name), join(staging, path));
+    }
+  }
   writeFileSync(join(staging, 'package.json'), JSON.stringify(manifest, null, 2));
   cpSync(join(root, 'scripts/native-preview.cjs'), join(staging, 'scripts/native-preview.cjs'));
   const dist = join(root, 'dist', 'src');
@@ -86,6 +94,7 @@ try {
   chmodSync(join(staging, bin.ziportal), 0o755);
   const [packed] = JSON.parse(npm(['pack', '--ignore-scripts', '--json']));
   if (
+    (os === 'win32' && !packed.files.some((f) => f.path === 'dist/mxc/' + cpu + '/wxc-exec.exe')) ||
     !packed.files.some((f) => f.path === bin.ziportal) ||
     !Object.keys(dependencies).every((d) => packed.bundled.includes(d))
   )

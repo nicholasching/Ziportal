@@ -62,7 +62,13 @@ function binaryPath() {
   return inside(join(pkg, 'dist'), realpathSync.native(binary));
 }
 
+// The Windows container's parent connection only transports standard streams.
+// Remove the framing marker before starting Electron or loading project code.
+const control = process.env.ZIPORTAL_CONTROL;
+delete process.env.ZIPORTAL_CONTROL;
 function notify(message) {
+  if (control)
+    return new Promise((done) => process.stdout.write('\n' + control + JSON.stringify(message) + '\n', done));
   return new Promise((done) => (process.connected ? process.send(message, done) : done()));
 }
 
@@ -294,6 +300,11 @@ process.on('message', (msg) => {
     void launch(true).catch(() => stop(stage));
   }
 });
+if (control) {
+  const input = require('node:readline').createInterface({ input: process.stdin });
+  input.on('line', (line) => process.emit('message', JSON.parse(line)));
+  input.once('close', () => stop());
+}
 process.once('disconnect', () => stop());
 process.once('SIGTERM', () => stop());
 process.once('SIGINT', () => stop());

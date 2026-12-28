@@ -4,10 +4,18 @@ import { limits } from '../policy/execution.js';
 function seconds(value: number) {
   return value % 60 === 0 ? value / 60 + ' min' : value + ' s';
 }
+export function accessLabel({ isolation }: Pick<Suite, 'isolation'>) {
+  if (!isolation) return 'Disposable workspace · Normal file and network access';
+  const install = isolation.installation === 'online' ? 'Online install' : 'Offline install';
+  const runtime = isolation.runtime === 'loopback' ? 'Local connections only' : 'Offline run';
+  return 'Restricted files · ' + install + ' · ' + runtime;
+}
 export function ExecutionSummary({
   suite,
+  showAccess = true,
 }: {
   suite: Pick<Suite, 'preparation' | 'timeouts' | 'isolation'>;
+  showAccess?: boolean;
 }) {
   const { preparation: p, isolation: i } = suite;
   if (!suite.timeouts && !i && !p) return null;
@@ -33,11 +41,7 @@ export function ExecutionSummary({
           .filter(Boolean)
           .join(' · ')}
       </small>
-      <small>
-        {i
-          ? 'Restricted files · Install ' + i.installation + ' · Other phases ' + i.runtime
-          : 'Disposable workspace · Normal account and network access'}
-      </small>
+      {showAccess && <small>{accessLabel(suite)}</small>}
     </div>
   );
 }

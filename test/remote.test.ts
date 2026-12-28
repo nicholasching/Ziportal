@@ -512,6 +512,45 @@ test('a lost fixture acknowledgement and policy change survive coordinator resta
   }
 });
 
+test('Overview uses the same eligible queue head on the coordinator and companion', async (t) => {
+  const { a, b, p, listen } = setup(t);
+  const server = await listen();
+  await b.pair(server.url, a.invite([p.id], true).code, 'Reader');
+  const worker = a.queue.localWorker('notebook', [p.id]);
+  const report: Capabilities = { platform: 'windows', arch: 'x64', capacity: { cpu: 4, memoryMb: 2048 } };
+  assert.equal(await worker.claim(report), null);
+  const submit = (
+    snapshotId: string,
+    platform: 'macos' | 'windows',
+    memoryMb = 512,
+    exclusive: string[] = [],
+  ) =>
+    a.queue.submit({
+      projectId: p.id,
+      snapshotId,
+      checkId: 'fixture.pass',
+      target: { platform },
+      resources: { cpu: 1, memoryMb, exclusive },
+    });
+  submit('offline', 'macos');
+  submit('large', 'windows', 8192);
+  const first = submit('first', 'windows', 512, ['display']);
+  submit('busy', 'windows', 512, ['display']);
+  const second = submit('second', 'windows');
+  for (const expected of [first, second]) {
+    const local = a.bridge.displayJobs(p.id, a.queue.list(p.id), a.queue.workers(p.id));
+    const remote = await b.bridge.jobs(p.id);
+    for (const jobs of [local, remote]) {
+      assert.deepEqual(
+        jobs.filter((job) => job.queueHead).map((job) => job.id),
+        [expected.id],
+      );
+    }
+    assert.equal((await worker.claim(report))?.jobId, expected.id);
+  }
+  assert.ok(a.queue.list(p.id).every((job) => !job.queueHead));
+});
+
 test('conditional catalog and latest 200 jobs keep idle responses small and remain compatible with v1', async (t) => {
   const { a, b, p, cleanup } = setup(t);
   const sizes = { catalog: [] as number[], jobs: [] as number[] };

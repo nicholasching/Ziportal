@@ -14,6 +14,8 @@ export interface PreviewSetup {
   sandboxOnly?: boolean;
   restricted?: boolean;
   isolationAvailable?: boolean;
+  windowsSandbox?: boolean;
+  hostIsolationAvailable?: boolean;
   liveOnly?: boolean;
   live?: boolean;
   includeUntracked?: boolean;

@@ -63,6 +63,8 @@ export type JobStatus = 'pending' | 'running' | 'passed' | 'failed' | 'exhausted
 export interface Job extends Submission {
   /** Display metadata derived from the coordinator plan, never from a submission. */
   milestone?: import('../policy/types.js').Milestone;
+  /** Optional coordinator estimate for Overview. Never a reservation. */
+  queueHead?: boolean;
   id: string;
   resources: Resources;
   status: JobStatus;

@@ -49,7 +49,10 @@ test('required isolation fails closed or protects sentinels, spawned programs an
       'assert.throws(()=>fs.writeFileSync(file,"changed"),/EPERM|EACCES/);',
       'const conn=require("node:net").connect(' + addr.port + ',"127.0.0.1");',
       'conn.on("connect",()=>{assert.equal("' + network + '","loopback");conn.end()});',
-      'conn.on("error",e=>{assert.equal("' + network + '","offline");assert.match(e.code,/EPERM|EACCES/)});',
+      'conn.setTimeout(1500,()=>{assert.equal("' + network + '","offline");conn.destroy()});',
+      'conn.on("error",e=>{assert.equal("' +
+        network +
+        '","offline");assert.match(e.code,/EPERM|EACCES|ETIMEDOUT/)});',
       'fs.appendFileSync("steps",process.argv[2]+" ");',
     ].join('\n');
     writeFileSync(

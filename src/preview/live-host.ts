@@ -1,5 +1,5 @@
 import { previewCommand } from '../app/isolation.js';
-import { spawn } from 'node:child_process';
+import { spawnPreview } from './launch.js';
 import { once } from 'node:events';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
@@ -178,12 +178,8 @@ export class LiveHost {
             'loopback',
           )
         : { file: tools.node, args: [script] };
-      const child = spawn(command.file, command.args, {
-        cwd: tree.path,
-        windowsHide: true,
-        env: scratchEnv(work, tools),
-        stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
-      });
+      const control = spawnPreview(command, tree.path, scratchEnv(work, tools));
+      const { child } = control;
       const port = Promise.withResolvers<number>();
       const exited = new Promise<void>((resolve) =>
         child.once('close', () => {
@@ -200,13 +196,13 @@ export class LiveHost {
           port.reject(new Error('The approved Electron Vite server could not start.'));
       });
       closeChild = async () => {
-        if (child.connected) child.send({ kind: 'stop' }, () => {});
+        if (control.connected()) control.send({ kind: 'stop' }, () => {});
         const kill = setTimeout(() => child.kill('SIGKILL'), 4000).unref();
         await exited;
         clearTimeout(kill);
       };
       const timeout = setTimeout(() => port.reject(new Error('Preview host timed out.')), 12000);
-      child.send(
+      control.send(
         { kind: 'host', configFile, restricted: config.restricted, modules: join(checkout, 'node_modules') },
         (error) => {
           if (error) port.reject(error);

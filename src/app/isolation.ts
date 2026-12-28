@@ -1,17 +1,22 @@
-import { spawnSync } from 'node:child_process';
+import { windowsAvailable, windowsLaunch, type WindowsPolicy } from './windows-isolation.js';
+import type { ScriptRuntime } from './runner.js';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { within } from '../storage/files.js';
 import type { Isolation } from '../policy/types.js';
 
 const executable = '/usr/bin/sandbox-exec';
 type Network = 'offline' | 'loopback' | 'online';
+export type Launch = { file: string; args: string[]; windows?: WindowsPolicy };
 type Directory = { path: string; profile: string };
 const unavailable = 'Required OS isolation is unavailable on this device.';
 
 // Paths are sandbox parameters, never interpolated into the profile language.
 // No ambient file reads, keychain services, arbitrary Mach lookups or Unix sockets.
-function confined(file: string, args: string[], write: string[], read: string[], network: Network) {
+function confined(file: string, args: string[], write: string[], read: string[], network: Network): Launch {
+  if (process.platform === 'win32') return { file, args, windows: { read, write, network } };
   const params: string[] = [];
   const dirs = (paths: string[]) =>
     paths
@@ -43,7 +48,8 @@ function confined(file: string, args: string[], write: string[], read: string[],
 }
 
 let available: boolean | undefined;
-export function isolationAvailable() {
+export function isolationAvailable(runtime?: () => ScriptRuntime) {
+  if (process.platform === 'win32') return windowsAvailable(runtime);
   if (process.platform !== 'darwin') return false;
   if (available !== undefined) return available;
   let temp: string | undefined;
@@ -85,7 +91,7 @@ export function executionCommand(
   cli: string,
   policy?: Isolation,
   installation = false,
-) {
+): Launch {
   if (!policy) return { file: node, args };
   if (
     !isolationAvailable() ||
@@ -109,7 +115,38 @@ export function previewCommand(
   work: Directory,
   modules: string,
   network: 'loopback' | 'offline',
-) {
+): Launch {
   if (!isolationAvailable() || !['loopback', 'offline'].includes(network)) throw new Error(unavailable);
-  return confined(node, args, [work.profile], [node, work.path, modules], network);
+  // A Vite host writes bundled ESM configuration alongside its input in
+  // the temporary mirror. The real checkout and dependencies stay read-only.
+  const read =
+    process.platform === 'win32' && within(work.profile, work.path)
+      ? [node, modules]
+      : [node, work.path, modules];
+  return confined(node, args, [work.profile], read, network);
+}
+
+export function spawnLaunch(command: Launch, cwd: string, env: NodeJS.ProcessEnv, kind: 'check' | 'preview') {
+  const container = command.windows && windowsLaunch(command.file, command.args, cwd, env, command.windows);
+  const { file, args } = container ?? command;
+  try {
+    const child = spawn(file, args, {
+      cwd: container?.cwd ?? cwd,
+      env: container?.env ?? env,
+      windowsHide: true,
+      shell: false,
+      detached: kind === 'check' && process.platform !== 'win32',
+      stdio:
+        kind === 'check'
+          ? 'ignore'
+          : container
+            ? ['pipe', 'pipe', 'ignore']
+            : ['ignore', 'ignore', 'ignore', 'ipc'],
+    });
+    if (container) child.once('close', container.cleanup);
+    return child;
+  } catch (error) {
+    container?.cleanup();
+    throw error;
+  }
 }

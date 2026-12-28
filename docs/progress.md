@@ -1,6 +1,13 @@
 # Development status
 
-Ziportal 0.1.19 is a local development build. The generic application, CLI and sample project work together. Packaging and hardware validation are separate. [The setup guide](../README.md) starts with a disposable project.
+Ziportal 0.1.20 is a local development build. The generic application, CLI and sample project work together. Packaging and hardware validation are separate. [The setup guide](../README.md) starts with a disposable project.
+
+## Changes in 0.1.20
+
+- Test rules groups proposed suite commands in expandable rows. Access changes and missing commands remain visible.
+- Overview pairs running checks with a recent outcome and a waiting candidate. Duration bars use the same visible width as completed progress lines.
+- Supported Windows 11 workers can use MXC for restricted scripts. A Windows 11 Home x64 test completed isolated npm preparation, execution and cleanup with private sentinel files protected. Electron could not create its sandbox desktop in that process container.
+- [Native preview isolation on Windows](preview-host.md#windows-sandbox) uses a separate Windows Sandbox VM. In a simulation on Windows, the guest controller opened two revisions of a sample app and kept the same disposable profile across the update. The VM boundary remains experimental. Run `node scripts/check-windows-isolation.mjs` on a Windows Sandbox host to verify an actual isolated desktop. An unsupported device hides the option and refuses a saved requirement.
 
 ## Changes in 0.1.19
 

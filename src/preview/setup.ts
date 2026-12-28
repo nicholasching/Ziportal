@@ -1,3 +1,4 @@
+import { windowsSandbox } from '../app/windows-sandbox.js';
 import { isolationAvailable } from '../app/isolation.js';
 import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
@@ -202,7 +203,11 @@ export function previewSetup(
     live: approval?.live === true,
     liveOnly,
     restricted: approval?.restricted === true,
-    isolationAvailable: isolationAvailable(),
+    isolationAvailable: process.platform === 'win32' ? !!windowsSandbox() : isolationAvailable(),
+    ...(process.platform === 'win32' &&
+      p.authority &&
+      windowsSandbox() && { hostIsolationAvailable: isolationAvailable(() => portal.scriptRuntime()) }),
+    ...(process.platform === 'win32' && { windowsSandbox: true }),
     includeUntracked: approval?.includeUntracked === true,
     profilePath: approval?.profilePath,
     ready: !problem,
@@ -246,6 +251,8 @@ export function configurePreview(
         // A previously saved requirement still blocks launches until explicitly removed.
         if (decision.restricted && !current.isolationAvailable && !current.restricted)
           throw new Error('OS isolation is unavailable on this device.');
+        if (decision.restricted && decision.live && current.hostIsolationAvailable === false)
+          throw new Error('OS isolation for the shared Vite server is unavailable on this device.');
         const profilePath = decision.profilePath;
         const profileIdentity = profilePath ? existingProfile(portal, profilePath) : undefined;
         setting.approval = {

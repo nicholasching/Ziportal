@@ -1,6 +1,7 @@
+import { launchWindows } from './windows-preview.js';
 import { previewCommand } from '../app/isolation.js';
 import type { receiveLive } from '../preview/live-client.js';
-import { spawn } from 'node:child_process';
+import { spawnPreview } from '../preview/launch.js';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -33,6 +34,8 @@ export function launchNative(
   const { checkout, main, configFile } = setup.native;
   if (!setup.ready || !checkout || !main || setup.active === 'web')
     throw new Error(setup.problem ?? 'Review the native preview setup.');
+  if (process.platform === 'win32' && setup.restricted && req.profile === 'sandbox')
+    return launchWindows(req, setup, runtime, onExit, live);
   // Never share a Chromium profile with the built-in web viewer.
   const externalProfile = !!setup.profilePath && req.profile === 'default';
   if (externalProfile && (!privateRoot || req.incoming || req.profilePath !== setup.profilePath))
@@ -68,29 +71,25 @@ export function launchNative(
             setup.active === 'electron-vite' ? 'loopback' : 'offline',
           )
         : { file: tools.node, args };
-    return spawn(command.file, command.args, {
-      stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
-      cwd: live?.root ?? checkout,
-      env,
-      windowsHide: true,
-    });
+    return spawnPreview(command, live?.root ?? checkout, env);
   };
-  let child;
+  let control;
   try {
-    child = create();
+    control = create();
   } catch (error) {
     cleanup();
     throw error;
   }
+  const { child } = control;
   const receipt = 'native:' + child.pid + ':' + randomUUID();
   const started = Promise.withResolvers<void>();
   const exited = Promise.withResolvers<void>();
   const send = (kind: string) => {
-    if (child.connected) child.send({ kind }, () => {});
+    if (control.connected()) control.send({ kind }, () => {});
   };
   let pending: ReturnType<typeof Promise.withResolvers<void>> | undefined;
   const rebuild = async () => {
-    if (stopping || pending || !child.connected) throw new Error('Preview cannot restart.');
+    if (stopping || pending || !control.connected()) throw new Error('Preview cannot restart.');
     pending = Promise.withResolvers<void>();
     send('rebuild');
     try {
@@ -144,8 +143,8 @@ export function launchNative(
     exited.resolve();
     onExit(receipt);
   });
-  if (child.connected)
-    child.send(
+  if (control.connected())
+    control.send(
       {
         kind: 'start',
         adapter: setup.active,

@@ -32,7 +32,7 @@ import {
 
 const program = new Command()
   .name('ziportal')
-  .version('0.1.19')
+  .version('0.1.20')
   .description('Coordinate local and paired devices, trusted checks, previews and offline snapshots.')
   .option('-p, --project <id-or-name>', 'enrolled project, inferred from the current checkout')
   .option('--home <path>', 'private application data directory')

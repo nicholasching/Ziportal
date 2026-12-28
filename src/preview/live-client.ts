@@ -110,7 +110,9 @@ export async function receiveLive(
   const endpoint = await client.request<PreviewEndpoint>(project, 'preview.live', { id, restricted });
   let verified = false;
   let tree: NativeMirror | undefined, relay: Awaited<ReturnType<typeof serveRelay>> | undefined;
-  let timer: NodeJS.Timeout | undefined, transfer: Promise<boolean> | undefined;
+  let timer: NodeJS.Timeout | undefined,
+    transfer: Promise<boolean> | undefined,
+    staging: Promise<void> | undefined;
   const abort = new AbortController();
   const close = async () => {
     if (abort.signal.aborted) return;
@@ -120,7 +122,7 @@ export async function receiveLive(
     relay?.close();
     if (verified)
       void client.request(project, 'preview.live-release', { id, token: endpoint?.token }).catch(() => {});
-    await transfer?.catch(() => {});
+    await Promise.allSettled([transfer, staging]);
     tree?.close();
   };
   try {
@@ -172,16 +174,21 @@ export async function receiveLive(
       rendererUrl: relay.origin,
       rendererKey,
       root: mirror.path,
+      files: () => mirror.files,
       modules: join(checkout, 'node_modules'),
       close,
-      watch(rebuild: () => Promise<void>, fail: () => void) {
+      watch(rebuild: () => Promise<void>, fail: () => void, stage?: () => Promise<void>) {
         report(mirror.id);
         const tick = async () => {
           if (abort.signal.aborted) return;
           try {
-            if (await update(abort.signal)) {
+            const before = mirror.id;
+            const restart = await update(abort.signal);
+            if (!abort.signal.aborted && before !== mirror.id) {
               validate();
-              if (!abort.signal.aborted) await rebuild();
+              staging = stage?.();
+              await staging;
+              if (!abort.signal.aborted && restart) await rebuild();
             }
             if (!abort.signal.aborted) {
               report(mirror.id);

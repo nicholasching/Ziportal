@@ -2,7 +2,7 @@
 
 Ziportal queues development checks for your own machines, opens a live preview on a chosen desktop and keeps an optional source copy usable offline. A Mac or PC can coordinate work and run checks at the same time. The CLI, menu bar and system tray share the same local state.
 
-**Development preview · 0.1.19** · [What has been tested](docs/progress.md) · [Desktop builds](docs/packaging.md) · [Try the sample project](examples/README.md)
+**Development preview · 0.1.20** · [What has been tested](docs/progress.md) · [Desktop builds](docs/packaging.md) · [Try the sample project](examples/README.md)
 
 [Set up Codex](#set-up-codex) · [Copy the project prompt](#one-time-project-prompt) · [Choose a verification level](#choose-a-verification-level) · [Set up live preview](#set-up-live-preview) · [Maintain tests and previews](#everyday-development)
 
@@ -31,7 +31,7 @@ The [tray count](docs/queue.md#pending-checks-on-this-device) covers pending che
 
 For your own project, use **Add project** and select the actual checkout. Review [what gets captured](docs/storage.md) and [what can execute](docs/runner.md) first.
 
-**Overview → Latest checks** puts running checks and recent changes first. Expanding a card holds its position while the queue moves. **Activity** keeps the submission order and graphs the selected plan across devices. Scroll within a long graph to see more checks. The history covers the latest 200 jobs.
+**Overview → Latest checks** keeps running checks, the latest result from the current work and a waiting check in view together. The coordinator estimates which waiting check can run next from queue order and available devices. Expanding a card holds its position while the queue moves. **Activity** keeps the submission order and graphs the selected plan across devices. Scroll within a long graph to see more checks. The history covers the latest 200 jobs.
 
 In **Settings → Latest checks**, choose **Status line** for four stages on every check, or **Hybrid** to include elapsed-time bars and retry branches. This choice applies to all projects on the current device. Hover over a symbol to see [what it means](docs/design-references.md#reading-the-cards).
 
@@ -65,6 +65,8 @@ By default, project code has the signed-in user's file and network access. If yo
 ## Set up live preview
 
 For a self-contained web renderer, the coordinator serves the selected source to a sandboxed window. For an Electron app that needs its main process and preload, use a native preview. **Native code normally runs with your operating system permissions.** Sandbox gives the app a disposable profile. For enforced restrictions, review [Sandbox controls](docs/preview-host.md#sandbox-controls). Only supported devices offer this setting. A saved requirement still blocks Sandbox if support is lost.
+
+**Windows has two separate requirements.** Eligible Windows 11 builds can run isolated npm checks through Microsoft MXC. Native Electron previews with OS isolation need [Windows Sandbox](docs/preview-host.md#windows-sandbox) and its command-line tool. Windows Home can support the checks while native preview isolation stays unavailable. Default and ordinary disposable Sandbox previews keep their existing behavior.
 
 1. On the device that will run the app, select **Overview → Live preview → This device**. Choose the source session and open **Set up**, **Manage** or **Review setup**. You can also ask [Codex to prepare a recommendation](docs/preview-host.md#prepare-a-preview-with-codex).
 2. Review the checkout, adapter and prerequisites. Electron needs an existing main entry. Electron Vite supports the standard Electron Vite 4 and Vite 7 layout. Both use the project's installed Electron and dependencies. Enable native execution here only after reviewing the local code. Test trust is separate.

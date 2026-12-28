@@ -74,7 +74,7 @@ export function workerEnvironment(
     runtimes: abi ? [...runtimes, 'node-abi:' + abi] : runtimes,
     tools: availableTools(runtime.path),
     network: connected(),
-    isolation: isolationAvailable(),
+    isolation: isolationAvailable(() => runtime),
     ...(maxSeconds != null && { maxSeconds }),
   };
 }

@@ -27,6 +27,7 @@ export type DisplayJob = Pick<
   | 'id'
   | 'planId'
   | 'status'
+  | 'queueHead'
   | 'target'
   | 'checkId'
   | 'snapshotId'

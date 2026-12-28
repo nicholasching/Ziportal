@@ -1,0 +1,67 @@
+.review-suites {
+  border-radius: 12px;
+  background: var(--wash);
+}
+.review-suites > small {
+  padding: 10px 14px;
+}
+.review-suites > * + .review-suite {
+  border-top: 1px solid var(--line);
+}
+.review-suite > summary {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  padding: 11px 14px;
+  border-radius: 10px;
+  transition: background 150ms;
+}
+.review-suite > summary:hover {
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+}
+.review-suite > summary > svg,
+.suite-mode {
+  color: var(--muted);
+}
+.review-suite[open] > summary > svg {
+  color: var(--accent);
+}
+.suite-mode {
+  font-size: 12px;
+  flex: none;
+  max-width: 40%;
+  text-align: right;
+}
+.review-suite .review-script {
+  padding: 2px 14px 14px;
+  border-radius: 0;
+  background: transparent;
+}
+.review-suite .review-command {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 5px;
+  padding: 11px 12px;
+  border-radius: 9px;
+  background: var(--surface);
+}
+.review-command > .bad {
+  grid-column: 1 / -1;
+}
+.review-suite .execution-summary {
+  gap: 2px;
+  margin: 0 0 4px 29px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .review-suite::details-content {
+    interpolate-size: allow-keywords;
+    height: 0;
+    overflow: clip;
+    transition:
+      height 180ms ease,
+      content-visibility 180ms allow-discrete;
+  }
+  .review-suite[open]::details-content {
+    height: auto;
+  }
+}

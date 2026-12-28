@@ -81,6 +81,36 @@ function eligible(task: Job, workerId: string, report: Capabilities): boolean {
   );
 }
 
+/** Display hint only. Claims recheck live capacity, grants and reservations across all projects. */
+export function nextWaiting(history: readonly Job[], workers: readonly WorkerInfo[]) {
+  const online = workers.filter((w) => w.online && !w.revoked && w.snooze === null);
+  const running = history.filter((job) => job.status === 'running');
+  let firstEligible: Job | undefined;
+  // History is newest first. Claims walk insertion order, even for retries and simultaneous jobs.
+  for (let i = history.length - 1; i >= 0; i--) {
+    const job = history[i];
+    if (job.status !== 'pending') continue;
+    for (const worker of online) {
+      const report = worker.capabilities;
+      if (!report || report.unavailable || !eligible(job, worker.id, report)) continue;
+      firstEligible ??= job;
+      const { cpu, memoryMb, exclusive } = job.resources;
+      if (cpu > report.capacity.cpu || memoryMb > report.capacity.memoryMb) continue;
+      if (
+        exclusive?.length &&
+        running.some(
+          (other) =>
+            other.workerId === worker.id && other.resources.exclusive?.some((key) => exclusive.includes(key)),
+        )
+      )
+        continue;
+      return job;
+    }
+  }
+  // A busy worker may have no free slots until its current work finishes.
+  return firstEligible;
+}
+
 function pauseReason(unavailable: string) {
   switch (unavailable) {
     case 'Testing off':

@@ -253,6 +253,26 @@ try {
     return gap;
   });
   assert.ok(Math.abs(baselineGap) < 1, 'Bar chart does not align with caption: ' + baselineGap);
+  const edges = await recent.locator('.bars, .steps.failed').evaluateAll((glyphs) =>
+    Promise.all(
+      glyphs.map(async (glyph) => {
+        await Promise.allSettled(
+          glyph.getAnimations({ subtree: true }).map((animation) => animation.finished),
+        );
+        const marks = glyph.querySelectorAll('rect, circle');
+        const left = glyph.getBoundingClientRect().left;
+        return [
+          marks[0].getBoundingClientRect().left - left,
+          marks[marks.length - 1].getBoundingClientRect().right - left,
+        ];
+      }),
+    ),
+  );
+  assert.equal(edges.length, 2);
+  assert.ok(
+    edges[0].every((x, i) => Math.abs(x - edges[1][i]) < 0.5),
+    'Bar and line edges differ: ' + edges,
+  );
   assert.match(
     await recent.locator('.bars title').textContent(),
     /queue .* execution, oldest first.*\(this run\)$/s,

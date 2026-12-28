@@ -1,4 +1,4 @@
-import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFile, execFileSync, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   createReadStream,
@@ -23,7 +23,7 @@ import { hostEnvironment, type Environment, type Outcome } from '../queue/index.
 import { identifier } from '../queue/validation.js';
 import { canonicalDir, overlaps, privateDir, readRegular, within } from '../storage/files.js';
 import { checkIdentifier, checkPath, sha256 } from '../storage/manifest.js';
-import { executionCommand } from './isolation.js';
+import { executionCommand, spawnLaunch } from './isolation.js';
 
 export interface Scratch {
   path: string;
@@ -460,14 +460,7 @@ async function npm(
   }
   const env = scratchEnv(work.profile, tools);
   requireCondition(performance.now() < deadline, 'Deadline expired.');
-  const child = spawn(command.file, command.args, {
-    cwd: work.path,
-    env,
-    windowsHide: true,
-    shell: false,
-    detached: !windows,
-    stdio: 'ignore',
-  });
+  const child = spawnLaunch(command, work.path, env, 'check');
   let stopping: Promise<void> | undefined;
   const stop = () => {
     stopping ??= terminate(child);

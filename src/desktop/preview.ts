@@ -357,7 +357,12 @@ export class PreviewWindows implements PreviewAdapter {
       throw new Error('An existing profile must be opened on this device.');
     await this.portal.previews.launch(session, req.profile, this, {
       defaultProfile: native && req.profile === 'default' ? setup.profilePath : undefined,
-      expiresAt: req.expiresAt,
+      // Accept the request within its original lease. A cold Windows VM needs
+      // extra time to copy the dependencies and start its own desktop.
+      expiresAt:
+        native && req.profile === 'sandbox' && setup.restricted && process.platform === 'win32'
+          ? Date.now() + 120000
+          : req.expiresAt,
       native,
       incoming,
     });

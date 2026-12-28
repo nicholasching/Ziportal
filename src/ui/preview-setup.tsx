@@ -105,7 +105,13 @@ export function PreviewHeading({
     }
   }, [openSetup, compact, !!setup]);
   if (compact) return null;
-  const problem = choice === 'web' ? undefined : review?.native.issue;
+  const problem =
+    choice === 'web'
+      ? undefined
+      : (review?.native.issue ??
+        (restricted && live && review?.hostIsolationAvailable === false
+          ? 'OS isolation for the shared Vite server is unavailable here.'
+          : undefined));
   const changed =
     review?.sessionId !== setup?.sessionId ||
     (choice !== 'web' &&
@@ -225,9 +231,11 @@ export function PreviewHeading({
                       <small>
                         {!restricted
                           ? 'Sandbox uses disposable data. Native code retains file and network access.'
-                          : choice === 'electron-vite'
-                            ? 'Read access to the project and tools, writes to scratch, local TCP only. Also applies to the shared Vite server. Some desktop apps cannot start under these limits.'
-                            : 'Read access to the project and tools, writes to scratch, offline. Some desktop apps cannot start under these limits.'}
+                          : review.windowsSandbox
+                            ? 'Opens in a separate Windows Sandbox desktop with no network or shared clipboard. The VM reads a disposable project copy. Live updates use the same isolated desktop.'
+                            : choice === 'electron-vite'
+                              ? 'Read access to the project and tools, writes to scratch, local TCP only. Also applies to the shared Vite server. Some desktop apps cannot start under these limits.'
+                              : 'Read access to the project and tools, writes to scratch, offline. Some desktop apps cannot start under these limits.'}
                       </small>
                     </div>
                   ) : (

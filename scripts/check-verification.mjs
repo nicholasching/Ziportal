@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -163,6 +164,13 @@ async function reviewChanges(id) {
   await release.waitFor();
   assert.equal(await examples.count(), 3);
   assert.equal(await card.locator('.review-script').count(), 2);
+  assert.equal(
+    await card
+      .locator('.review-suites')
+      .getByText(/Normal file and network access/)
+      .count(),
+    1,
+  );
   await card.scrollIntoViewIfNeeded();
   await screenshot('proposal-full');
 
@@ -177,6 +185,66 @@ async function reviewChanges(id) {
   await button(card, 'Changes').click();
   await release.waitFor({ state: 'detached' });
   assert.equal(await examples.count(), 2);
+
+  // A multi-step proposal should be scannable without hiding permission changes or failed pins.
+  const file = join(source, 'package.json');
+  const manifest = JSON.parse(readFileSync(file, 'utf8'));
+  Object.assign(manifest.scripts, {
+    'prepare:sqlite': 'node scripts/prepare.mjs sqlite',
+    'test:editor': 'node --test tests/editor.test.js tests/formatting.test.js tests/toolbar.test.js',
+    'clean:sqlite': 'node scripts/cleanup.mjs sqlite',
+  });
+  writeFileSync(file, JSON.stringify(manifest));
+  const inventory = portal.policy.inventory(id);
+  const pin = (script) => ({ script, scriptDigest: inventory[script] });
+  const native = portal.policy.policy(id);
+  native.suites[0].isolation = { filesystem: 'restricted', installation: 'offline', runtime: 'offline' };
+  native.suites.push({
+    id: 'notebook.editor',
+    ...pin('test:editor'),
+    manualOnly: true,
+    preparation: {
+      version: 1,
+      steps: [pin('prepare:sqlite')],
+      cleanup: [pin('clean:sqlite')],
+      arch: 'x64',
+      desktop: true,
+      tools: ['python'],
+    },
+    timeouts: { preparation: 1800, overall: 3600 },
+  });
+  const compact = await propose(native);
+  const suites = compact.locator('.review-suite');
+  assert.equal(await suites.count(), 2);
+  await suites
+    .first()
+    .getByText(/Previous access/)
+    .waitFor();
+  const editor = suites.filter({ hasText: 'notebook.editor' });
+  const heading = editor.locator(':scope > summary');
+  assert.match(await heading.innerText(), /3 commands/);
+  assert.equal(await editor.locator('code').first().isVisible(), false);
+  await compact.scrollIntoViewIfNeeded();
+  await screenshot('proposal-compact');
+  await heading.focus();
+  await page.keyboard.press('Enter');
+  await editor.locator('code').last().waitFor();
+  assert.deepEqual(await editor.locator('code').allTextContents(), [
+    manifest.scripts['prepare:sqlite'],
+    manifest.scripts['test:editor'],
+    manifest.scripts['clean:sqlite'],
+  ]);
+  await editor.getByText(/Overall 60 min/).waitFor();
+  await editor.scrollIntoViewIfNeeded();
+  await screenshot('proposal-expanded');
+  await heading.click();
+  // Turn a previously matching script into a missing command and reload the review.
+  await button(page.locator('nav'), 'Overview').click();
+  delete manifest.scripts['prepare:sqlite'];
+  writeFileSync(file, JSON.stringify(manifest));
+  await button(page.locator('nav'), 'Test rules').click();
+  await heading.getByText('Command unavailable').waitFor();
+  assert.equal(await editor.evaluate((el) => el.open), false);
 }
 
 try {

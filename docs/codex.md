@@ -14,6 +14,8 @@ Omit `--hook` for the skill alone. The installer uses `CODEX_HOME` or `~/.codex`
 
 For startup or resume, the hook resolves the working directory against trusted local checkout bindings. An exact, unique project match with outstanding reviews can inject the validated project ID, review count and a fixed instruction to run `ziportal rules check`. Missing databases, unregistered directories, nested unrelated Git checkouts, ambiguous matches and projects with no reviews produce no output. The hook reads a local database and executes no project code. Verification still checks the policy when the hook is absent.
 
+On Windows, run the installer with the Node executable you intend to keep. Its absolute path becomes part of the reviewed command. Check `ziportal.cmd --version` and `ziportal.cmd project list` from a new shell. A paired project can receive work without a local Git checkout. To associate a Windows development checkout with that project, use **Snapshots → Link checkout**, then review the active recipe under **Test rules**. Planning and script approval still belong on the coordinator. The managed snapshot folder is separate.
+
 ## Delivery
 
 ```sh

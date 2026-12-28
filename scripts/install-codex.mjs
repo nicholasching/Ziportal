@@ -35,14 +35,22 @@ if (args.has('--hook')) {
     throw Error('Unexpected hooks configuration. Existing files preserved.');
   config.hooks ??= {};
   config.hooks.SessionStart ??= [];
-  const quote = (s) => {
+  const quote = (s, index) => {
     if (process.platform === 'win32') {
-      if (/["%\r\n]/.test(s)) throw Error('Unsupported hook path.');
+      if (/["%!`$\r\n]/.test(s)) throw Error('Unsupported hook path.');
+      // A quoted executable by itself is a string expression in PowerShell.
+      if (index === 0 && /^[a-z]:\\[\w.\\-]+$/i.test(s)) return s;
       return '"' + s + '"';
     }
     return "'" + s.replaceAll("'", "'\\''") + "'";
   };
-  const command = [process.execPath, join(target, 'scripts', 'session-start.mjs')].map(quote).join(' ');
+  let command = [process.execPath, join(target, 'scripts', 'session-start.mjs')].map(quote).join(' ');
+  if (process.platform === 'win32' && command.startsWith('"')) {
+    // Use an absolute interpreter when Node lives under e.g. Program Files.
+    const cmd = join(process.env.SystemRoot, 'System32', 'cmd.exe');
+    if (!/^[a-z]:\\[\w.\\-]+$/i.test(cmd)) throw Error('Unsupported Windows system path.');
+    command = cmd + ' /d /v:off /c call ' + command;
+  }
   if (!config.hooks.SessionStart.some((group) => group.hooks?.some((h) => h.command === command))) {
     config.hooks.SessionStart.push({
       matcher: '^(startup|resume)$',

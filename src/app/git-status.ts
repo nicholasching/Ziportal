@@ -1,6 +1,5 @@
 import { execFile } from 'node:child_process';
 import { lstat } from 'node:fs/promises';
-import { devNull } from 'node:os';
 import { delimiter, dirname, isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
 import { within } from '../storage/files.js';
@@ -23,9 +22,13 @@ export type GitStatus =
       github?: string;
     };
 
+// Git for Windows translates /dev/null itself. Node's Win32 device path is
+// rejected as an invalid config file before Git can inspect the checkout.
+const gitNull = '/dev/null';
 const run = promisify(execFile);
 interface Reading {
   status?: GitStatus;
+  failure?: string;
   expires: number;
   result: Promise<GitStatus>;
 }
@@ -143,7 +146,7 @@ async function inspect(checkout: string): Promise<GitStatus> {
         '-c',
         'core.fsmonitor=false',
         '-c',
-        'core.hooksPath=' + devNull,
+        'core.hooksPath=' + gitNull,
         '-c',
         'maintenance.auto=false',
         '-c',
@@ -162,7 +165,7 @@ async function inspect(checkout: string): Promise<GitStatus> {
           SystemRoot,
           WINDIR,
           LC_ALL: 'C',
-          GIT_CONFIG_GLOBAL: devNull,
+          GIT_CONFIG_GLOBAL: gitNull,
           GIT_CONFIG_NOSYSTEM: '1',
           GIT_TERMINAL_PROMPT: '0',
           GIT_ALLOW_PROTOCOL: '',
@@ -235,6 +238,16 @@ async function inspect(checkout: string): Promise<GitStatus> {
   return sanitizeGitStatus({ ...status, ...remoteIdentity(remotes.get(remote ?? '') ?? '') });
 }
 
+// Git's stderr can contain file names and private remote URLs. Only expose fixed messages locally.
+function readFailure(error: NodeJS.ErrnoException & { killed?: boolean }) {
+  if (error.code === 'ENOENT' && error.syscall?.startsWith('spawn'))
+    return 'Git was not found. Check the Git installation and reopen Ziportal.';
+  if (error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER')
+    return 'The Git status report is too large. Check for generated or untracked files.';
+  if (error.killed) return 'Git took too long to read this checkout. Try again when the disk is idle.';
+  return 'Git could not read this checkout. Check folder access and local Git configuration.';
+}
+
 /** Coalesce manager, panel and network reads. Never cache file lists or raw Git output. */
 function reading(checkout: string): Reading {
   const hit = cache.get(checkout);
@@ -245,7 +258,10 @@ function reading(checkout: string): Reading {
     status: hit?.status,
     expires: Infinity,
     result: inspect(checkout)
-      .catch((): GitStatus => ({ state: 'unavailable' }))
+      .catch((error): GitStatus => {
+        entry.failure = readFailure(error);
+        return { state: 'unavailable' };
+      })
       .then((status) => {
         entry.status = status;
         entry.expires = Date.now() + 5000;
@@ -258,6 +274,18 @@ function reading(checkout: string): Reading {
 
 export function gitStatus(checkout?: string): Promise<GitStatus> {
   return checkout ? reading(checkout).result : Promise.resolve({ state: 'unmanaged' });
+}
+
+/** A manual retry must see a newly selected folder even after a failed read. */
+export async function requireGitCheckout(checkout: string) {
+  const previous = cache.get(checkout);
+  if (previous && previous.expires !== Infinity) cache.delete(checkout);
+  const entry = reading(checkout);
+  const status = await entry.result;
+  if (status.state === 'git') return;
+  if (status.state === 'not-git')
+    throw new Error('No Git checkout found. Choose a folder inside a Git repository.');
+  throw new Error(entry.failure ?? 'This repository uses a Git filter that Ziportal cannot safely run.');
 }
 
 /** Start any due refresh without delaying a desktop request or a heartbeat. */

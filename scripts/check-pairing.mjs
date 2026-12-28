@@ -4,7 +4,7 @@ import { _electron as electron } from 'playwright';
 import assert from 'node:assert/strict';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { tmpdir, devNull } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Portal } from '../dist/src/app/portal.js';
@@ -134,7 +134,7 @@ try {
         '-c',
         'user.email=qa@example.invalid',
         '-c',
-        'core.hooksPath=' + devNull,
+        'core.hooksPath=/dev/null',
         ...args,
       ],
       {
@@ -143,7 +143,7 @@ try {
         env: {
           PATH: process.env.PATH,
           SystemRoot: process.env.SystemRoot,
-          GIT_CONFIG_GLOBAL: devNull,
+          GIT_CONFIG_GLOBAL: '/dev/null',
           GIT_CONFIG_NOSYSTEM: '1',
           GIT_ALLOW_PROTOCOL: '',
         },

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { Portal } from '../src/app/portal.js';
 
 test('installer help, unknown arguments and malformed hooks cannot modify existing files', (t) => {
@@ -75,6 +75,26 @@ test('opted-in startup hook emits only a count and enrolled ID and is silent els
   const message = JSON.parse(hook(source, 'SessionStart', 'resume')).hookSpecificOutput.additionalContext;
   assert.ok(message.includes(a.id));
   assert.ok(!message.includes(a.name));
+  // Exercise the command as registered, including a Codex home containing a space.
+  const command = config.hooks.SessionStart[0].hooks[0].command;
+  const shells =
+    process.platform === 'win32'
+      ? [
+          ['cmd.exe', '/d', '/c'],
+          ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command'],
+        ]
+      : [['/bin/sh', '-c']];
+  for (const [shell, ...args] of shells) {
+    const result = spawnSync(shell, [...args, command], {
+      env,
+      encoding: 'utf8',
+      // cmd /c consumes a command line. Node's argv quoting would escape its path delimiters twice.
+      windowsVerbatimArguments: shell === 'cmd.exe',
+      input: JSON.stringify({ hook_event_name: 'SessionStart', source: 'startup', cwd: source }),
+    });
+    assert.equal(result.status, 0, result.error?.message ?? result.stderr);
+    assert.equal(JSON.parse(result.stdout).hookSpecificOutput.additionalContext, message);
+  }
   const nested = join(source, 'nested');
   mkdirSync(join(nested, '.git'), { recursive: true });
   assert.equal(hook(nested), '');

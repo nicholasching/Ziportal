@@ -9,10 +9,10 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { devNull, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { gitStatus, peekGitStatus, sanitizeGitStatus } from '../src/app/git-status.js';
+import { gitStatus, peekGitStatus, requireGitCheckout, sanitizeGitStatus } from '../src/app/git-status.js';
 
 function checkout(t: TestContext) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'zp-git-status-')));
@@ -29,7 +29,7 @@ function checkout(t: TestContext) {
         SystemRoot: process.env.SystemRoot,
         WINDIR: process.env.WINDIR,
         GIT_CONFIG_NOSYSTEM: '1',
-        GIT_CONFIG_GLOBAL: devNull,
+        GIT_CONFIG_GLOBAL: '/dev/null',
         GIT_ALLOW_PROTOCOL: '',
       },
     }).trim();
@@ -61,6 +61,18 @@ test('Git detection distinguishes a plain folder, no checkout, a missing folder 
   assert.deepEqual(await gitStatus(), { state: 'unmanaged' });
   assert.deepEqual(await gitStatus(root), { state: 'not-git' });
   assert.deepEqual(await gitStatus(join(root, 'gone')), { state: 'unavailable' });
+  assert.deepEqual(await gitStatus(path), clean);
+});
+
+test('Link checkout explains failures and immediately retries a repaired checkout', async (t) => {
+  const { root, path, git } = checkout(t);
+  await assert.rejects(requireGitCheckout(root), /No Git checkout/);
+  await assert.rejects(requireGitCheckout(join(root, 'missing')), /folder access/);
+  git('config', 'filter.private.clean', 'do-not-run');
+  await assert.rejects(requireGitCheckout(path), /Git filter/);
+  assert.deepEqual(await gitStatus(path), { state: 'unavailable' });
+  git('config', '--unset', 'filter.private.clean');
+  await requireGitCheckout(path);
   assert.deepEqual(await gitStatus(path), clean);
 });
 

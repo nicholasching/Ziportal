@@ -54,6 +54,8 @@ Mac arm64 and Windows x64 desktops were also updated in place to 0.1.7. Both ret
 
 Both desktops retained their pairing and Hybrid preference after the 0.1.8 update. The Windows desktop passed the pinned Atlas check on the original snapshot in one attempt. The Git viewer used separate temporary checkouts for the screenshots. The installed Atlas example remained a plain folder.
 
+A physical Windows x64 laptop upgraded to 0.1.9 and reconnected to the 0.1.8 Mac coordinator. The Windows CLI and hook used a dedicated Node installation. The desktop worker retained its own Node version. Git status and filter protections were tested against disposable repositories, including an immediate retry after a failed read.
+
 ## Command-line archive
 
 `npm run package:cli` stages the runtime using the lockfile, bundles its dependencies, verifies the target-specific binaries and installs the result into a disposable prefix in offline mode. It runs the restart demo against that installation. The archive requires Node and npm on the destination. It has no Electron dependency, post-install script or registry publication.
@@ -62,7 +64,7 @@ On an Apple silicon Mac with a user-owned npm prefix, install the local file fro
 
 ```sh
 npm run package:cli
-npm install --global --offline --ignore-scripts --no-fund --no-audit ./release/ziportal-0.1.8-cli-darwin-arm64.tgz
+npm install --global --offline --ignore-scripts --no-fund --no-audit ./release/ziportal-0.1.9-cli-darwin-arm64.tgz
 ziportal --version
 ```
 
@@ -71,7 +73,7 @@ For an Intel Mac use the corresponding x64 file. With a Node version manager the
 `npm run package:cli:windows` produces the Windows x64 CLI even on a Mac. A cross-build checks the archive's native dependencies but cannot execute the Windows program. In PowerShell on the target, use the following after verifying its checksum.
 
 ```powershell
-npm.cmd install --global --offline --ignore-scripts --no-fund --no-audit .\release\ziportal-0.1.8-cli-win32-x64.tgz
+npm.cmd install --global --offline --ignore-scripts --no-fund --no-audit .\release\ziportal-0.1.9-cli-win32-x64.tgz
 ziportal.cmd --version
 ```
 

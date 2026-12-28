@@ -3,7 +3,7 @@ import { networkInterfaces } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { visibleDevices, type DeviceStatus } from '../app/device-status.js';
-import { gitStatus } from '../app/git-status.js';
+import { gitStatus, requireGitCheckout } from '../app/git-status.js';
 import { Portal } from '../app/portal.js';
 import { Companion, liveWorkers, maintenance } from '../app/companion.js';
 import { PreviewRouting } from '../app/preview-routing.js';
@@ -550,8 +550,7 @@ export class Controller {
         if (p.authority || p.checkout) throw new Error('Choose an unlinked companion project.');
         const checkout = await folder('Choose your existing Git checkout');
         if (checkout) {
-          const git = await gitStatus(checkout);
-          if (git.state !== 'git') throw new Error('Choose a readable Git checkout.');
+          await requireGitCheckout(checkout);
           if (this.selected()?.id !== id || portal.project(id).checkout)
             throw new Error('Project changed. Try again.');
           portal.link(id, { checkout });

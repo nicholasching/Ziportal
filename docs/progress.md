@@ -1,6 +1,12 @@
 # Development status
 
-Ziportal 0.1.8 is a local development build. The generic application, CLI and sample project work together. Packaging and hardware validation are separate. [The setup guide](../README.md) starts with a disposable project.
+Ziportal 0.1.9 is a local development build. The generic application, CLI and sample project work together. Packaging and hardware validation are separate. [The setup guide](../README.md) starts with a disposable project.
+
+## Changes in 0.1.9
+
+**Link checkout** uses Git's portable null path for global configuration and hooks. Git for Windows rejected the Windows device path before reading status. The picker now distinguishes missing repositories, unsupported filters and Git read failures without displaying raw diagnostics.
+
+The Windows Codex installer now generates a startup command that works in Command Prompt and PowerShell. Tests exercise the registered command in a temporary Codex home with spaces in its path.
 
 ## Changes in 0.1.8
 
@@ -56,7 +62,7 @@ The desktop and CLI can stop tracking a project without deleting its files. Test
 | 4 · Optional delivery | A physical-worker fixture returned to one disposable idle chat through the native queue. Its idle status was verified separately. A repeat flush caused no second message. Automated tests exercise origin isolation, grouping, consumption, ambiguity, busy status, staleness and hook scope. A native proxy also read synthetic status from a private test socket. | A connected app-server control socket is needed for automatic idle detection. A long idle period, app restart and live busy or unloaded chat were not tested on a real account. |
 | 5 · Preview | A Mac opened and stopped two sandbox previews on the installed Windows desktop. Search and editing worked. The second checkout started with clean notes and received a live JavaScript edit without a manual reload. Automated tests cover CSS updates, shared listeners, single-writer protection, denied requests, revocation and restart. | The generic renderer has no privileged project preload. Applications that need one require a separate reviewed adapter. |
 | 6 · Managed copies | The Windows companion synced all ten Atlas files from a verified Mac publication. With sharing stopped, all four tests passed and the local server returned byte-identical assets. Sync refused to replace a running copy. Automated tests cover incremental transfer, dependency checks, interrupted swaps, locked files, edit detection and rollback. | Exercise interrupted activation and rollback on the installed Windows build. Other applications need a running marker or equivalent adapter for active-use protection. See [measurements](measurements.md) for write-accounting limits. |
-| 7 · Desktop | Checked the Mac development and packaged apps with disposable data, including light and dark appearances, keyboard input, long names, enlarged content, pairing, review, sync, results and device removal. Verified per-user installation, duplicate-window handling and an in-place upgrade to 0.1.8 on a physical Windows x64 laptop. The paired desktops reconnected after restart and showed the same verified snapshot. | Windows tray and DPI review, uninstall, physical accessibility checks and distribution signing remain open. The native folder picker is substituted in automation. |
+| 7 · Desktop | Checked the Mac development and packaged apps with disposable data, including light and dark appearances, keyboard input, long names, enlarged content, pairing, review, sync, results and device removal. Verified per-user installation, duplicate-window handling and an in-place upgrade to 0.1.9 on a physical Windows x64 laptop. The paired desktops reconnected after restart and showed the same verified snapshot. | Windows tray and DPI review, uninstall, physical accessibility checks and distribution signing remain open. The native folder picker is substituted in automation. |
 | 8 · First private adapter | Deferred. The public project contains a generic notebook example and no private project bindings, migrations or credentials. | Begin only after the separate Git handoff and owner confirmation. Start with disposable profiles, then validate platform gates, single-writer behavior, rollback, battery and measured overhead. |
 
 ## Reproduce the local checks

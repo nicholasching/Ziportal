@@ -116,7 +116,10 @@ export function launchNative(
     void stop();
   };
   const timeout = setTimeout(
-    () => fail('Preview startup timed out. Check the build and application window.'),
+    () =>
+      fail(
+        'No visible preview window appeared in time. Check the build and make sure the app shows its window.',
+      ),
     Math.max(1, (req.expiresAt ?? Date.now() + 30000) - Date.now()),
   );
   child.on('error', () => fail(failures.launch));

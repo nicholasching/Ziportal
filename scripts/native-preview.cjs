@@ -199,7 +199,8 @@ function open(main, rendererUrl, rebuilding) {
     cwd: root,
     env,
     stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
-    windowsHide: true,
+    // The Node worker hides its console. Electron needs a normal first window show.
+    windowsHide: false,
   });
   electron = child;
   child.once('error', () => {
@@ -214,7 +215,7 @@ function open(main, rendererUrl, rebuilding) {
     if (closing || child !== electron) return;
     if (msg?.kind === 'error') void stop(msg.stage === 'window' ? 'window' : 'launch');
     if (msg?.kind === 'closed' && ready) void stop();
-    if (msg?.kind === 'did-finish-load' && !ready) {
+    if (msg?.kind === 'window-ready' && !ready) {
       clearTimeout(rebuildTimeout);
       ready = true;
       void notify({ kind: rebuilding ? 'rebuilt' : 'ready' });

@@ -1,5 +1,5 @@
 // Electron waits for this ESM entry and the project's imports before emitting ready.
-import { app, BrowserWindow, session } from 'electron';
+import { app, BrowserWindow, screen, session } from 'electron';
 import { once } from 'node:events';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -8,6 +8,19 @@ import { pathToFileURL } from 'node:url';
 let ready = false;
 let stopping = false;
 const renderer = process.env.ELECTRON_RENDERER_URL;
+const presented = new Set();
+
+// A loaded renderer can be an intentionally hidden helper. Only remember windows
+// the app itself presented, so a later focus request cannot expose a helper.
+function onScreen(win) {
+  const { x, y, width, height } = win.getBounds();
+  return screen
+    .getAllDisplays()
+    .some(
+      ({ workArea: area }) =>
+        x < area.x + area.width && x + width > area.x && y < area.y + area.height && y + height > area.y,
+    );
+}
 
 function authenticate(key) {
   const socket = renderer.replace(/^http:/, 'ws:');
@@ -57,9 +70,10 @@ process.on('message', (msg) => {
     app.quit();
   }
   if (msg?.kind === 'focus') {
-    const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+    const win = presented.values().next().value;
     if (!win) return;
     if (win.isMinimized()) win.restore();
+    if (!onScreen(win)) win.center();
     win.show();
     win.focus();
   }
@@ -92,7 +106,10 @@ try {
 
   app.on('browser-window-created', (_event, win) => {
     const contents = win.webContents;
+    let retry;
     win.once('closed', () => {
+      clearTimeout(retry);
+      presented.delete(win);
       if (ready && !stopping && !BrowserWindow.getAllWindows().length && process.connected)
         process.send({ kind: 'closed' });
     });
@@ -104,13 +121,36 @@ try {
       if (renderer && url.startsWith(renderer + '/') && status >= 400) fail('window');
     });
     contents.on('render-process-gone', () => fail('window'));
-    contents.on('did-finish-load', () => {
+    // The app may show before or after loading. A blank, hidden, minimized or
+    // off-screen window is not a usable preview in either order.
+    let loaded = false;
+    function checkWindow() {
+      clearTimeout(retry);
+      if (!loaded || stopping || win.isDestroyed() || presented.has(win)) return;
       const url = contents.getURL();
-      if (ready || stopping || !url || /^(?:about:blank|chrome-error:)/.test(url)) return;
+      if (!url || /^(?:about:blank|chrome-error:)/.test(url)) return;
       if (renderer && !url.startsWith(renderer + '/')) return;
+      if (!win.isVisible() || win.isMinimized() || !onScreen(win)) return;
+      if (win.getOpacity() === 0) {
+        // A fade-in can finish without another show event. Only retry during startup.
+        if (!ready) retry = setTimeout(checkWindow, 150);
+        return;
+      }
+      presented.add(win);
+      if (ready) return;
       ready = true;
-      process.send({ kind: 'did-finish-load' });
+      process.send({ kind: 'window-ready' });
+    }
+    contents.on('did-start-navigation', (event) => {
+      if (event.isMainFrame && !event.isSameDocument) loaded = false;
     });
+    contents.on('did-finish-load', () => {
+      loaded = true;
+      checkWindow();
+    });
+    win.on('show', checkWindow);
+    win.on('restore', checkWindow);
+    win.on('move', checkWindow);
   });
   await import(pathToFileURL(start.main).href);
 } catch {

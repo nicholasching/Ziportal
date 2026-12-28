@@ -86,7 +86,9 @@ const make = (folder, value) => {
       'import {app,BrowserWindow} from "electron"; import {join} from "node:path"; import {appendFileSync,existsSync} from "node:fs";',
       'app.whenReady().then(async()=>{app.dock?.hide();',
       'if(existsSync(join(process.cwd(),".env")))throw new Error("unexpected source");',
-      'const win=new BrowserWindow({show:false,webPreferences:{preload:join(__dirname,"../preload/index.js")}});',
+      'const win=new BrowserWindow({show:false,width:280,height:140,webPreferences:{preload:join(__dirname,"../preload/index.js")}});',
+      'win.once("ready-to-show",()=>win.showInactive());',
+      'win.once("show",()=>appendFileSync(join(app.getPath("userData"),"proof"),"shown\\n"));',
       'win.webContents.on("console-message", event=>{if(event.message.startsWith("proof:")||event.message.includes("[vite] connected"))appendFileSync(join(app.getPath("userData"),"proof"),event.message+"\\n")});',
       'await win.loadURL(process.env.ELECTRON_RENDERER_URL);});',
     ].join('\n'),
@@ -165,6 +167,7 @@ async function companion({ id, version, sessionId, url, code }) {
       if (active?.state !== observed.at(-1)) observed.push(active?.state);
       return (
         active?.state === 'running' &&
+        proof().includes('shown') &&
         proof().includes('proof:origin/1/origin') &&
         proof().includes('[vite] connected')
       );
@@ -174,7 +177,10 @@ async function companion({ id, version, sessionId, url, code }) {
     await wait(() => proof().includes('proof:origin/2/updated'), 'hot update in the same window');
     console.log('Renderer update retained window state.');
     await step(2);
-    await wait(() => proof().includes('proof:rebuilt/1/updated'), 'new native shell with original profile');
+    await wait(
+      () => proof().includes('proof:rebuilt/1/updated') && proof().split('shown').length === 3,
+      'new visible native shell with original profile',
+    );
     assert.equal(read(join(dest, 'src/preload/index.ts')), preload('destination'));
     assert.equal(read(join(dest, 'src/renderer/app.js')), page('destination'));
     console.log('Native restart preserved the destination checkout.');

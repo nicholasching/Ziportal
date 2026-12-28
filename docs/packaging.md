@@ -68,7 +68,9 @@ The 0.1.14 builds passed 46 isolated checks on Mac arm64 and Windows x64, includ
 
 The 0.1.15 CLI packages passed 68 isolated tests on both Mac arm64 and Windows x64. The packaged Mac app passed verification plan inspection and execution, local tray activity, native preview approval and setup changes, and a two-profile pairing round trip. A separate loopback check confirmed that the companion declined an unapproved incoming native launch and accepted start and stop after opt-in. These checks used disposable projects.
 
-For 0.1.16, all four package checksums matched. The staged CLI passed 97 applicable checks on each platform. A separate opt-in native compilation check ran on the Mac. The installed Windows app opened a synthetic Electron Vite preview from a Mac coordinator over a private connection. The renderer updated without losing state, a preload edit restarted the app, the destination checkout stayed unchanged and revocation removed the temporary profile. No personal profile was used.
+For 0.1.16, all four package checksums matched. The staged CLI passed 97 applicable checks on each platform. A separate opt-in native compilation check ran on the Mac. The installed Windows app loaded a synthetic Electron Vite renderer from a Mac coordinator over a private connection. That fixture deliberately kept its window hidden and could not verify visible startup. The renderer updated without losing state, a preload edit restarted the app, the destination checkout stayed unchanged and revocation removed the temporary profile. No personal profile was used.
+
+For 0.1.17, changing only the Electron child's `windowsHide` flag on Windows changed the result of both Electron's `isVisible()` and Windows' `IsWindowVisible()` after the app called `show()`. Both reported hidden with the flag on and visible with it off. The new runtime tests passed on Windows and macOS with disposable profiles. The staged CLI passed 97 applicable checks on each platform. The packaged Mac app also passed setup, backdrop cancellation, verification and pairing checks.
 
 ## Command-line archive
 
@@ -78,7 +80,7 @@ On an Apple silicon Mac with a user-owned npm prefix, install the local file fro
 
 ```sh
 npm run package:cli
-npm install --global --offline --ignore-scripts --no-fund --no-audit ./release/ziportal-0.1.16-cli-darwin-arm64.tgz
+npm install --global --offline --ignore-scripts --no-fund --no-audit ./release/ziportal-0.1.17-cli-darwin-arm64.tgz
 ziportal --version
 ```
 
@@ -87,7 +89,7 @@ For an Intel Mac use the corresponding x64 file. With a Node version manager the
 `npm run package:cli:windows` produces the Windows x64 CLI even on a Mac. A cross-build checks the archive's native dependencies but cannot execute the Windows program. In PowerShell on the target, use the following after verifying its checksum.
 
 ```powershell
-npm.cmd install --global --offline --ignore-scripts --no-fund --no-audit .\release\ziportal-0.1.16-cli-win32-x64.tgz
+npm.cmd install --global --offline --ignore-scripts --no-fund --no-audit .\release\ziportal-0.1.17-cli-win32-x64.tgz
 ziportal.cmd --version
 ```
 

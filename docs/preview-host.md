@@ -46,6 +46,10 @@ For Electron Vite, `live` describes this device's choice. On a coordinator it me
 2. Check the code and installed dependencies before enabling native previews. Ziportal skips automatic package installation and npm build scripts. If the app needs a custom build or a generated entry file, prepare it through the project's usual workflow.
 3. Enable native execution locally when ready. This permission is separate from test trust. Choose **Sandbox** for a fresh profile and **Start preview**. Check the app window and exercise the part you changed.
 
+Click outside **Preview setup** or choose **Cancel** to discard changes. While a save is in progress, wait for it to finish.
+
+For a native start, Ziportal waits for the app to show a loaded window on a display. Electron Vite also has to load the expected renderer. An invisible background page by itself cannot complete startup. If the request times out, check that the app calls `show()` after creating a hidden window and that its saved position is on a connected display. A running preview can still be minimized or covered later.
+
 Approval belongs to this device, local checkout path and session. Ziportal fingerprints launch metadata including the package manifest, lockfiles, configuration and the main file for plain Electron. Review the setup again when those inputs change. Other local edits can change the code that runs under an existing approval. Close the preview before changing its setup.
 
 With local Electron Vite, renderer edits can hot-reload on that device. Stop and start the preview after changing main or preload code. For plain Electron, check that the existing entry file reflects the latest build before relaunching.
@@ -59,6 +63,8 @@ Use this option when you want edits on the coordinator to appear in the native a
 3. On the coordinator, open [native setup](#review-native-access) for **This device** and choose **Electron Vite**. Review the files and plugins first. **Share live source with paired devices** lets every paired device with source access to this project start Vite on the coordinator and receive eligible source. If needed, review new files and select **Include eligible new files outside Git tracking**. Confirm with **Enable native preview**.
 4. On the companion, review **Electron Vite** under **This device**. Choose **Run live source from the coordinator** and **Enable native preview**. This allows current and future eligible edits from that coordinator to run here with your permissions.
 5. Keep both desktops connected. Start **Sandbox** on the companion. Look for **Live source** and try a small renderer edit on the coordinator. Starting here works with incoming requests turned off. To start from the coordinator, also [allow remote control](#remote-control).
+
+The **Live source** badge identifies the active mode. Its short ID identifies the mirrored source revision. It can change without a Git commit. The selected directory determines whose saved edits appear, even if another checkout uses the same branch.
 
 The coordinator shares the **whole eligible source tree**, including uncommitted edits to tracked files. The optional new-file setting respects Git ignores. Outside Git, Ziportal considers all eligible files. [Source exclusions and approved file fingerprints](storage.md#source-allowlist) apply. Keep personal data and secrets out of eligible files. Filters cannot detect every secret. Installed dependencies and `.env` files are excluded. Links can block capture. Limits are 10,000 files, 128 MiB total, 16 MiB per file and 4 MiB for the file manifest.
 
@@ -153,7 +159,7 @@ npm run test:preview
 
 The Node tests cover session choices, interrupted launches, authenticated reattachment, private address checks with simulated DNS answers, source isolation, scoped revocation, idle shutdown and actual Vite hot-update messages. Mirror tests check source filtering, file integrity, launch metadata and which changes trigger a rebuild. The Electron check requires a graphical environment. It opens hidden windows using disposable profiles and two temporary coordinator and companion data directories on loopback. It checks opt-in request handling, failure isolation, one shared window, a state-preserving JS and CSS update, sandbox storage isolation, scoped stop, cleanup, restart and device revocation. Repeat on each target OS and test disconnects and reconnects on the intended private network.
 
-`npm run test:preview` also exercises native CommonJS and ES module entry points. To include real Electron Vite hot updates, install the optional toolchain into a disposable directory and point the test at it. On macOS or Linux, run the following from the repository root.
+`npm run test:preview` also exercises native CommonJS and ES module entry points. Small disposable app windows appear briefly. The test holds a loaded page hidden until explicitly revealed and verifies that a later focus request leaves a separate background window hidden. To include real Electron Vite hot updates, install the optional toolchain into a disposable directory and point the test at it. On macOS or Linux, run the following from the repository root.
 
 ```sh
 deps=$(mktemp -d)

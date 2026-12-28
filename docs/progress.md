@@ -1,6 +1,11 @@
 # Development status
 
-Ziportal 0.1.16 is a local development build. The generic application, CLI and sample project work together. Packaging and hardware validation are separate. [The setup guide](../README.md) starts with a disposable project.
+Ziportal 0.1.17 is a local development build. The generic application, CLI and sample project work together. Packaging and hardware validation are separate. [The setup guide](../README.md) starts with a disposable project.
+
+## Changes in 0.1.17
+
+- Native previews start Electron with normal Windows visibility and wait for a loaded, visible window on a display. Reopening a preview targets a window the app actually showed. Overview and the tray distinguish starting, running and stopping.
+- Preview setup has a wider layout, keeps actions in view on smaller screens and discards unsaved changes when you click outside.
 
 ## Changes in 0.1.16
 

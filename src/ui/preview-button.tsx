@@ -32,14 +32,14 @@ export function PreviewButton({
   const offline = s.selectedDevice
     ? !s.coordinator || !s.devices.some((device) => device.id === s.selectedDevice && device.online)
     : !s.project?.authority && !s.connected;
-  const active =
-    (s.selectedDevice ? peer?.active : s.active)?.some(
-      (item) => item.profile === s.profile && item.sessionId === s.selected,
-    ) ?? false;
+  const matches = (item: { profile: string; sessionId: string }) =>
+    item.profile === s.profile && item.sessionId === s.selected;
+  const localState = s.selectedDevice ? undefined : s.active.find(matches)?.state;
+  const active = s.selectedDevice ? !!peer?.active.some(matches) : localState === 'running';
   const request = s.previewStatus;
   const queued = request && ['pending', 'received'].includes(request.status);
-  const busy = pending || queued;
-  const stop = pending?.stop ?? (queued ? request.action === 'stop' : active);
+  const busy = pending || queued || localState === 'starting' || localState === 'stopping';
+  const stop = pending?.stop ?? (queued ? request.action === 'stop' : localState === 'stopping' || active);
   const missing = !!s.selectedDevice && !peer;
   const denied = !!peer && !peer.accepts;
   const { adapter, issue: setupIssue } = destination(s);

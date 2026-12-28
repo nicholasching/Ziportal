@@ -274,10 +274,11 @@ export class Controller {
       host,
       shared,
       active: p
-        ? portal.previews.active(p.id).map(({ id, sessionId, profile }) => ({
+        ? portal.previews.active(p.id).map(({ id, sessionId, profile, state }) => ({
             sessionId,
             profile,
-            revision: portal.bridge.devices.revisions.get(id),
+            state,
+            revision: state === 'running' ? portal.bridge.devices.revisions.get(id) : undefined,
           }))
         : [],
       runningHere: this.companion.activeCount,

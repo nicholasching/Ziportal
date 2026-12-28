@@ -63,8 +63,8 @@ To check active-use protection, run `npm.cmd run dev` again while connected. In 
 Use a disposable project and synthetic data on a private connection. Never select an existing application profile for this test.
 
 1. Start with matching launch metadata and platform-native dependencies. Give the companion a different tracked renderer value. Follow [Share live source](preview-host.md#share-live-source). Confirm which file exclusions and network restrictions apply.
-2. Enable Sandbox-only remote control and start Sandbox from the coordinator. Check that the companion sees the coordinator’s renderer value and the native bridge works. Verify the source revision on both devices.
-3. Change a tracked renderer module that accepts hot updates. Confirm the edit appears without losing state. Change preload next. Check the automatic restart and verify the companion checkout still has its original value.
+2. Enable Sandbox-only remote control and start Sandbox from the coordinator. Check that a visible app window appears on the companion and shows the coordinator’s renderer value. Verify the native bridge works. Leave background helper windows hidden. Verify the source revision on both devices.
+3. Change a tracked renderer module that accepts hot updates. Confirm the edit appears without losing state. Change preload next. Check that the restarted window appears and verify the companion checkout still has its original value.
 4. Withdraw access. Check that the preview closes and removes disposable state. Retry with changed launch metadata and confirm that a new approval is needed.
 5. Compare each worker’s advertised isolation with its actual permissions through synthetic fixtures. Require isolation on an unsupported worker and check for a blocked launch or a pending check without an attempt.
 

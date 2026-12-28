@@ -97,7 +97,7 @@ async function plain(esm) {
     app.on('before-quit', () => mark('quit'));
     app.whenReady().then(async () => {
       app.dock?.hide();
-      const win = new BrowserWindow({ show: false });
+      const win = new BrowserWindow({ show: false, width: 280, height: 140 });
       // Exercise the focus IPC without taking focus from a developer's desktop.
       win.show = () => mark('show');
       win.focus = () => mark('focus');
@@ -105,6 +105,14 @@ async function plain(esm) {
       mark('blank');
       while (!fs.existsSync(profile + '/go')) await new Promise(done => setTimeout(done, 20));
       await win.loadURL('data:text/html,<body>Real page</body>');
+      mark('loaded');
+      while (!fs.existsSync(profile + '/reveal')) await new Promise(done => setTimeout(done, 20));
+      win.showInactive();
+      if (!win.isVisible()) throw new Error();
+      const helper = new BrowserWindow({ show: false });
+      helper.show = () => mark('helper');
+      await helper.loadURL('data:text/html,<body>Background helper</body>');
+      mark('helper-loaded');
     });`,
   );
   await check(main, async ({ child, read, file, messages, expect, profilePath }) => {
@@ -120,12 +128,18 @@ async function plain(esm) {
       false,
     ]);
     writeFileSync(file('go'), '');
+    await waitFor(() => read('loaded') || messages.length, 'hidden renderer');
+    await delay(180);
+    assert.deepEqual(messages, [], 'A loaded but hidden renderer is not ready');
+    writeFileSync(file('reveal'), '');
     await expect({ kind: 'ready' });
+    await waitFor(() => read('helper-loaded'), 'background window');
     if (esm) child.disconnect();
     else {
       child.send({ kind: 'focus' });
       await waitFor(() => read('focus'), 'focus');
       assert.equal(read('show'), 'yes');
+      assert.equal(read('helper'), '');
       child.send({ kind: 'stop' });
     }
     await waitFor(() => read('quit'), 'graceful shutdown');
@@ -143,7 +157,10 @@ async function profileLock() {
     require('node:fs').writeFileSync(app.getPath('userData') + '/owner', String(process.pid));
     app.whenReady().then(() => {
       app.dock?.hide();
-      new BrowserWindow({ show: false }).loadURL('data:text/html,<body>Profile owner</body>');
+      const win = new BrowserWindow({ show: false, width: 280, height: 140 });
+      // Exercise the actual Windows first-show path, including STARTUPINFO.
+      win.once('ready-to-show', () => process.platform === 'win32' ? win.show() : win.showInactive());
+      win.loadURL('data:text/html,<body>Profile owner</body>');
     });`,
   );
   await check(
@@ -195,8 +212,9 @@ async function hotUpdates() {
     app.on('window-all-closed', () => {});
     app.whenReady().then(async () => {
       app.dock?.hide();
-      const win = new BrowserWindow({ show: false, webPreferences: {
+      const win = new BrowserWindow({ show: false, width: 280, height: 140, webPreferences: {
         preload: join(__dirname, '../preload/index.js') } });
+      win.once('ready-to-show', () => win.showInactive());
       win.webContents.on('console-message', (event) => {
         if (event.message.includes('[vite] connected')) mark('connected', external);
         if (event.message.startsWith('proof:')) mark('result', event.message);

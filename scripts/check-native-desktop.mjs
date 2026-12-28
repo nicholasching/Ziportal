@@ -1,4 +1,4 @@
-// A real desktop, local CLI, launcher and hidden Electron project. No network or package installation.
+// A real desktop, local CLI, launcher and disposable Electron project. No network or package installation.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import {
@@ -51,10 +51,11 @@ try {
     const {writeFileSync}=require('node:fs');
     app.whenReady().then(async ()=>{
       app.dock?.hide();
-      const win=new BrowserWindow({show:false});
+      const win=new BrowserWindow({show:false,width:280,height:140});
       if(app.getPath('userData')!==process.env.ZIPORTAL_PROFILE_PATH)throw new Error();
       writeFileSync(require('node:path').join(app.getPath('userData'),'proof'),'ok');
       await win.loadURL('data:text/html,<h1>Hello</h1>');
+      win.showInactive();
     });`;
   writeFileSync(join(source, 'app.cjs'), script);
   const project = portal.add(source, 'Notebook');
@@ -84,6 +85,35 @@ try {
   const modal = page.getByRole('dialog', { name: 'Preview setup' });
   assert.ok((await modal.innerText()).includes('app.cjs'));
   await page.screenshot({ path: join(shots, 'native-setup.png'), animations: 'disabled' });
+  const isolation = modal.getByLabel('Require OS isolation for Sandbox');
+  await isolation.check();
+  const box = await modal.boundingBox();
+  assert.ok(box.width >= 500 && box.height < (await page.evaluate(() => innerHeight)));
+  await page.mouse.move(box.x + 15, box.y + 15);
+  await page.mouse.down();
+  await page.mouse.move(box.x - 12, box.y + 15);
+  await page.mouse.up();
+  assert.ok(await isolation.isChecked(), 'Dragging out of setup preserves the form');
+  await page.mouse.click(box.x - 12, box.y + 15);
+  await modal.waitFor({ state: 'hidden' });
+  assert.equal(cli('preview-check').active, 'web');
+  await button('Review setup').click();
+  assert.equal(await isolation.isChecked(), false, 'A backdrop click discards edits');
+  await modal.getByRole('combobox').click();
+  await modal.getByRole('option', { name: 'Web' }).click();
+  assert.ok(await button('Use web viewer').isVisible(), 'Selecting an adapter keeps setup open');
+  await page.keyboard.press('Escape');
+  await modal.waitFor({ state: 'hidden' });
+  await button('Review setup').click();
+  await page.setViewportSize({ width: 800, height: 520 });
+  await modal.getByText(/Default profile/).click();
+  assert.ok(
+    await button('Cancel').evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight),
+    'Actions stay visible with the profile expanded in a short window',
+  );
+  await button('Cancel').click();
+  await modal.waitFor({ state: 'hidden' });
+  await button('Review setup').click();
   await button('Enable native preview').click();
   await modal.waitFor({ state: 'hidden' });
   assert.equal(cli('preview-check').active, 'electron');

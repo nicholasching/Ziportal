@@ -12,7 +12,13 @@ import type {
   WorkerInfo,
   WorkerSettings,
 } from '../queue/index.js';
-import type { PreviewProfile, PreviewSession, Publication, StoreStatus } from '../storage/index.js';
+import type {
+  PreviewInstance,
+  PreviewProfile,
+  PreviewSession,
+  Publication,
+  StoreStatus,
+} from '../storage/index.js';
 
 export type CheckView = 'status' | 'hybrid';
 export type Page = 'overview' | 'activity' | 'devices' | 'snapshots' | 'rules' | 'settings';
@@ -123,7 +129,7 @@ export interface ViewState {
   host?: DeviceStatus;
   reports: Record<string, DeviceStatus>;
   previewStatus?: { id: string; action: 'open' | 'stop'; status: string };
-  active: Array<{ sessionId: string; profile: PreviewProfile; revision?: string }>;
+  active: Array<Pick<PreviewInstance, 'sessionId' | 'profile' | 'state'> & { revision?: string }>;
   runningHere: number;
   deviceQueue: DeviceQueue;
   settings: WorkerSettings;

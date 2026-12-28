@@ -1693,18 +1693,69 @@ html:has(.compact) {
   min-height: 30px;
   font-size: 12px;
 }
+dialog.preview-dialog {
+  width: min(560px, 92vw);
+  padding: 0;
+  overflow: clip;
+}
+.preview-form {
+  max-height: calc(100vh - 48px);
+  gap: 10px;
+  padding: 20px 0;
+}
+.preview-form > header,
+.preview-form > .buttons {
+  flex: none;
+  margin: 0 22px;
+}
+.preview-form .field {
+  flex: 0 0 166px;
+  gap: 4px;
+}
 .preview-form .decision {
   display: grid;
   gap: 4px;
 }
+.preview-form .preview-body {
+  gap: 12px;
+  padding: 6px 22px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  font-size: 13px;
+}
+.preview-body > * {
+  flex: none;
+}
 .preview-form .launch-files {
   overflow-wrap: anywhere;
-  padding: 12px;
+  padding: 10px 12px;
   border-radius: 12px;
   background: var(--wash);
+}
+.preview-form .launch-entry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 12px;
+}
+.launch-entry small:last-child {
+  flex-basis: 100%;
+}
+.preview-form details > :not(summary) {
+  margin-top: 8px;
+}
+.preview-form .profile-folder button {
+  flex: none;
 }
 .preview-form .choice {
   display: flex;
   align-items: flex-start;
   gap: 8px;
+}
+.preview-form .choice + small {
+  margin: 3px 0 0 24px;
+}
+.preview-form small + .choice {
+  margin-top: 8px;
 }

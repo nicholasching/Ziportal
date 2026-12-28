@@ -243,6 +243,9 @@ export function configurePreview(
         if (current.liveOnly && !decision.live) throw new Error('An alternate source requires live sharing.');
         if (decision.live && adapter !== 'electron-vite')
           throw new Error('Live sharing requires Electron Vite.');
+        // A previously saved requirement still blocks launches until explicitly removed.
+        if (decision.restricted && !current.isolationAvailable && !current.restricted)
+          throw new Error('OS isolation is unavailable on this device.');
         const profilePath = decision.profilePath;
         const profileIdentity = profilePath ? existingProfile(portal, profilePath) : undefined;
         setting.approval = {

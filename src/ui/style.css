@@ -1742,10 +1742,23 @@ dialog.preview-dialog {
 .launch-entry small:last-child {
   flex-basis: 100%;
 }
-.preview-form details > :not(summary) {
-  margin-top: 8px;
+.preview-form .profile-settings {
+  display: grid;
+  gap: 6px;
+  border-top: 1px solid var(--soft);
+  padding-top: 12px;
 }
-.preview-form .profile-folder button {
+.preview-form .profile-settings .path {
+  color: var(--text);
+}
+.preview-form .isolation-notice {
+  background: var(--wait-bg);
+  color: var(--wait);
+  padding: 10px 12px;
+  border-radius: 12px;
+}
+.preview-form .profile-folder button,
+.preview-form .isolation-notice button {
   flex: none;
 }
 .preview-form .choice {

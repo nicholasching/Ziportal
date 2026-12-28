@@ -107,6 +107,7 @@ async function plain(esm) {
       await win.loadURL('data:text/html,<body>Real page</body>');
       mark('loaded');
       while (!fs.existsSync(profile + '/reveal')) await new Promise(done => setTimeout(done, 20));
+      if (${esm}) win.removeAllListeners('show'); // Simulate a missed show event.
       win.showInactive();
       if (!win.isVisible()) throw new Error();
       const helper = new BrowserWindow({ show: false });

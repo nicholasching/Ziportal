@@ -59,7 +59,9 @@ try {
     });`;
   writeFileSync(join(source, 'app.cjs'), script);
   const project = portal.add(source, 'Notebook');
-  assert.equal(cli('preview-check').ready, false);
+  const initial = cli('preview-check');
+  assert.equal(initial.ready, false);
+  assert.equal(initial.profilePath, undefined);
   assert.equal(cli('preview-setup', '--adapter', 'electron').requiresReview, true);
   assert.equal(cli('preview-check').active, 'web');
   const env = {
@@ -75,6 +77,10 @@ try {
     env,
     executablePath: process.env.ZIPORTAL_EXECUTABLE,
   });
+  const profile = realpathSync.native(mkdtempSync(join(root, 'existing-profile-')));
+  await app.evaluate(({ dialog }, path) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
+  }, profile);
   const manager = () =>
     app.windows().find((w) => w.url().startsWith('file:') && !w.url().includes('panel=1'));
   for (let i = 0; i < 150 && !manager(); i++) await delay(100);
@@ -86,19 +92,30 @@ try {
   assert.ok((await modal.innerText()).includes('app.cjs'));
   await page.screenshot({ path: join(shots, 'native-setup.png'), animations: 'disabled' });
   const isolation = modal.getByLabel('Require OS isolation for Sandbox');
-  await isolation.check();
+  assert.equal(await isolation.count(), initial.isolationAvailable ? 1 : 0);
+  if (initial.isolationAvailable) await isolation.check();
+  const choose = button('Choose existing profile');
+  const confirmation = modal.getByRole('checkbox', { name: /^I understand/ });
+  assert.equal(await choose.evaluate((el) => !!el.closest('details')), false);
+  await choose.click();
+  await confirmation.waitFor();
+  assert.ok(await button('Enable native preview').isDisabled());
+  await confirmation.check();
+  assert.ok(await button('Enable native preview').isEnabled());
   const box = await modal.boundingBox();
   assert.ok(box.width >= 500 && box.height < (await page.evaluate(() => innerHeight)));
   await page.mouse.move(box.x + 15, box.y + 15);
   await page.mouse.down();
   await page.mouse.move(box.x - 12, box.y + 15);
   await page.mouse.up();
-  assert.ok(await isolation.isChecked(), 'Dragging out of setup preserves the form');
+  assert.ok(await confirmation.isChecked(), 'Dragging out of setup preserves the form');
   await page.mouse.click(box.x - 12, box.y + 15);
   await modal.waitFor({ state: 'hidden' });
   assert.equal(cli('preview-check').active, 'web');
   await button('Review setup').click();
-  assert.equal(await isolation.isChecked(), false, 'A backdrop click discards edits');
+  await choose.waitFor();
+  assert.equal(await confirmation.count(), 0, 'A backdrop click discards profile edits');
+  if (initial.isolationAvailable) assert.equal(await isolation.isChecked(), false);
   await modal.getByRole('combobox').click();
   await modal.getByRole('option', { name: 'Web' }).click();
   assert.ok(await button('Use web viewer').isVisible(), 'Selecting an adapter keeps setup open');
@@ -106,17 +123,38 @@ try {
   await modal.waitFor({ state: 'hidden' });
   await button('Review setup').click();
   await page.setViewportSize({ width: 800, height: 520 });
-  await modal.getByText(/Default profile/).click();
+  await choose.click();
+  assert.equal(await confirmation.isChecked(), false);
   assert.ok(
     await button('Cancel').evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight),
-    'Actions stay visible with the profile expanded in a short window',
+    'Actions stay visible with an existing profile in a short window',
   );
   await button('Cancel').click();
   await modal.waitFor({ state: 'hidden' });
   await button('Review setup').click();
+  await choose.click();
+  await confirmation.check();
   await button('Enable native preview').click();
   await modal.waitFor({ state: 'hidden' });
-  assert.equal(cli('preview-check').active, 'electron');
+  const enabled = cli('preview-check');
+  assert.equal(enabled.active, 'electron');
+  assert.equal(enabled.profilePath, profile);
+  assert.equal(enabled.sandboxOnly, true);
+  assert.equal(enabled.restricted, false);
+  await button('Manage').click();
+  const save = button('Save changes');
+  assert.equal(await confirmation.isChecked(), false);
+  assert.ok(await save.isDisabled(), 'Reopening setup requires a fresh acknowledgment');
+  const profileSettings = modal.getByRole('region', { name: 'Default profile' });
+  assert.equal(await profileSettings.getByRole('checkbox', { name: /^I understand/ }).count(), 1);
+  assert.equal(await confirmation.evaluate((el) => !!el.closest('details')), false);
+  await confirmation.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: join(shots, 'native-profile-short.png'), animations: 'disabled' });
+  await button('Use separate preview data').click();
+  assert.equal(await confirmation.count(), 0);
+  await save.click();
+  await modal.waitFor({ state: 'hidden' });
+  assert.equal(cli('preview-check').profilePath, undefined);
   await button('Sandbox').click();
   await button('Start preview').click();
   try {

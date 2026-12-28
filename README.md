@@ -2,7 +2,7 @@
 
 Ziportal queues development checks for your own machines, opens a live preview on a chosen desktop and keeps an optional source copy usable offline. A Mac or PC can coordinate work and run checks at the same time. The CLI, menu bar and system tray share the same local state.
 
-**Development preview · 0.1.17** · [What has been tested](docs/progress.md) · [Desktop builds](docs/packaging.md) · [Try the sample project](examples/README.md)
+**Development preview · 0.1.18** · [What has been tested](docs/progress.md) · [Desktop builds](docs/packaging.md) · [Try the sample project](examples/README.md)
 
 [Set up Codex](#set-up-codex) · [Copy the project prompt](#one-time-project-prompt) · [Choose a verification level](#choose-a-verification-level) · [Set up live preview](#set-up-live-preview) · [Maintain tests and previews](#everyday-development)
 
@@ -64,7 +64,7 @@ By default, project code has the signed-in user's file and network access. If yo
 
 ## Set up live preview
 
-For a self-contained web renderer, the coordinator serves the selected source to a sandboxed window. For an Electron app that needs its main process and preload, use a native preview. **Native code normally runs with your operating system permissions.** Sandbox gives the app a disposable profile. For enforced restrictions, review [Sandbox controls](docs/preview-host.md#sandbox-controls). Required isolation blocks a launch on an unsupported device.
+For a self-contained web renderer, the coordinator serves the selected source to a sandboxed window. For an Electron app that needs its main process and preload, use a native preview. **Native code normally runs with your operating system permissions.** Sandbox gives the app a disposable profile. For enforced restrictions, review [Sandbox controls](docs/preview-host.md#sandbox-controls). Only supported devices offer this setting. A saved requirement still blocks Sandbox if support is lost.
 
 1. On the device that will run the app, select **Overview → Live preview → This device**. Choose the source session and open **Set up**, **Manage** or **Review setup**. You can also ask [Codex to prepare a recommendation](docs/preview-host.md#prepare-a-preview-with-codex).
 2. Review the checkout, adapter and prerequisites. Electron needs an existing main entry. Electron Vite supports the standard Electron Vite 4 and Vite 7 layout. Both use the project's installed Electron and dependencies. Enable native execution here only after reviewing the local code. Test trust is separate.

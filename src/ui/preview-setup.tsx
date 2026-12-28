@@ -108,7 +108,10 @@ export function PreviewHeading({
   const problem = choice === 'web' ? undefined : review?.native.issue;
   const changed =
     review?.sessionId !== setup?.sessionId ||
-    (choice !== 'web' && review?.native.fingerprint !== setup?.native.fingerprint);
+    (choice !== 'web' &&
+      (review?.native.fingerprint !== setup?.native.fingerprint ||
+        review?.restricted !== setup?.restricted ||
+        review?.isolationAvailable !== setup?.isolationAvailable));
   const needConfirmation = choice !== 'web' && !!profilePath && !confirmed;
   return (
     <>
@@ -205,28 +208,49 @@ export function PreviewHeading({
                     <small>{review.native.checkout}</small>
                   </div>
                   <p>
-                    Default uses your account permissions. Future code, plugins and dependencies can read
-                    files and use the network.
+                    Default runs with your account’s file and network access.
+                    {!review.isolationAvailable &&
+                      ' Sandbox uses disposable data but gives native code the same access.'}
                   </p>
-                  <div className="inset launch-files">
-                    <label className="choice">
-                      <input
-                        type="checkbox"
-                        checked={restricted}
-                        onChange={(e) => setRestricted(e.target.checked)}
-                      />
-                      Require OS isolation for Sandbox
-                    </label>
-                    <small>
-                      {!restricted
-                        ? 'Disposable profile with a preview-only browser connection. Native code retains account and network access.'
-                        : !review.isolationAvailable
-                          ? 'Unavailable here. Restricted launches will be blocked.'
+                  {review.isolationAvailable ? (
+                    <div className="inset launch-files">
+                      <label className="choice">
+                        <input
+                          type="checkbox"
+                          checked={restricted}
+                          onChange={(e) => setRestricted(e.target.checked)}
+                        />
+                        Require OS isolation for Sandbox
+                      </label>
+                      <small>
+                        {!restricted
+                          ? 'Sandbox uses disposable data. Native code retains file and network access.'
                           : choice === 'electron-vite'
                             ? 'Read access to the project and tools, writes to scratch, local TCP only. Also applies to the shared Vite server. Some desktop apps cannot start under these limits.'
                             : 'Read access to the project and tools, writes to scratch, offline. Some desktop apps cannot start under these limits.'}
-                    </small>
-                  </div>
+                      </small>
+                    </div>
+                  ) : (
+                    review.restricted && (
+                      <div className="row wide isolation-notice" role="status">
+                        {restricted ? (
+                          <>
+                            Sandbox is blocked. This device can’t enforce the saved isolation requirement.
+                            <button type="button" onClick={() => setRestricted(false)}>
+                              Remove requirement
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            Saving will allow Sandbox to run without OS isolation.
+                            <button type="button" onClick={() => setRestricted(true)}>
+                              Undo
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )
+                  )}
                   {choice === 'electron-vite' && (
                     <div className="inset launch-files">
                       <label className="choice">
@@ -283,16 +307,12 @@ export function PreviewHeading({
                       Limit remote controls to Sandbox
                     </label>
                   )}
-                  <details open={!!profilePath}>
-                    <summary>
-                      Default profile · {profilePath ? 'Existing app data' : 'Separate preview data'}
-                    </summary>
-                    <p>
-                      Only select an existing Electron user data folder if the app enforces a single instance.
-                      Close the app first. Sandbox always uses a disposable profile.
-                    </p>
-                    <div className="row profile-folder">
-                      {profilePath && <small className="path grow">{profilePath}</small>}
+                  <section className="profile-settings" aria-label="Default profile">
+                    <div className="row wide profile-folder">
+                      <div className="grow">
+                        <strong>Default profile</strong>
+                        <small>{profilePath ? 'Existing app data' : 'Separate preview data'}</small>
+                      </div>
                       <button
                         type="button"
                         onClick={async () => {
@@ -307,25 +327,31 @@ export function PreviewHeading({
                         {profilePath ? 'Use separate preview data' : 'Choose existing profile'}
                       </button>
                     </div>
+                    {profilePath && <small className="path">{profilePath}</small>}
+                    <small>
+                      {profilePath
+                        ? 'Close the app before previewing. Only this device can start Default.'
+                        : 'To use existing data, close the app first and make sure it allows only one instance.'}
+                    </small>
                     {profilePath && (
                       <label className="choice">
                         <input
                           type="checkbox"
+                          required
                           checked={confirmed}
                           onChange={(e) => confirmProfile(e.target.checked)}
                         />
-                        I understand that preview code can change real data. Default launches must be started
-                        here.
+                        I understand that preview code can change my existing app data.
                       </label>
                     )}
-                  </details>
+                  </section>
                 </>
               )}
               {(active || problem || changed) && (
                 <small className="warning" role="alert">
                   {active
                     ? 'Stop running previews for this source before saving.'
-                    : (problem ?? 'Launch files changed. Reopen setup to review them.')}
+                    : (problem ?? 'Preview settings or launch files changed. Reopen setup to review them.')}
                 </small>
               )}
             </div>
@@ -338,7 +364,11 @@ export function PreviewHeading({
                 className="primary"
                 disabled={saving || active || !!problem || changed || needConfirmation}
               >
-                {choice === 'web' ? 'Use web viewer' : 'Enable native preview'}
+                {choice === 'web'
+                  ? 'Use web viewer'
+                  : review.active === choice
+                    ? 'Save changes'
+                    : 'Enable native preview'}
               </button>
             </div>
           </form>

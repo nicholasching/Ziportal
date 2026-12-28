@@ -130,9 +130,8 @@ try {
       const url = contents.getURL();
       if (!url || /^(?:about:blank|chrome-error:)/.test(url)) return;
       if (renderer && !url.startsWith(renderer + '/')) return;
-      if (!win.isVisible() || win.isMinimized() || !onScreen(win)) return;
-      if (win.getOpacity() === 0) {
-        // A fade-in can finish without another show event. Only retry during startup.
+      if (!win.isVisible() || win.isMinimized() || !onScreen(win) || win.getOpacity() === 0) {
+        // A locked desktop or a fade-in can skip the show event. Only retry during startup.
         if (!ready) retry = setTimeout(checkWindow, 150);
         return;
       }

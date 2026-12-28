@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { test, type TestContext } from 'node:test';
 import { Portal } from '../src/app/portal.js';
-import { configurePreview, previewSetup } from '../src/preview/setup.js';
+import { configurePreview, previewSettings, previewSetup } from '../src/preview/setup.js';
 
 function fixture(t: TestContext) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'preview test ')));
@@ -45,6 +45,29 @@ function fixture(t: TestContext) {
   });
   return { root, host, peer, source, local, put, module, close };
 }
+
+test('native setup offers new isolation requirements only when enforceable and preserves existing ones', (t) => {
+  const { host, local } = fixture(t);
+  const { id } = host.add(local, 'test');
+  const setup = previewSetup(host, id);
+  const save = (restricted: boolean) =>
+    configurePreview(host, id, setup.sessionId, 'electron-vite', {
+      fingerprint: setup.native.fingerprint,
+      incoming: false,
+      restricted,
+    });
+  if (!setup.isolationAvailable) {
+    assert.throws(() => save(true), /OS isolation is unavailable/);
+    assert.equal(previewSetup(host, id).active, 'web');
+    save(false);
+    // Simulate a requirement saved by an older build.
+    const settings = previewSettings(host, id);
+    settings[0].approval!.restricted = true;
+    host.state.set('preview-setup.' + id, settings);
+  }
+  assert.equal(save(true).restricted, true);
+  assert.equal(save(false).restricted, false);
+});
 
 test('preview recommendations stay inert, are session bound and require a fresh local decision on launch drift', (t) => {
   const { root, host, local, put, module } = fixture(t);

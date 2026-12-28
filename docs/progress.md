@@ -1,6 +1,12 @@
 # Development status
 
-Ziportal 0.1.17 is a local development build. The generic application, CLI and sample project work together. Packaging and hardware validation are separate. [The setup guide](../README.md) starts with a disposable project.
+Ziportal 0.1.18 is a local development build. The generic application, CLI and sample project work together. Packaging and hardware validation are separate. [The setup guide](../README.md) starts with a disposable project.
+
+## Changes in 0.1.18
+
+- Native setup shows the Default profile directly. The acknowledgment appears in that section only when an existing data folder is selected.
+- Devices offer Sandbox OS isolation only when available. If support becomes unavailable, existing requirements stay in effect until explicitly removed.
+- Native previews recheck visibility during startup when Electron misses a window event.
 
 ## Changes in 0.1.17
 

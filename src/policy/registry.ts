@@ -13,7 +13,8 @@ import {
 } from '../storage/files.js';
 import { validateManifest } from '../storage/manifest.js';
 import { sourceCandidates, reviewSources } from '../storage/capture.js';
-import { inspectCheckout, inspectManifest, type Inventory } from './inventory.js';
+import { suiteScripts } from './execution.js';
+import { inspectCheckout, inspectManifest, scriptPins, type Inventory } from './inventory.js';
 import {
   assert,
   defaultRecipe,
@@ -345,9 +346,18 @@ export class Registry {
   }
 
   private verifySources(p: Project, recipe: Recipe) {
-    if (!recipe.sourceAllowlist?.length) return;
+    const expanded = recipe.suites.filter((s) => s.preparation || s.timeouts || s.isolation);
+    if (!expanded.length && !recipe.sourceAllowlist?.length) return;
     assert(p.checkout, 'Review the coordinator checkout.');
-    reviewSources(p.checkout, recipe.sourceAllowlist);
+    if (recipe.sourceAllowlist?.length) reviewSources(p.checkout, recipe.sourceAllowlist);
+    if (expanded.length) {
+      const current = scriptPins(p.checkout);
+      for (const { script, scriptDigest } of expanded.flatMap(suiteScripts))
+        assert(
+          Object.hasOwn(current, script) && current[script] === scriptDigest,
+          'Review the current coordinator command for ' + script + '.',
+        );
+    }
   }
 
   trustedSources(projectId: string) {

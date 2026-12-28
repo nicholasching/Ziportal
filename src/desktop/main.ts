@@ -124,7 +124,7 @@ function quick() {
   });
 }
 
-function manage(page: Page = 'overview') {
+function manage(page: Page | 'preview-setup' = 'overview') {
   closePanel();
   present('manager', (manager) => {
     manager.webContents.send('page', page);

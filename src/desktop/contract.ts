@@ -24,6 +24,7 @@ export type DisplayJob = Pick<
   | 'target'
   | 'checkId'
   | 'snapshotId'
+  | 'phase'
   | 'attemptCount'
   | 'updatedAt'
   | 'createdAt'
@@ -56,11 +57,23 @@ export type Action =
   | { kind: 'review-commands'; version: number; proposalId?: string }
   | { kind: 'source-candidates'; version: number }
   | { kind: 'review-source'; version: number; path: string; digest: string }
-  | { kind: 'manage'; page: Page }
+  | { kind: 'manage'; page: Page | 'preview-setup' }
   | { kind: 'publish'; name: string; planId?: string }
   | { kind: 'check'; full?: boolean; milestone?: Milestone; inspected?: string }
   | { kind: 'inspect-plan'; milestone: Milestone }
-  | { kind: 'preview-configure'; session: string; adapter: Adapter; fingerprint?: string; incoming: boolean }
+  | {
+      kind: 'preview-configure';
+      session: string;
+      adapter: Adapter;
+      fingerprint?: string;
+      incoming: boolean;
+      live?: boolean;
+      sandboxOnly?: boolean;
+      restricted?: boolean;
+      includeUntracked?: boolean;
+      profilePath?: string;
+    }
+  | { kind: 'choose-profile' }
   | { kind: 'trace'; ids: string[] }
   | { kind: 'revoke' | 'result' | 'retire' | 'confirm' | 'remove-session'; id: string }
   | { kind: 'approve'; id: string; version: number }
@@ -110,7 +123,7 @@ export interface ViewState {
   host?: DeviceStatus;
   reports: Record<string, DeviceStatus>;
   previewStatus?: { id: string; action: 'open' | 'stop'; status: string };
-  active: Array<{ sessionId: string; profile: PreviewProfile }>;
+  active: Array<{ sessionId: string; profile: PreviewProfile; revision?: string }>;
   runningHere: number;
   deviceQueue: DeviceQueue;
   settings: WorkerSettings;
@@ -150,6 +163,7 @@ export interface ViewState {
   };
 }
 export interface Reply {
+  profilePath?: string;
   inspection?: Plan;
   state: ViewState;
   candidates?: { path: string; digest: string; size: number }[];
@@ -170,7 +184,7 @@ declare global {
         projectId?: string,
       ): Promise<'quit' extends T['kind'] ? Reply | undefined : Reply>;
       fitPanel(height: number): void;
-      listen(fn: (page: Page) => void): () => void;
+      listen(fn: (page: Page | 'preview-setup') => void): () => void;
     };
   }
 }

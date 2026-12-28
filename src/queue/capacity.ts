@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Capacity, HostSample, Power, WorkerSettings } from './types.js';
 import { atomic } from './db.js';
-import { ensure, positive, snoozeValue } from './validation.js';
+import { ensure, positive, seconds, snoozeValue } from './validation.js';
 
 const defaults: WorkerSettings = {
   enabled: true,
@@ -26,7 +26,7 @@ export function getWorkerSettings(db: DatabaseSync): WorkerSettings {
 export function setWorkerSettings(db: DatabaseSync, patch: Partial<WorkerSettings>): WorkerSettings {
   return atomic(db, () => {
     ensure(
-      Object.keys(patch).every((key) => Object.hasOwn(defaults, key)),
+      Object.keys(patch).every((key) => key === 'maxSeconds' || Object.hasOwn(defaults, key)),
       'Invalid worker setting',
     );
     const next = { ...getWorkerSettings(db), ...patch };
@@ -34,6 +34,7 @@ export function setWorkerSettings(db: DatabaseSync, patch: Partial<WorkerSetting
     if (next.snooze !== null) snoozeValue(next.snooze);
     if (next.cpu !== null) positive(next.cpu, 'CPU override');
     if (next.memoryMb !== null) positive(next.memoryMb, 'memory override');
+    if (next.maxSeconds != null) seconds(next.maxSeconds);
     if (next.batteryCutoff !== null) ensure(positive(next.batteryCutoff, 'battery cutoff', 0) <= 100);
     db.prepare('INSERT OR REPLACE INTO queue_settings(id,value) VALUES(1,?)').run(JSON.stringify(next));
     return next;

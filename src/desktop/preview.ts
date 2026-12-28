@@ -1,3 +1,4 @@
+import { receiveLive } from '../preview/live-client.js';
 import { previewSetup } from '../preview/setup.js';
 import type { ScriptRuntime } from '../app/runner.js';
 import { launchNative, reservedNative } from './native.js';
@@ -81,6 +82,11 @@ export class PreviewWindows implements PreviewAdapter {
   private readonly releasing = new Map<string, Promise<void>>();
   private native = new Map<string, ReturnType<typeof launchNative>>();
   private generation = 0;
+  private opening = new AbortController();
+  cancelOpening() {
+    this.opening.abort();
+    this.opening = new AbortController();
+  }
   private closing = false;
 
   constructor(
@@ -143,10 +149,45 @@ export class PreviewWindows implements PreviewAdapter {
     this.validate(req);
     if (req.native) {
       const setup = this.checkNative(req);
-      const app = launchNative(req, setup, this.runtime, (receipt) => {
-        this.native.delete(req.id);
-        this.portal.previews.exited(req.id, receipt);
-      });
+      if (req.profile === 'sandbox' && setup.restricted && !setup.isolationAvailable)
+        throw new Error('OS isolation is required for Sandbox but unavailable on this device.');
+      const check = () => this.checkNative({ ...req, expiresAt: undefined });
+      const stream =
+        setup.live && !req.session.checkout
+          ? await receiveLive(
+              this.portal,
+              req.projectId,
+              req.sessionId,
+              setup.native.checkout!,
+              check,
+              req.expiresAt ?? Date.now() + 30000,
+              this.opening.signal,
+              (revision) => {
+                const map = this.portal.bridge.devices.revisions;
+                if (revision) map.set(req.id, revision);
+                else map.delete(req.id);
+              },
+              setup.restricted && req.profile === 'sandbox',
+            )
+          : undefined;
+      let app: ReturnType<typeof launchNative>;
+      try {
+        this.checkNative(req);
+        app = launchNative(
+          req,
+          setup,
+          this.runtime,
+          (receipt) => {
+            this.native.delete(req.id);
+            this.portal.previews.exited(req.id, receipt);
+          },
+          stream,
+          this.portal.state.home,
+        );
+      } catch (e) {
+        await stream?.close();
+        throw e;
+      }
       this.native.set(req.id, app);
       try {
         await app.ready;
@@ -295,6 +336,11 @@ export class PreviewWindows implements PreviewAdapter {
         .active(p.id)
         .filter((i) => (!req.sessionId || req.sessionId === i.sessionId) && req.profile === i.profile);
       if (active.length !== 1) throw new Error('Select a running preview.');
+      if (incoming && active[0].receipt?.startsWith('native:')) {
+        const access = previewSetup(this.portal, p.id, active[0].sessionId);
+        if (!access.incoming || (req.profile === 'default' && access.sandboxOnly))
+          throw new Error('Stop this preview on the destination.');
+      }
       return this.portal.previews.stop(active[0].id, this);
     }
     if (!p.trusted || (!p.authority && !this.shared(p.id, this.portal.credentials()?.workerId ?? ''))) {
@@ -307,7 +353,10 @@ export class PreviewWindows implements PreviewAdapter {
     if (native !== (req.native === true))
       throw new Error('Preview mode changed. Check the destination and try again.');
     if (!setup.ready) throw new Error(setup.problem);
+    if (req.profile === 'default' && setup.sandboxOnly && incoming)
+      throw new Error('An existing profile must be opened on this device.');
     await this.portal.previews.launch(session, req.profile, this, {
+      defaultProfile: native && req.profile === 'default' ? setup.profilePath : undefined,
       expiresAt: req.expiresAt,
       native,
       incoming,
@@ -394,6 +443,7 @@ export class PreviewWindows implements PreviewAdapter {
   }
 
   closeRemote() {
+    this.cancelOpening();
     this.generation++;
     for (const app of this.native.values()) if (!app.req.session.checkout) void app.stop();
     for (const entry of this.windows.values()) if (entry.workerId) entry.window.destroy();

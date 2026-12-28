@@ -1,5 +1,14 @@
-import { useEffect, useState } from 'react';
-import { Check, CircleAlert, LoaderCircle, Play, Shield, Square, WifiOff } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import {
+  Check,
+  CircleAlert,
+  LoaderCircle,
+  Play,
+  Shield,
+  SlidersHorizontal,
+  Square,
+  WifiOff,
+} from 'lucide-react';
 import type { Action, Reply, ViewState } from '../desktop/contract.js';
 import { destination } from './preview-setup.js';
 import './preview-button.css';
@@ -10,12 +19,15 @@ type Feedback = 'started' | 'stopped' | 'failed' | 'expired' | 'unconfirmed';
 export function PreviewButton({
   s,
   run,
+  compact,
 }: {
   s: ViewState;
   run: (action: Action) => Promise<Reply | undefined>;
+  compact: boolean;
 }) {
   const [pending, setPending] = useState<Pending>();
   const [feedback, setFeedback] = useState<Feedback>();
+  const guidance = useRef<HTMLDialogElement>(null);
   const peer = s.selectedDevice ? s.reports[s.selectedDevice] : undefined;
   const offline = s.selectedDevice
     ? !s.coordinator || !s.devices.some((device) => device.id === s.selectedDevice && device.online)
@@ -31,8 +43,17 @@ export function PreviewButton({
   const missing = !!s.selectedDevice && !peer;
   const denied = !!peer && !peer.accepts;
   const { adapter, issue: setupIssue } = destination(s);
+  const defaultLocal =
+    s.profile === 'default' &&
+    [peer?.native, ...(peer?.otherNative ?? [])].some((n) => n?.sessionId === s.selected && n?.localDefault);
   const unavailable =
-    (!active && !!setupIssue) || !s.selected || !s.project?.trusted || offline || missing || denied;
+    defaultLocal ||
+    (!active && !!setupIssue) ||
+    !s.selected ||
+    !s.project?.trusted ||
+    offline ||
+    missing ||
+    denied;
 
   // Only acknowledge actions from this surface. A delayed receipt must never
   // overwrite the currently reported session, device or profile.
@@ -60,6 +81,50 @@ export function PreviewButton({
     );
     return () => window.clearTimeout(timeout);
   }, [feedback]);
+
+  if (
+    compact &&
+    setupIssue &&
+    s.project?.trusted &&
+    s.selected &&
+    !active &&
+    !busy &&
+    !offline &&
+    !missing &&
+    !denied
+  ) {
+    const destinationName = s.devices.find((device) => device.id === s.selectedDevice)?.name;
+    return (
+      <div className="preview-actions">
+        <button
+          type="button"
+          className="preview-trigger primary"
+          onClick={() => {
+            if (s.selectedDevice) guidance.current?.showModal();
+            else void run({ kind: 'manage', page: 'preview-setup' });
+          }}
+        >
+          <SlidersHorizontal aria-hidden="true" />
+          Set up preview
+        </button>
+        {s.selectedDevice && (
+          <dialog
+            ref={guidance}
+            aria-label="Set up preview"
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') event.stopPropagation();
+            }}
+          >
+            <form className="form" method="dialog">
+              <strong>Preview on {destinationName ?? 'the destination device'}</strong>
+              <p>{setupIssue}</p>
+              <button autoFocus>Close</button>
+            </form>
+          </dialog>
+        )}
+      </div>
+    );
+  }
 
   const submit = async () => {
     if (busy || unavailable || !s.selected) return;

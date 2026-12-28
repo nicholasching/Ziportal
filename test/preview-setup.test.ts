@@ -119,3 +119,37 @@ test('native launch grants stay local and scoped to the primary session, pairing
   peer.disconnect();
   assert.equal(peer.state.get('preview-setup.' + id), undefined);
 });
+
+test('a live grant requires explicit review, local metadata pins and a separate existing profile', (t) => {
+  const { root, host, local, put } = fixture(t);
+  const { id } = host.add(local, 'test');
+  const session = host.selectedSession(id)!.id;
+  const initial = configurePreview(host, id, session, 'electron-vite');
+  assert.equal(initial.live, false);
+  const decision = {
+    live: true,
+    includeUntracked: true,
+    incoming: true,
+    fingerprint: initial.native.fingerprint,
+  };
+  assert.throws(() =>
+    configurePreview(host, id, session, 'electron-vite', { ...decision, profilePath: local }),
+  );
+  const profilePath = join(root, 'profile');
+  mkdirSync(profilePath);
+  const next = configurePreview(host, id, session, 'electron-vite', { ...decision, profilePath });
+  assert.equal(next.live, true);
+  assert.equal(next.incoming, false);
+  assert.equal(next.includeUntracked, true);
+  assert.equal(next.sandboxOnly, true);
+  put(
+    'package.json',
+    JSON.stringify({
+      name: 'project',
+      main: 'out/main/index.js',
+      devDependencies: { 'electron-vite': '*' },
+      scripts: { test: 'node edit.js' },
+    }),
+  );
+  assert.equal(previewSetup(host, id, session).ready, false);
+});

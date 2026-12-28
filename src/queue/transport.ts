@@ -283,7 +283,8 @@ export function remoteWorker(credentials: Credentials): WorkerClient {
       }
       return task;
     },
-    renew: (data) => post(address, 'renew', { workerId, lease: lease(data) }, token),
+    renew: (data) =>
+      post(address, 'renew', { workerId, lease: { ...lease(data), phase: data.phase } }, token),
     interrupt: (data) => post(address, 'interrupt', { workerId, lease: lease(data) }, token),
     complete: (data, outcome) => post(address, 'complete', { workerId, lease: lease(data), outcome }, token),
     request: (projectId, path, body) => post(address, 'request', { workerId, projectId, path, body }, token),

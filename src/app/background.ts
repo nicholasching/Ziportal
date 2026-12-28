@@ -4,7 +4,14 @@ import type { Milestone } from '../policy/types.js';
 import type { Portal } from './portal.js';
 
 export type BackgroundTask =
-  | { kind: 'plan'; project: string; milestone: Milestone; reserve: boolean; inspected?: string }
+  | {
+      kind: 'plan';
+      project: string;
+      milestone: Milestone;
+      reserve: boolean;
+      inspected?: string;
+      workers?: import('../queue/types.js').WorkerInfo[];
+    }
   | { kind: 'run'; assignment: Assignment; workerId: string; fingerprint: string };
 
 /** One isolated connection per task. Keep claims, renewals and the abort signal on the owning event loop. */

@@ -16,27 +16,33 @@ import { homedir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
-import { scriptDigest, scriptName } from '../policy/recipe.js';
-import type { Suite } from '../policy/types.js';
+import { limits } from '../policy/execution.js';
+import { scriptDigest, scriptName, validateSuite } from '../policy/recipe.js';
+import type { Isolation, Suite } from '../policy/types.js';
 import { hostEnvironment, type Environment, type Outcome } from '../queue/index.js';
 import { identifier } from '../queue/validation.js';
 import { canonicalDir, overlaps, privateDir, readRegular, within } from '../storage/files.js';
 import { checkIdentifier, checkPath, sha256 } from '../storage/manifest.js';
+import { executionCommand } from './isolation.js';
 
 export interface Scratch {
   path: string;
   profile: string;
 }
 
+type Phase = 'installation' | 'preparation' | 'execution' | 'cleanup';
+
 export interface RunnerOptions {
   /** Reuse is opt-in, scoped to one project, and bypassed completely for clean verification. */
   cacheDir?: string;
   projectId?: string;
   clean?: boolean;
+  /** Internal phase override for accelerated tests. The overall deadline still applies. */
   timeoutMs?: number;
   runtime?: ScriptRuntime;
   beforeRun?: () => void;
   onPreparation?: (source: 'none' | 'installed' | 'reused') => void;
+  onPhase?: (phase: Phase, limitMs: number) => void;
 }
 
 const windows = process.platform === 'win32';
@@ -83,6 +89,8 @@ interface Runtime {
 export interface ScriptRuntime {
   environment: Environment;
   fingerprint: string;
+  /** Candidate search path for capability probes, without project or npm shims. */
+  path?: string;
   issue?: string;
   resolve(work: Scratch): Runtime;
 }
@@ -192,7 +200,9 @@ function installation(
     (process.versions.electron && node === process.execPath)
   )
     return;
-  const directories = [...new Set([dirname(node), dirname(candidate), ...bins])];
+  const directories = [...new Set([dirname(node), dirname(candidate), ...bins])].filter((bin) =>
+    external(bin, exclude),
+  );
   const scripts = [
     join(dirname(node), 'node_modules/npm/bin/npm-cli.js'),
     join(dirname(node), '../lib/node_modules/npm/bin/npm-cli.js'),
@@ -227,7 +237,7 @@ function installation(
         ]),
       );
     const fingerprint = fingerprintOf();
-    return {
+    const selected: ScriptRuntime = {
       environment,
       fingerprint,
       get issue() {
@@ -255,6 +265,8 @@ function installation(
         };
       },
     };
+    // Capability probes run locally. Never serialize a personal search path into worker diagnostics.
+    return Object.defineProperty(selected, 'path', { value: directories.join(delimiter) });
   }
 }
 
@@ -375,23 +387,82 @@ async function terminate(child: ChildProcess): Promise<void> {
   }
 }
 
+interface PhaseContext {
+  signal: AbortSignal;
+  deadline: number;
+}
+
+const invalidWorkspace = 'Could not validate or prepare the isolated workspace.';
+
+/** One monotonic clock covers the whole phase, including any cache work and all of its scripts. */
+async function withBudget(
+  phase: Phase,
+  signal: AbortSignal,
+  limitMs: number,
+  run: (context: PhaseContext) => Promise<void>,
+  overall?: { start: number; limitMs: number },
+  onPhase?: RunnerOptions['onPhase'],
+): Promise<void> {
+  signal.throwIfAborted();
+  const start = performance.now();
+  const end = overall ? overall.start + overall.limitMs : Infinity;
+  const deadline = Math.min(start + limitMs, end);
+  const remaining = Math.max(0, Math.ceil(deadline - start));
+  const timer = new AbortController();
+  const active = AbortSignal.any([signal, timer.signal]);
+  const handle = setTimeout(() => timer.abort(), remaining);
+  try {
+    if (remaining > 0) {
+      onPhase?.(phase, remaining);
+      active.throwIfAborted();
+      await run({ signal: active, deadline });
+    }
+    active.throwIfAborted();
+    requireCondition(performance.now() < deadline, 'Deadline expired.');
+  } catch (error) {
+    // A revoked lease or explicit cancellation stays an interruption, never a failed test.
+    signal.throwIfAborted();
+    const elapsed = Math.round(performance.now() - start);
+    const timing = ' after ' + elapsed + ' ms (limit ' + limitMs + ' ms).';
+    if (timer.signal.aborted || performance.now() >= deadline) {
+      const reason = deadline === end && overall ? ' Overall limit ' + overall.limitMs + ' ms reached.' : '';
+      throw new RunnerError(phase + ' timed out' + timing + reason);
+    }
+    const message = error instanceof RunnerError ? error.message : invalidWorkspace;
+    throw new RunnerError(phase + ' failed' + timing + ' ' + message);
+  } finally {
+    clearTimeout(handle);
+  }
+}
+
 async function npm(
   work: Scratch,
   tools: Runtime,
   args: string[],
-  signal: AbortSignal,
-  timeoutMs: number,
+  { signal, deadline }: PhaseContext,
+  isolation?: Isolation,
 ): Promise<void> {
   signal.throwIfAborted();
-  requireCondition(
-    Number.isSafeInteger(timeoutMs) && timeoutMs >= 1 && timeoutMs <= 2_147_483_647,
-    'Invalid command timeout.',
-  );
   tools.assertCurrent();
   const phase = args[0] === 'ci' ? 'Dependency preparation' : 'Approved script';
-  const child = spawn(tools.node, [tools.cli, '--prefix', work.path, '--ignore-scripts', ...args], {
+  let command;
+  try {
+    command = executionCommand(
+      tools.node,
+      [tools.cli, '--prefix', work.path, '--ignore-scripts', ...args],
+      work,
+      tools.cli,
+      isolation,
+      args[0] === 'ci',
+    );
+  } catch {
+    throw new RunnerError('Required OS isolation is unavailable on this device.');
+  }
+  const env = scratchEnv(work.profile, tools);
+  requireCondition(performance.now() < deadline, 'Deadline expired.');
+  const child = spawn(command.file, command.args, {
     cwd: work.path,
-    env: scratchEnv(work.profile, tools),
+    env,
     windowsHide: true,
     shell: false,
     detached: !windows,
@@ -402,7 +473,6 @@ async function npm(
     stopping ??= terminate(child);
   };
   signal.addEventListener('abort', stop, { once: true });
-  const timer = setTimeout(stop, timeoutMs);
   try {
     const code = await new Promise<number | null>((resolve, reject) => {
       child.once('error', () =>
@@ -412,13 +482,11 @@ async function npm(
     });
     if (stopping) await stopping;
     signal.throwIfAborted();
-    requireCondition(!stopping, phase + ' timed out after ' + timeoutMs + ' ms.');
     requireCondition(
       code === 0,
       phase + (code === null ? ' was terminated.' : ' exited with code ' + code + '.'),
     );
   } finally {
-    clearTimeout(timer);
     signal.removeEventListener('abort', stop);
   }
 }
@@ -540,7 +608,9 @@ export async function prepare(
   if (!existsSync(join(work.path, packageFile))) return;
   const metadata = json(work.path, packageFile);
   if (!lock(work, metadata.data)) return;
-  await npm(work, runtime(work, selected), ['ci', '--prefer-offline'], signal, timeout);
+  await withBudget('installation', signal, timeout, (context) =>
+    npm(work, runtime(work, selected), ['ci', '--prefer-offline'], context),
+  );
 }
 
 interface Cache {
@@ -661,7 +731,7 @@ async function release(cache: Cache, work: Scratch, expected: Receipt, signal: A
   for (const stale of entries.slice(1)) await rm(join(cache.path, stale), { recursive: true, force: true });
 }
 
-function checkedScript(suite: Suite, pkg: JsonMap) {
+function checkedScript(suite: Pick<Suite, 'script' | 'scriptDigest'>, pkg: JsonMap) {
   const { script: name, scriptDigest: expected } = suite;
   const scripts = pkg.scripts;
   requireCondition(
@@ -685,9 +755,13 @@ export async function smokeCandidate(
   signal = new AbortController().signal,
 ) {
   work = isolated(work, true);
+  validateSuite(suite, suite.id);
   const platform = tools.environment.platform;
   requireCondition(
-    !suite.manualOnly &&
+    !suite.preparation &&
+      !suite.isolation &&
+      !suite.timeouts &&
+      !suite.manualOnly &&
       !suite.id.startsWith('fixture.') &&
       (!suite.platforms || suite.platforms.includes('any') || suite.platforms.includes(platform)),
     'The configured smoke check is unavailable on this device.',
@@ -701,7 +775,9 @@ export async function smokeCandidate(
     }
   }
   const name = checkedScript(suite, json(work.path, packageFile).data);
-  await npm(work, tools.resolve(work), ['run', name], signal, 90_000);
+  await withBudget('execution', signal, 90_000, (context) =>
+    npm(work, tools.resolve(work), ['run', name], context),
+  );
 }
 
 /** Caller must have authorized this exact project, suite and revision before preparing a scratch snapshot. */
@@ -712,20 +788,64 @@ export async function runApproved(
   options: RunnerOptions = {},
 ): Promise<Outcome> {
   signal.throwIfAborted();
+  const start = performance.now();
   const id = identifier(suite.id, 'suite id');
   try {
     requireCondition(!id.startsWith('fixture.'), 'Fixtures cannot run project scripts.');
     work = isolated(work);
     const metadata = json(work.path, packageFile);
     const name = checkedScript(suite, metadata.data);
+    try {
+      validateSuite(suite);
+    } catch {
+      throw new RunnerError('Invalid suite. Review the pinned scripts, preparation and time limits.');
+    }
+    // Resolve all pins before even starting npm ci. Never let the first script run if a later pin drifted.
+    const preparation = (suite.preparation?.steps ?? []).map((pin) => checkedScript(pin, metadata.data));
+    const cleanup = (suite.preparation?.cleanup ?? []).map((pin) => checkedScript(pin, metadata.data));
+    for (const item of suite.requires ?? []) {
+      try {
+        readRegular(work.path, item);
+      } catch {
+        throw new RunnerError('A required check input is missing.');
+      }
+    }
+    const configured = limits(suite);
+    const overall = configured.overall ? { start, limitMs: configured.overall * 1000 } : undefined;
+    const override = options.timeoutMs;
+    requireCondition(
+      override === undefined ||
+        (Number.isSafeInteger(override) && override >= 1 && override <= 2_147_483_647),
+      'Invalid command timeout.',
+    );
+    const phase = (name: Phase, run: (context: PhaseContext) => Promise<void>) =>
+      withBudget(name, signal, override ?? configured[name] * 1000, run, overall, options.onPhase);
     const tools = runtime(work, options.runtime);
     const locked = lock(work, metadata.data);
-    const cache = locked?.reusable
-      ? cacheFor(work, options, tools, metadata.digest, locked.digest)
-      : undefined;
-    let receipt = cache && (await borrow(cache, work, signal));
-    if (locked && !receipt) {
-      await npm(work, tools, ['ci', '--prefer-offline'], signal, options.timeoutMs ?? timeout);
+    // Preparation can generate runtime-specific binaries. Never lease or publish these installations.
+    const cache =
+      locked?.reusable && !suite.preparation && !suite.isolation
+        ? cacheFor(work, options, tools, metadata.digest, locked.digest)
+        : undefined;
+    let receipt: Receipt | undefined;
+    let revoked = false;
+    const authorize = () => {
+      try {
+        options.beforeRun?.();
+      } catch {
+        revoked = true;
+        throw new RunnerError('Project access changed.');
+      }
+    };
+    const install = async (context: PhaseContext) => {
+      const { signal } = context;
+      receipt = cache && (await borrow(cache, work, signal));
+      if (receipt) {
+        options.onPreparation?.('reused');
+        return;
+      }
+      authorize();
+      await npm(work, tools, ['ci', '--prefer-offline'], context, suite.isolation);
       options.onPreparation?.('installed');
       if (cache) {
         try {
@@ -734,31 +854,73 @@ export async function runApproved(
           signal.throwIfAborted();
         }
       }
-    } else options.onPreparation?.(receipt ? 'reused' : 'none');
-    requireCondition(
-      metadata.digest === json(work.path, packageFile).digest &&
-        (!locked || locked.digest === json(work.path, lockFile).digest),
-      'Source changed during preparation.',
-    );
-    options.beforeRun?.();
-    await npm(work, tools, ['run', name], signal, options.timeoutMs ?? timeout);
-    if (cache && receipt) {
-      try {
-        await release(cache, work, receipt, signal);
-      } catch {
-        signal.throwIfAborted();
-      } // optional cache failures cannot invalidate a successful check
+    };
+    const scripts = (names: string[]) => async (context: PhaseContext) => {
+      for (const script of names) {
+        context.signal.throwIfAborted();
+        authorize();
+        const current = isolated(work, true);
+        requireCondition(
+          current.path === work.path &&
+            current.profile === work.profile &&
+            metadata.digest === json(work.path, packageFile).digest &&
+            (!locked || locked.digest === json(work.path, lockFile).digest),
+          'Source changed during preparation.',
+        );
+        await npm(work, tools, ['run', script], context, suite.isolation);
+      }
+    };
+    const failures: string[] = [];
+    try {
+      if (locked) await phase('installation', install);
+      else options.onPreparation?.('none');
+      if (preparation.length) await phase('preparation', scripts(preparation));
+      await phase('execution', async (context) => {
+        await scripts([name])(context);
+        if (cache && receipt) {
+          try {
+            await release(cache, work, receipt, context.signal);
+          } catch {
+            context.signal.throwIfAborted();
+          } // Optional cache failures cannot invalidate a successful check.
+        }
+      });
+    } catch (error) {
+      signal.throwIfAborted();
+      failures.push(error instanceof RunnerError ? error.message : invalidWorkspace);
     }
-    return { status: 'passed', summary: id + ' passed in a scratch workspace.' };
+    if (
+      cleanup.length &&
+      !revoked &&
+      (!failures.length || !overall || performance.now() < start + overall.limitMs)
+    ) {
+      try {
+        await phase('cleanup', scripts(cleanup));
+      } catch (error) {
+        signal.throwIfAborted();
+        failures.push(error instanceof RunnerError ? error.message : invalidWorkspace);
+      }
+    }
+    if (failures.length) throw new RunnerError(failures.join(' '));
+    return {
+      status: 'passed',
+      summary:
+        id +
+        ' passed in a scratch workspace.' +
+        (suite.isolation
+          ? ' Restricted files · install ' +
+            suite.isolation.installation +
+            ' · runtime ' +
+            suite.isolation.runtime +
+            '.'
+          : ''),
+    };
   } catch (error) {
     signal.throwIfAborted();
     return {
       status: 'failed',
       summary: id + ' failed.',
-      diagnostics:
-        error instanceof RunnerError
-          ? error.message
-          : 'Could not validate or prepare the isolated workspace.',
+      diagnostics: error instanceof RunnerError ? error.message : invalidWorkspace,
     };
   }
 }

@@ -1,3 +1,4 @@
+import { suiteScripts } from './execution.js';
 import type { Inventory } from './inventory.js';
 import { automaticAt, milestones, sorted, supports, targetsFor } from './recipe.js';
 import type { Comparison, Example, Finding, Milestone, Recipe, SnapshotManifest } from './types.js';
@@ -211,20 +212,18 @@ export function findings(recipe: Recipe, inventory: Inventory): Finding[] {
   }
   for (const suite of recipe.suites) {
     const checkId = suite.id;
-    if (suite.script && !Object.hasOwn(inventory.scripts, suite.script)) {
-      result.push({
-        code: 'missing-script',
-        checkId,
-        reason: 'Approved script is missing.',
-        paths: ['package.json'],
-      });
-    } else if (suite.script && inventory.scripts[suite.script] !== suite.scriptDigest) {
-      result.push({
-        code: 'changed-script',
-        checkId,
-        reason: 'Script body differs from approval.',
-        paths: ['package.json'],
-      });
+    for (const { script, scriptDigest } of suiteScripts(suite)) {
+      const present = Object.hasOwn(inventory.scripts, script);
+      if (!present || inventory.scripts[script] !== scriptDigest) {
+        result.push({
+          code: present ? 'changed-script' : 'missing-script',
+          checkId,
+          reason: present
+            ? 'Approved script ' + script + ' changed.'
+            : 'Approved script ' + script + ' is missing.',
+          paths: ['package.json'],
+        });
+      }
     }
     const missing = suite.requires?.filter((p) => !paths.has(p));
     if (missing?.length) {

@@ -2,18 +2,23 @@ import type { Portal } from './portal.js';
 import type { ExtensionRequest } from '../queue/types.js';
 import { ProtocolError } from '../queue/index.js';
 import { Requests } from './requests.js';
+import { LiveHost } from '../preview/live-host.js';
 import { PreviewHost } from '../preview/host.js';
 
 /** Grants are checked by Bridge before any operation enters this handler. */
 export class PreviewRouting {
   readonly requests: Requests;
   readonly host: PreviewHost;
+  private readonly live: LiveHost;
   private peers = new Map<string, Map<string, string>>();
 
   constructor(
     private portal: Portal,
     address = '127.0.0.1',
   ) {
+    this.live = new LiveHost(portal, address, (worker, project, session) =>
+      this.allowed(worker, project, session),
+    );
     this.requests = new Requests(portal.state);
     this.host = new PreviewHost(portal.state.home, address);
     portal.bridge.preview = this.handle;
@@ -35,6 +40,15 @@ export class PreviewRouting {
         this.requests.finish(projectId, workerId, String(args?.id), args?.ok === true);
         return true;
       }
+      case 'preview.live':
+        try {
+          return await this.live.open(projectId, String(args?.id), workerId, args?.restricted === true);
+        } catch {
+          throw new ProtocolError('Review live source sharing and dependencies on the coordinator.', 403);
+        }
+      case 'preview.live-release':
+        this.live.release(workerId, String(args?.id), String(args?.token));
+        return true;
       case 'preview.open': {
         const p = this.portal.project(projectId);
         if (!p.trusted) throw new ProtocolError('Project needs review.', 403);
@@ -89,6 +103,7 @@ export class PreviewRouting {
   }
 
   checkRevocations() {
+    this.live.check();
     for (const [device, sessions] of this.peers)
       for (const [session, project] of sessions) {
         if (!this.allowed(device, project, session)) this.release(device, session);
@@ -96,12 +111,14 @@ export class PreviewRouting {
   }
 
   revoke(device: string) {
+    this.live.release(device);
     this.host.revoke(device);
     this.peers.delete(device);
   }
 
   async close() {
     if (this.portal.bridge.preview === this.handle) this.portal.bridge.preview = undefined;
+    await this.live.close();
     await this.host.close();
   }
 }

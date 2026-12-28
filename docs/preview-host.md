@@ -1,16 +1,16 @@
 # Private live preview
 
-Choose the adapter based on which code the preview needs to run. Use Ziportal 0.1.15 or later on each device for native previews.
+Choose the adapter based on which code the preview needs to run. Use Ziportal 0.1.16 or later on both desktops for [live Electron Vite source](#share-live-source). Upgrading preserves the existing local native workflow. Sharing source and using an existing application profile each require explicit local review.
 
 | Adapter | Where the code comes from | Requirements |
 | --- | --- | --- |
 | `web` | The coordinator serves a self-contained renderer to a sandboxed Ziportal window on the destination. | A browser-ready `renderer/index.html` or a supported root `index.html`. |
 | `electron` | The destination launches its local app using the project's installed Electron. | The JavaScript file named by `main` in `package.json` must already exist. |
-| `electron-vite` | The destination builds main and preload in temporary storage and serves the local renderer on loopback. | Installed Electron, Electron Vite 4 and Vite 7. The standard layout has one `electron.vite.config.*` at the checkout root and `out/main/index.js` as the package main entry. |
+| `electron-vite` | The destination builds main and preload in temporary storage. It serves its own renderer locally or, with both devices opted in, uses the coordinator's source and Vite server. | Installed Electron, Electron Vite 4 and Vite 7. The standard layout has one `electron.vite.config.*` at the checkout root and `out/main/index.js` as the package main entry. |
 
 Both native adapters need the [local Node runtime](runner.md), the project's dependencies and an installed Electron 28 or newer binary for the destination's operating system.
 
-**Native execution runs real project code with the signed-in user's operating system permissions.** This includes build configuration and plugins for Electron Vite. A Sandbox profile is disposable. The app can still access files, credentials and network resources available to you. Only approve a checkout and dependencies you trust.
+**By default, native execution runs real project code with the signed-in user’s operating system permissions.** This includes build configuration and plugins for Electron Vite. A Sandbox profile is disposable. The app can still access files, credentials and network resources available to you. Only approve a checkout and dependencies you trust.
 
 ## Prepare a preview with Codex
 
@@ -20,8 +20,10 @@ With the [Ziportal skill](../README.md#set-up-codex) installed, give this prompt
 Use $ziportal to check live preview for this project on this device.
 Identify the session, inspect the entry points and installed dependencies,
 and check which adapter fits. Preserve a working setup. Stage a suitable
-recommendation if needed and explain any blockers or permissions I should
-review. Leave installation, builds, approval and launch to me.
+recommendation if needed. For Electron Vite, check whether live source is
+enabled here and explain whose changes would run on each device. List any
+blockers and local reviews. Leave installation, builds, permissions,
+profile selection and launch to me.
 ```
 
 The same workflow is available from the CLI. This example checks the selected session and then evaluates Electron Vite.
@@ -36,15 +38,45 @@ ziportal preview-check --adapter electron-vite
 
 Read `active`, `ready` and `problem` for the current setup. For the proposed adapter, check `candidate`, `issueForCandidate` and `requiresReview`. A working web preview can coexist with a pending native recommendation.
 
+For Electron Vite, `live` describes this device's choice. On a coordinator it means sharing is enabled for this session. On a companion it means the app expects the coordinator's source. Check each device separately. Local readiness cannot verify the other checkout, consent or connection. The CLI cannot grant native or live source access.
+
 ## Review native access
 
-1. On the destination, open **Overview → Live preview**. Choose **This device** and the intended source session, then **Set up** or **Manage**. Review the local checkout, proposed adapter and prerequisites.
+1. On the destination, open **Overview → Live preview**. Choose **This device** and the intended source session, then **Set up**, **Manage** or **Review setup**. Review the local checkout, proposed adapter and prerequisites.
 2. Check the code and installed dependencies before enabling native previews. Ziportal skips automatic package installation and npm build scripts. If the app needs a custom build or a generated entry file, prepare it through the project's usual workflow.
 3. Enable native execution locally when ready. This permission is separate from test trust. Choose **Sandbox** for a fresh profile and **Start preview**. Check the app window and exercise the part you changed.
 
 Approval belongs to this device, local checkout path and session. Ziportal fingerprints launch metadata including the package manifest, lockfiles, configuration and the main file for plain Electron. Review the setup again when those inputs change. Other local edits can change the code that runs under an existing approval. Close the preview before changing its setup.
 
-For Electron Vite, renderer edits can hot-reload on that device. Stop and start the preview after changing main or preload code. For plain Electron, check that the existing entry file reflects the latest build before relaunching.
+With local Electron Vite, renderer edits can hot-reload on that device. Stop and start the preview after changing main or preload code. For plain Electron, check that the existing entry file reflects the latest build before relaunching.
+
+## Share live source
+
+Use this option when you want edits on the coordinator to appear in the native app on the companion. For example, edit on a Mac and run the Windows build of Electron on a PC. Without this option, a native preview on Windows uses the Windows checkout, including its own local edits.
+
+1. Pair with **Share source, checks and previews** and review project trust on both devices. On the companion, link its existing Git clone under **Snapshots → Link checkout**. Select the main source session on both devices. For an alternate worktree, first enable sharing on that specific coordinator session, refresh projects and review it separately on the companion. Alternate native sessions require live source.
+2. Check the installed dependencies on each device. The root package metadata, Electron Vite configuration and lockfiles must match. Differences in the package’s npm scripts between computers are fine. Each device still pins its full local package file for review. Ziportal treats CRLF and LF alike for this cross-device text comparison. Binary lockfiles must match exactly.
+3. On the coordinator, open [native setup](#review-native-access) for **This device** and choose **Electron Vite**. Review the files and plugins first. **Share live source with paired devices** lets every paired device with source access to this project start Vite on the coordinator and receive eligible source. If needed, review new files and select **Include eligible new files outside Git tracking**. Confirm with **Enable native preview**.
+4. On the companion, review **Electron Vite** under **This device**. Choose **Run live source from the coordinator** and **Enable native preview**. This allows current and future eligible edits from that coordinator to run here with your permissions.
+5. Keep both desktops connected. Start **Sandbox** on the companion. Look for **Live source** and try a small renderer edit on the coordinator. Starting here works with incoming requests turned off. To start from the coordinator, also [allow remote control](#remote-control).
+
+The coordinator shares the **whole eligible source tree**, including uncommitted edits to tracked files. The optional new-file setting respects Git ignores. Outside Git, Ziportal considers all eligible files. [Source exclusions and approved file fingerprints](storage.md#source-allowlist) apply. Keep personal data and secrets out of eligible files. Filters cannot detect every secret. Installed dependencies and `.env` files are excluded. Links can block capture. Limits are 10,000 files, 128 MiB total, 16 MiB per file and 4 MiB for the file manifest.
+
+Each device creates a private temporary copy and links it to its own installed `node_modules` using a junction on Windows. Updates change the temporary copies and leave the companion's checkout and offline snapshot alone. The coordinator runs the project's Vite renderer behind an authenticated gateway. The companion uses a separate local credential for the renderer and builds main and preload locally. Ziportal skips automatic installs and npm build scripts.
+
+Renderer changes use Vite hot updates or a page reload. **Save work before editing other files.** Changes outside the renderer can rebuild and restart the native app, discarding unsaved state. A launch metadata change stops live preview. Align the package, configuration and lockfiles, review any changed approvals and reopen the preview. To return to the companion's checkout, close the preview and clear **Run live source from the coordinator** there. Clear **Share live source with paired devices** separately on the coordinator to stop sharing.
+
+The **Live source** badge shows the first eight characters of the applied source snapshot while a live preview is running. This identifies the mirrored files, including eligible local edits. The Git commit alone cannot identify these changes. A brief transfer interruption is retried. If the connection or authorization is lost, the preview stops. Check device status, resolve any changes and start it again.
+
+## Sandbox controls
+
+There are separate controls for application state and operating system access.
+
+- **Sandbox** creates a disposable data directory. For native Electron, Ziportal initially limits the default browser session to the preview server for HTTP and WebSocket requests and denies downloads and permission prompts. Project code can replace handlers, create other sessions or use native networking. A disposable profile alone cannot prevent access to personal files or analytics.
+- **Require OS isolation for Sandbox** in native setup makes the operating system boundary mandatory on that device. Check availability before launching. Unsupported launches stop before running native code. **Default** is outside this requirement and should only be used for a trusted app.
+- On a supported Mac, the local probe checks the sandbox launcher and file access. It restricts each native launch and child process to project and tool reads, temporary writes and either offline access for plain Electron or local TCP for Electron Vite. Local TCP can reach other services on this computer. File metadata and system libraries are visible. Desktop services, SDKs and plugins may be unavailable. Test compatibility using synthetic data first.
+- On a sharing Mac this option also restricts the shared Vite server for every recipient. A recipient requiring OS isolation refuses a live server without matching enforcement. An unrestricted recipient still runs native code under its own account. Windows and Linux currently decline required OS isolation. There is no automatic fallback or machine-wide setting change.
+- For automated checks, declare [execution isolation](runner.md#restricted-execution) in each relevant suite. Testing and preview settings are independent.
 
 ## Use the companion
 
@@ -63,7 +95,13 @@ ziportal -p sample preview --session "$SESSION_ID" --profile sandbox --stop
 
 Opening a preview returns a pending request. Check the returned request ID with `preview-status`. A sleeping device cannot replay an expired window-open request.
 
-The `default` profile is local and persistent. The web shell uses a dedicated Ziportal browser profile. Native apps get a separate preview profile per project. The `sandbox` profile uses disposable state. A matching running preview receives focus. Another session sharing the same default profile must wait for it to close or use a sandbox. Testing availability and snooze do not change preview availability.
+## Choose a profile
+
+**Sandbox** uses disposable state. **Default** persists on the destination. The web shell uses a dedicated Ziportal browser profile and native apps normally get separate preview data per project. A matching running preview receives focus. Another session sharing the same default profile must wait for it to close or use Sandbox. Testing availability and snooze do not change preview availability.
+
+Only use an existing Electron user data folder if the app enforces a single instance. **Preview code, including future live edits, can modify real data.** Close the app and preview first. Back up important data. On the destination, open native setup, expand **Default profile**, select **Choose existing profile** and choose the app's existing Electron user data folder. Review the path and confirm the warning yourself.
+
+With this choice, start **Default** on the destination itself. Remote starts and stops of this profile are blocked. Sandbox and automated checks never use the selected folder as their profile. To switch back, close the preview, select **Use separate preview data** and save the setup.
 
 ## Remote control
 
@@ -71,9 +109,9 @@ Pair both desktops with **Share source, checks and previews**. On the companion,
 
 For a native request, take these additional steps on the companion.
 
-1. Under **Snapshots → Link checkout**, link the existing local Git clone. Select the project's main source session. Paired native previews support only that session.
-2. [Review native access](#review-native-access) on the companion. Separately allow incoming native requests in the preview setup. Both this permission and **Allow remote previews** are required.
-3. Compare commits and local edits in **Snapshots → Source and snapshots**. The companion runs its own checkout and installed dependencies. The native request transfers no executable or source code. To see changes from the coordinator, first bring them into that checkout through the project's normal workflow.
+1. Under **Snapshots → Link checkout**, link the existing local Git clone. Select the main source session for local native mode or an individually approved session for live source.
+2. [Review native access](#review-native-access) on the companion. Select **Allow the coordinator to start this preview remotely** in preview setup. Both this permission and **Allow remote previews** are required. Leave **Limit remote controls to Sandbox** checked to reserve Default for local use. Selecting an existing profile enforces that restriction.
+3. Check the source choice. With [live source](#share-live-source) enabled on both devices, the companion runs the coordinator's eligible edits. Otherwise, leave live source off on the companion and compare its commits and edits under **Snapshots → Source and snapshots**. Choose **Sandbox** if Default uses an existing app profile.
 
 On the coordinator, choose **Open on** and a profile, or use the CLI. Match the destination's active adapter. For remote native requests, include `--native` on both start and stop. Omit it for a coordinator-served web preview.
 
@@ -109,11 +147,11 @@ The registry records a private instance receipt. The adapter checks ownership be
 
 ```sh
 npm run build:core
-node --test dist/test/storage-preview.test.js dist/test/preview-host.test.js dist/test/preview-verify.test.js
+node --test dist/test/storage-preview.test.js dist/test/preview-host.test.js dist/test/preview-verify.test.js dist/test/preview-mirror.test.js
 npm run test:preview
 ```
 
-The Node tests cover session choices, interrupted launches, authenticated reattachment, private address checks with simulated DNS answers, source isolation, scoped revocation, idle shutdown and actual Vite hot-update messages. The Electron check requires a graphical environment. It opens hidden windows using disposable profiles and two temporary coordinator and companion data directories on loopback. It checks opt-in request handling, failure isolation, one shared window, a state-preserving JS and CSS update, sandbox storage isolation, scoped stop, cleanup, restart and device revocation. Repeat on each target OS and test disconnects and reconnects on the intended private network.
+The Node tests cover session choices, interrupted launches, authenticated reattachment, private address checks with simulated DNS answers, source isolation, scoped revocation, idle shutdown and actual Vite hot-update messages. Mirror tests check source filtering, file integrity, launch metadata and which changes trigger a rebuild. The Electron check requires a graphical environment. It opens hidden windows using disposable profiles and two temporary coordinator and companion data directories on loopback. It checks opt-in request handling, failure isolation, one shared window, a state-preserving JS and CSS update, sandbox storage isolation, scoped stop, cleanup, restart and device revocation. Repeat on each target OS and test disconnects and reconnects on the intended private network.
 
 `npm run test:preview` also exercises native CommonJS and ES module entry points. To include real Electron Vite hot updates, install the optional toolchain into a disposable directory and point the test at it. On macOS or Linux, run the following from the repository root.
 
@@ -123,7 +161,7 @@ npm install --prefix "$deps" --ignore-scripts --no-audit --no-fund electron-vite
 ZIPORTAL_TEST_VITE_DIR="$deps" npm run test:preview
 ```
 
-Remove the temporary dependency directory after the test. Run `npm run test:desktop` for the CLI suggestion, desktop approval, sandbox launch and renewed review after the launch configuration changes.
+The paired fixture checks the initial renderer, in-place hot update, preload restart, unchanged destination files, grant revocation and profile cleanup. On a supporting Mac, set ZIPORTAL_TEST_STRICT_HOST=1 too to run the shared Vite server with OS restrictions. Remove the temporary dependency directory after the test. Run `npm run test:desktop` for the CLI suggestion, desktop approval, sandbox launch and renewed review after the launch configuration changes.
 
 ## Changing a checkout
 

@@ -76,11 +76,45 @@ For a service, an API change might require fresh integration tests at Stage. For
 
 Compare the proposed suites and effective levels in **Test rules**. A broader selection can come from changed configuration or a missing baseline even if the level stays Routine. After approval, inspect the actual plan for the checkout. An approved recipe never replaces the project's CI or release requirements.
 
+Before a [native preview](preview-host.md#share-live-source), inspect both devices. With live source enabled, a source edit can run on the receiving device under its account permissions. Check the selected session, live source indicator and device restrictions. Reserve any existing Electron profile for an owner-initiated local Default launch. Never use that profile in automated tests. A disposable profile alone cannot prevent native code from reaching files or the network.
+
+## Plan native or long-running checks
+
+Use the following prompt when a suite needs a compiled dependency, a graphical session or more time. Run it in the coordinator checkout. The agent can inspect and propose a [suite configuration](policy.md#preparation-and-time-limits) without executing the proposed commands.
+
+```text
+Use $ziportal to review this project's native and long-running checks.
+Compare the scripts and CI with the current recipe, worker reports and
+available results. Trace each setup, test and cleanup command. Identify
+the runtime and ABI each binary must load under, required files, tools,
+desktop access and connectivity. Explain any missing capabilities.
+
+Propose only necessary changes. Pin existing npm scripts from inventory.
+Keep lifecycle hooks off and protect required isolation. Use observed
+phase durations to justify budgets. If timing data is missing, say so.
+Show what would run, where it could run and any new access or cost.
+Leave approval, device settings, installation and dispatch to me.
+```
+
+Review each pinned command in **Test rules**. A tool name or ABI report alone cannot prove that an add-on loads. Require a check that exercises the actual runtime. For a timeout, inspect the failing phase and distinguish a slow command from a missing tool or stalled download. A longer client wait leaves the [runner deadline](runner.md#execution-phases) unchanged. Any required [restrictions](runner.md#restricted-execution) need a supporting worker.
+
 ## Everyday development
 
 An ordinary request such as “Move the parser into a shared package and update its tests” should trigger a coverage review. The agent checks old and new paths, consumers, test entry points and configuration even if no review is open. If the new path loses a consumer's suite or a minimum verification level, the agent proposes a repair with examples for that path, its consumers and an unrelated edit. If the checks and levels still fit, there is nothing to submit.
 
-Changes to renderer entries, native launch code, dependencies or configuration also warrant a [local preview check](preview-host.md#prepare-a-preview-with-codex). The agent can stage a recommendation on a linked companion. Each destination needs separate review before running native code.
+Changes to renderer entries, native launch code, dependencies, lockfiles or configuration also warrant a [local preview check](preview-host.md#prepare-a-preview-with-codex). An agent can stage an adapter recommendation on a linked companion. This grants no permissions. Each device needs separate review before running native code.
+
+With Electron Vite on 0.1.16 or later, ask the agent on each machine to check `live` in `ziportal preview-check`. The coordinator can [share eligible edits](preview-host.md#share-live-source) with every paired device that has project source access. The companion must separately opt in to run them. Otherwise, it runs its own checkout. A local check cannot confirm the other machine's settings. Use this prompt on either device.
+
+```text
+Use $ziportal to check which source this device would run for Electron Vite.
+Report the project role, session, live source choice and any missing local
+prerequisites. Flag untracked file sharing, configuration drift and any
+checks I need to make on the other device. Explain where to review access.
+Leave permissions, personal data, profiles and launching the app to me.
+```
+
+Give the agent a Sandbox launch request only when you want to run the preview. Native code still has your OS permissions. Keep [existing app profiles](preview-host.md#choose-a-profile) under local user control.
 
 For projects that want an explicit standing instruction, add this optional paragraph to the project's `AGENTS.md`.
 
@@ -89,10 +123,12 @@ When making code, test or tooling changes, use the installed $ziportal skill
 if available. Check enrollment from this checkout. If enrolled, review test
 selection and effective verification levels against the actual changes before
 handoff, even without a warning. Propose necessary rule repairs on the
-coordinator or report them from a companion. Recheck local preview readiness
-when launch inputs change. Leave approval, trust and preview permissions to
-the owner. Always follow the repository's required verification steps. If
-Ziportal is unavailable or unenrolled, continue with the normal workflow.
+coordinator or report them from a companion. Check script pins, runtime
+requirements, timeouts and isolation when dependencies or tooling change.
+Recheck preview readiness and live source settings when launch inputs change.
+Leave approval, device settings, trust, sharing and profile choices to the
+owner. Follow the required checks. If Ziportal is unavailable or unenrolled,
+continue with the normal workflow.
 ```
 
 For a dedicated review, use the [optional audit prompt](../README.md#everyday-development). See [how to prepare and review a proposal](policy.md#prepare-a-proposal-with-the-cli) for the exact commands and file format. If a required input exists in the checkout but is excluded from snapshots, identify the filter and flag it for the owner. Preserve existing [source exceptions](storage.md#source-allowlist) when editing unrelated rules. Leave file inclusion and fingerprint renewal to explicit review.
@@ -108,7 +144,7 @@ ziportal rules check
 ziportal plan --milestone full
 ```
 
-Check the snapshot, requested and effective levels, blockers, suite IDs, selection reasons and targets. Full excludes suites reserved for Release. If ready and authorized, dispatch with the same options. Substitute IDs from the **dispatch** response. Repeat the two job commands for each job.
+Check the snapshot, requested and effective levels, blockers, suite IDs, selection reasons and targets. For configured suites, review `preparation`, `timeouts`, `isolation` and any `missingPrerequisites` against the [worker reports](queue.md#matching-preparation-requirements). Full excludes suites reserved for Release. If ready and authorized, dispatch with the same options. Substitute IDs from the **dispatch** response. Repeat the two job commands for each job.
 
 ```sh
 ziportal plan --milestone full --run

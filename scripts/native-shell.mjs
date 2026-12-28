@@ -1,5 +1,5 @@
 // Electron waits for this ESM entry and the project's imports before emitting ready.
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, session } from 'electron';
 import { once } from 'node:events';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -9,6 +9,36 @@ let ready = false;
 let stopping = false;
 const renderer = process.env.ELECTRON_RENDERER_URL;
 
+function authenticate(key) {
+  const socket = renderer.replace(/^http:/, 'ws:');
+  session.defaultSession.webRequest.onBeforeSendHeaders((details, done) => {
+    const { requestHeaders, url } = details;
+    // Recheck each redirect as well. Never carry a proxy key into another origin.
+    for (const header of Object.keys(requestHeaders)) {
+      if (header.toLowerCase() === 'x-ziportal-local') delete requestHeaders[header];
+    }
+    if (url.startsWith(renderer + '/') || url.startsWith(socket + '/')) {
+      requestHeaders['X-Ziportal-Local'] = key;
+    }
+    done({ requestHeaders });
+  });
+}
+
+// Extra protection against accidental browser traffic in a disposable profile.
+// A native application controls its own sessions. OS enforcement is a separate decision.
+function disposableRenderer() {
+  const current = session.defaultSession;
+  const socket = renderer?.replace(/^http:/, 'ws:');
+  current.setPermissionCheckHandler(() => false);
+  current.setPermissionRequestHandler((_web, _permission, done) => done(false));
+  current.on('will-download', (event) => event.preventDefault());
+  current.webRequest.onBeforeRequest(({ url }, done) => {
+    const network = /^(?:https?|wss?|ftp):/i.test(url);
+    const preview = renderer && (url.startsWith(renderer + '/') || url.startsWith(socket + '/'));
+    done({ cancel: network && !preview });
+  });
+}
+
 function fail(stage) {
   if (stopping) return;
   stopping = true;
@@ -16,7 +46,7 @@ function fail(stage) {
   else app.exit(1);
 }
 
-process.once('disconnect', () => app.exit(0));
+process.once('disconnect', () => app.quit());
 if (!process.connected) app.exit(1);
 process.on('uncaughtException', () => fail('launch'));
 process.on('unhandledRejection', () => fail('launch'));
@@ -42,11 +72,23 @@ try {
   if (name || productName) app.setName(productName || name);
   if (version) app.setVersion(version);
   const profile = app.commandLine.getSwitchValue('user-data-dir');
-  mkdirSync(join(profile, 'Crashpad'), { recursive: true });
   app.setPath('userData', profile);
   app.setPath('sessionData', profile);
-  app.setPath('crashDumps', join(profile, 'Crashpad'));
-  app.setAppLogsPath(join(profile, 'logs'));
+  if (start.externalProfile) {
+    if (!app.requestSingleInstanceLock()) throw new Error();
+  } else {
+    mkdirSync(join(profile, 'Crashpad'), { recursive: true });
+    app.setPath('crashDumps', join(profile, 'Crashpad'));
+    app.setAppLogsPath(join(profile, 'logs'));
+  }
+  if (process.env.ZIPORTAL_PROFILE === 'sandbox') {
+    if (app.isReady()) disposableRenderer();
+    else app.prependOnceListener('ready', disposableRenderer);
+  }
+  if (start.rendererKey) {
+    if (app.isReady()) authenticate(start.rendererKey);
+    else app.prependOnceListener('ready', () => authenticate(start.rendererKey));
+  }
 
   app.on('browser-window-created', (_event, win) => {
     const contents = win.webContents;
@@ -56,6 +98,10 @@ try {
     });
     contents.on('did-fail-load', (_event, code, _text, _url, mainFrame) => {
       if (!ready && mainFrame && code !== -3) fail('window');
+    });
+    contents.on('did-navigate', (_event, url, status) => {
+      // An HTTP error page can still emit did-finish-load.
+      if (renderer && url.startsWith(renderer + '/') && status >= 400) fail('window');
     });
     contents.on('render-process-gone', () => fail('window'));
     contents.on('did-finish-load', () => {

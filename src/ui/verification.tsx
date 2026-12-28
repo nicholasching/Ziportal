@@ -1,3 +1,4 @@
+import { ExecutionSummary } from './execution.js';
 import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, ListChecks, Play } from 'lucide-react';
 import type { Action, Reply, ViewState } from '../desktop/contract.js';
@@ -89,11 +90,19 @@ function Inspection({ plan }: { plan: Plan }) {
                 {check.checkId}
                 <small>
                   {targetName(check.target)}
-                  {!check.dispatch && ' · Blocked'}
+                  {!check.dispatch
+                    ? ' · Blocked'
+                    : check.missingPrerequisites?.length
+                      ? ' · No matching worker'
+                      : ''}
                 </small>
               </span>
             </summary>
             <p>{check.reason}</p>
+            <ExecutionSummary suite={check} />
+            {!!check.missingPrerequisites?.length && (
+              <small className="bad">Missing · {check.missingPrerequisites.join(' · ')}</small>
+            )}
             {!!check.ruleIds.length && <small>Rules · {check.ruleIds.join(', ')}</small>}
             {check.baseline && <small>Baseline · {check.baseline.slice(0, 8)}</small>}
             {check.paths.map((path) => (

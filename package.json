@@ -1,7 +1,7 @@
 {
   "name": "ziportal",
   "author": "Ziportal contributors",
-  "version": "0.1.15",
+  "version": "0.1.16",
   "description": "Private device coordination for development checks, previews and offline workspaces",
   "private": true,
   "type": "module",
@@ -28,7 +28,7 @@
     "package:windows": "npm run build && node scripts/package.mjs windows",
     "assets": "node scripts/assets.mjs",
     "test:all": "npm test && npm run demo && npm run test:preview && npm run test:atlas && npm run test:desktop && node scripts/check-pairing.mjs",
-    "test:preview": "npm run build:core && node scripts/check-preview.mjs && node scripts/check-native-runtime.mjs",
+    "test:preview": "npm run build && node scripts/check-preview.mjs && node scripts/check-native-runtime.mjs && node scripts/check-paired-live.mjs",
     "test:atlas": "npm run build:core && node scripts/check-atlas.mjs",
     "measure:storage": "npm run build:core && node scripts/measure-storage.mjs",
     "measure:history": "npm run build:core && node scripts/measure-history.mjs",

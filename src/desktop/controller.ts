@@ -40,7 +40,7 @@ async function folder(title: string) {
   return result.canceled ? undefined : result.filePaths[0];
 }
 interface WindowActions {
-  manage(page: Page): void;
+  manage(page: Page | 'preview-setup'): void;
   closePanel(): void;
   quit(): void;
 }
@@ -273,7 +273,13 @@ export class Controller {
       reports,
       host,
       shared,
-      active: p ? portal.previews.active(p.id).map(({ sessionId, profile }) => ({ sessionId, profile })) : [],
+      active: p
+        ? portal.previews.active(p.id).map(({ id, sessionId, profile }) => ({
+            sessionId,
+            profile,
+            revision: portal.bridge.devices.revisions.get(id),
+          }))
+        : [],
       runningHere: this.companion.activeCount,
       deviceQueue: this.deviceQueue,
       store: local?.store,
@@ -290,6 +296,7 @@ export class Controller {
             target,
             snapshotId,
             attemptCount,
+            phase,
             updatedAt,
             createdAt,
             workerId,
@@ -303,6 +310,7 @@ export class Controller {
             target,
             snapshotId,
             attemptCount,
+            phase,
             updatedAt,
             createdAt,
             workerId,
@@ -547,6 +555,7 @@ export class Controller {
       case 'check': {
         const { plan, jobs } = await background(state.home, {
           kind: 'plan',
+          workers: await liveWorkers(portal, project().id),
           project: project().id,
           milestone: action.milestone ?? (action.kind === 'check' && action.full ? 'full' : 'routine'),
           reserve: action.kind === 'check',
@@ -684,13 +693,29 @@ export class Controller {
       case 'retire':
         policy.retire(id, action.id);
         break;
+      case 'choose-profile': {
+        const choice = await dialog.showOpenDialog({
+          title: 'Choose the app’s existing Electron user data folder',
+          properties: ['openDirectory'],
+        });
+        if (!choice.canceled) data.profilePath = choice.filePaths[0];
+        break;
+      }
       case 'preview-configure': {
         configurePreview(
           portal,
           id,
           action.session,
           action.adapter,
-          { fingerprint: action.fingerprint, incoming: action.incoming },
+          {
+            fingerprint: action.fingerprint,
+            incoming: action.incoming,
+            live: action.live,
+            sandboxOnly: action.sandboxOnly,
+            restricted: action.restricted,
+            includeUntracked: action.includeUntracked,
+            profilePath: action.profilePath,
+          },
           this.runtime.issue,
         );
         data.message = 'Preview settings saved';
@@ -724,7 +749,10 @@ export class Controller {
           );
           if (running !== action.stop) throw new Error('The preview changed on the other device. Try again.');
           if (!action.stop) {
-            const native = remote.native?.sessionId === action.session ? remote.native : undefined;
+            const native =
+              remote.native?.sessionId === action.session
+                ? remote.native
+                : remote.otherNative?.find((n) => n.sessionId === action.session);
             if (Boolean(native) !== request.native || (native && (!native.incoming || !native.ready)))
               throw new Error('Review preview settings on the destination first.');
           }
@@ -742,6 +770,7 @@ export class Controller {
 
   async close() {
     this.closing = true;
+    this.previews.cancelOpening();
     clearTimeout(this.timer);
     // Stop claiming work immediately. Already admitted IPC and background
     // operations may still need the database after their next await.

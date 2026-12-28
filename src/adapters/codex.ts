@@ -100,7 +100,7 @@ export class Codex implements Messenger {
         id: 1,
         method: 'initialize',
         params: {
-          clientInfo: { name: 'ziportal', version: '0.1.15', title: 'Ziportal' },
+          clientInfo: { name: 'ziportal', version: '0.1.16', title: 'Ziportal' },
           capabilities: null,
         },
       });

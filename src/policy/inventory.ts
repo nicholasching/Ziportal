@@ -48,6 +48,11 @@ function inspect(paths: string[], bytes?: Buffer): Inventory {
   return { framework, paths, scripts: Object.fromEntries(scripts), invalid: false };
 }
 
+/** Re-read just the package, without indexing the entire checkout during a trust decision. */
+export function scriptPins(root: string) {
+  return inspect(['package.json'], readRegular(root, 'package.json').bytes).scripts;
+}
+
 /** Enrollment records path names and digests only. No config imports or package manager invocation. */
 export function inspectCheckout(root: string, pins: readonly SourcePin[] = []): Inventory {
   const paths: string[] = [];

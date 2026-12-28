@@ -208,6 +208,12 @@ function Details({ info, s, retry }: { info: Inspection; s: ViewState; retry?: (
         </strong>
         <CopyId label="job" value={job.id} />
       </div>
+      {job.status === 'running' && job.phase && (
+        <small>
+          {job.phase.name[0].toUpperCase() + job.phase.name.slice(1)} ·{' '}
+          {duration(Math.max(0, Date.now() - job.phase.startedAt))} of {duration(job.phase.limitMs)}
+        </small>
+      )}
       {error && (
         <div className="row">
           {error}{' '}
@@ -476,7 +482,9 @@ function CheckList({ s, run, compact = false }: Screen & { compact?: boolean }) 
                     ? duration(j.updatedAt - j.createdAt)
                     : j.status === 'pending' && !j.attemptCount && j.target.platform !== 'any'
                       ? 'Waiting for ' + platform[j.target.platform]
-                      : duration(Date.now() - j.createdAt) + ' elapsed'}
+                      : j.phase
+                        ? j.phase.name + ' · ' + duration(Math.max(0, Date.now() - j.phase.startedAt))
+                        : duration(Date.now() - j.createdAt) + ' elapsed'}
                 </span>
                 <span className={'badge ' + tone}>{name}</span>
                 <ChevronRight />

@@ -14,7 +14,7 @@ try {
       const value = portal.plan(
         task.project,
         { milestone: task.milestone, reserve: task.reserve },
-        { inspected: task.inspected },
+        { inspected: task.inspected, workers: task.workers },
       );
       parentPort!.postMessage({ value });
     } else {

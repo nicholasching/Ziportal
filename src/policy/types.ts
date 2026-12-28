@@ -22,11 +22,45 @@ export interface Bindings {
   store?: string;
 }
 
+export interface ScriptPin {
+  script: string;
+  scriptDigest: string;
+}
+
+export interface Preparation {
+  version: 1;
+  steps?: ScriptPin[];
+  cleanup?: ScriptPin[];
+  arch?: string;
+  desktop?: boolean;
+  runtimes?: string[];
+  tools?: string[];
+  network?: boolean;
+}
+
+/** Reviewed phase and overall budgets, in whole seconds. */
+export interface Timeouts {
+  installation?: number;
+  preparation?: number;
+  execution?: number;
+  cleanup?: number;
+  overall?: number;
+}
+
+export interface Isolation {
+  filesystem: 'restricted';
+  installation: 'offline' | 'online';
+  runtime: 'offline' | 'loopback';
+}
+
 export interface Suite {
   id: string;
   /** Exact npm script name and SHA-256 of its body. Omit only on built-in fixtures. */
   script?: string;
   scriptDigest?: string;
+  preparation?: Preparation;
+  timeouts?: Timeouts;
+  isolation?: Isolation;
   platforms?: Target['platform'][];
   resources?: Resources;
   /** These input paths must be present in the snapshot to dispatch this suite. */
@@ -138,6 +172,10 @@ export interface PlannedCheck {
   baseline?: string;
   dispatch: boolean;
   resources?: Resources;
+  preparation?: Preparation;
+  timeouts?: Required<Omit<Timeouts, 'overall'>> & Pick<Timeouts, 'overall'>;
+  isolation?: Isolation;
+  missingPrerequisites?: string[];
   reviewIds: string[];
   dedupeKey?: string;
 }

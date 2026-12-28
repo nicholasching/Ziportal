@@ -1,4 +1,4 @@
-import { webReady } from '../preview/setup.js';
+import { previewSettings, webReady } from '../preview/setup.js';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   ProtocolError,
@@ -154,6 +154,11 @@ export class Bridge {
                       ...s,
                       primary: s.checkout === p.checkout && s.configuration === 'default',
                       web: webReady(s.checkout),
+                      live:
+                        p.trusted &&
+                        previewSettings(this.portal, p.id).some(
+                          (item) => item.sessionId === s.id && item.approval?.live,
+                        ),
                     }
                   : s,
               ),

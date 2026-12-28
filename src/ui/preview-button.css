@@ -19,6 +19,10 @@
   fill: currentColor;
   width: 13px;
 }
+.preview-actions .preview-trigger .lucide-sliders-horizontal {
+  fill: none;
+  width: 16px;
+}
 .preview-trigger .lucide-loader-circle {
   animation: preview-spin 1s linear infinite;
   fill: none !important;

@@ -1,4 +1,4 @@
-import { type ReactNode } from 'react';
+import { type ReactNode, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { Branch, JobGlyph, Mosaic, Steps, type Dot } from './glyphs.js';
 import type { Action, DisplayJob, Reply, ViewState } from '../desktop/contract.js';
@@ -105,6 +105,88 @@ export interface Update {
   detail: ReactNode;
   symbol: ReactNode;
   error?: boolean;
+}
+
+/** Keep outgoing feedback mounted and inert until it has left. The tray follows the
+ * measured height, including its row gap, through both exits and replacements. */
+export function Outcome({
+  value,
+  compact,
+  dismiss,
+}: {
+  value?: Update | string;
+  compact: boolean;
+  dismiss: () => void;
+}) {
+  const [shown, setShown] = useState(value);
+  const slot = useRef<HTMLDivElement>(null);
+  const card = useRef<HTMLDivElement>(null);
+  const height = useRef(0);
+  const resize = useRef<Animation | undefined>(undefined);
+  const fade = useRef<Animation | undefined>(undefined);
+  const leaving = shown !== value;
+  const empty = !value;
+  // Multiple results can arrive during the same exit. Show only the most recent one.
+  const replace = useEffectEvent(() => setShown(value));
+  useLayoutEffect(() => {
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const node = card.current;
+    const duration = leaving ? 180 : 230;
+    if (compact) {
+      const box = slot.current!;
+      const start =
+        resize.current?.playState === 'running' ? box.getBoundingClientRect().height : height.current;
+      const end = empty ? 0 : (node?.offsetHeight ?? 0);
+      height.current = end;
+      resize.current?.cancel();
+      if (!reduced && start !== end)
+        resize.current = box.animate([{ height: start + 'px' }, { height: end + 'px' }], {
+          duration,
+          easing: 'cubic-bezier(0.2, 0.78, 0.24, 1)',
+          fill: empty ? 'forwards' : 'none',
+        });
+    }
+    const interrupted = node && fade.current?.playState === 'running' && getComputedStyle(node);
+    const start = interrupted && { opacity: interrupted.opacity, transform: interrupted.transform };
+    fade.current?.cancel();
+    if (!node || reduced) {
+      if (leaving) replace();
+      return;
+    }
+    const hidden = { opacity: 0, transform: 'translateY(-8px) scale(0.98)' };
+    const visible = { opacity: 1, transform: 'none' };
+    fade.current = node.animate([start || (leaving ? visible : hidden), leaving ? hidden : visible], {
+      duration,
+      easing: leaving ? 'ease-in' : 'cubic-bezier(0.2, 0.78, 0.24, 1)',
+      fill: 'forwards',
+    });
+    if (leaving) fade.current.onfinish = replace;
+  }, [shown, leaving, empty, compact]);
+
+  return (
+    <div ref={slot} className="outcome-slot">
+      {shown && (
+        <div
+          ref={card}
+          className="outcome"
+          role={typeof shown === 'string' ? 'alert' : 'status'}
+          inert={leaving}
+        >
+          {typeof shown === 'string' ? (
+            <MiniCard
+              alert
+              title="Action unavailable"
+              detail={shown}
+              symbol={<Steps status="failed" label="Failed" />}
+              dismiss={dismiss}
+            />
+          ) : (
+            <MiniCard {...shown} dismiss={dismiss} />
+          )}
+        </div>
+      )}
+    </div>
+  );
 }
 
 const words = (n: number, singular: string) => n + ' ' + singular + (n === 1 ? '' : 's');

@@ -19,6 +19,23 @@ export interface Resources {
   exclusive?: string[];
 }
 
+/** A scheduling projection only. Never send approved commands in a lease. */
+export interface Requirements {
+  arch?: string;
+  desktop?: boolean;
+  runtimes?: string[];
+  tools?: string[];
+  network?: boolean;
+  isolation?: boolean;
+  seconds: number;
+}
+
+export interface ExecutionPhase {
+  name: 'installation' | 'preparation' | 'execution' | 'cleanup';
+  startedAt: number;
+  limitMs: number;
+}
+
 export interface Origin {
   hostId: string;
   threadId?: string;
@@ -37,6 +54,8 @@ export interface Submission {
   resources?: Resources;
   /** Require dependency preparation without reusing a routine workspace. */
   clean?: boolean;
+  /** Presence requires a worker that understands versioned execution policies. */
+  requirements?: Requirements;
 }
 
 export type JobStatus = 'pending' | 'running' | 'passed' | 'failed' | 'exhausted';
@@ -54,6 +73,7 @@ export interface Job extends Submission {
   attemptId?: string;
   leaseUntil?: number;
   workerId?: string;
+  phase?: ExecutionPhase;
 }
 
 export interface Environment {
@@ -62,6 +82,11 @@ export interface Environment {
   toolchain?: string;
   desktop?: boolean;
   runtimes?: string[];
+  executionVersion?: 1;
+  tools?: string[];
+  network?: boolean;
+  isolation?: boolean;
+  maxSeconds?: number;
 }
 
 export interface Attempt {
@@ -129,6 +154,7 @@ export interface WorkerSettings {
   batteryCutoff: number | null;
   cpu: number | null;
   memoryMb: number | null;
+  maxSeconds?: number | null;
 }
 
 export interface Capacity {
@@ -207,7 +233,7 @@ export interface WorkerClient {
     projectIds?: string[],
     onWaiting?: (waiting: QueueWait[]) => void,
   ): Promise<Assignment | null>;
-  renew(lease: Lease): Promise<boolean>;
+  renew(lease: Lease & { phase?: ExecutionPhase }): Promise<boolean>;
   interrupt(lease: Lease): Promise<boolean>;
   complete(lease: Lease, outcome: Outcome): Promise<Completion>;
   request<T = unknown>(projectId: string, path: string, body?: unknown): Promise<T>;
@@ -216,6 +242,8 @@ export interface WorkerClient {
 export interface WorkerOptions {
   db: DatabaseSync;
   capabilities?: Partial<Environment>;
+  /** Re-sample tools and connectivity on a long-lived companion. */
+  environment?: () => Environment;
   trusted?: TrustedCheck[] | (() => TrustedCheck[]);
   runner?: (assignment: Assignment, signal: AbortSignal) => Promise<Outcome>;
   now?: () => number;

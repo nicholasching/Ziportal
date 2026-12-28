@@ -102,7 +102,9 @@ try {
   await button('Start preview').waitFor();
   assert.equal(existsSync(window.profilePath), false);
   writeFileSync(join(source, 'app.cjs'), script + '\n// Changed entry');
-  await page.getByText(/Launch configuration changed/).waitFor();
+  await button('Set up').waitFor();
+  assert.match(await button('Start preview').getAttribute('title'), /Launch configuration changed/);
+  assert.equal(await page.getByText(/Launch configuration changed/).isVisible(), false);
   assert.equal(await button('Start preview').isDisabled(), true);
   assert.equal(cli('preview-check').ready, false);
   console.log(

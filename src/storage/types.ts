@@ -91,6 +91,7 @@ export interface PreviewSession {
   configuration: string;
   /** Optional capabilities from a coordinator. No local bindings or commands. */
   primary?: boolean;
+  live?: boolean;
   web?: boolean;
   name: string;
   /** Present only on the source host. Strip with publicSession before transport. */

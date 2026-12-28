@@ -2,10 +2,41 @@ import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { autoCapacity } from './capacity.js';
 import { atomic } from './db.js';
-import type { Assignment, Capacity, HostSample, Resources, WorkerSettings } from './types.js';
+import type { Assignment, Capacity, ExecutionPhase, HostSample, Resources, WorkerSettings } from './types.js';
 
 type Allocation = { capacity: Capacity; occupied: string[]; accounted: string[] };
 type Reservation = Resources & { ownerPid?: number; projectId?: string };
+
+/** The runner can live on a background thread. Only its exact local reservation may publish progress. */
+export function executionSlot(db: DatabaseSync, workerId: string, task: Assignment) {
+  if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='queue_slots'").get()) return;
+  const key = [
+    task.attemptId,
+    workerId,
+    process.pid,
+    task.projectId,
+    task.jobId,
+    task.snapshotId,
+    task.checkId,
+    task.policyVersion ?? null,
+  ];
+  const matches = `attempt_id=? AND worker_id=? AND json_extract(resources,'$.ownerPid')=?
+    AND json_extract(resources,'$.projectId')=? AND json_extract(resources,'$.jobId')=?
+    AND json_extract(resources,'$.snapshotId')=? AND json_extract(resources,'$.checkId')=?
+    AND json_extract(resources,'$.policyVersion') IS ?`;
+  const row = db
+    .prepare(`SELECT json_extract(resources,'$.desktop') desktop FROM queue_slots WHERE ${matches}`)
+    .get(...key);
+  if (!row) return;
+  return {
+    desktop: row.desktop === 1,
+    onPhase(name: ExecutionPhase['name'], limitMs: number) {
+      db.prepare(
+        `UPDATE queue_slots SET resources=json_set(resources,'$.phase',json(?)) WHERE ${matches}`,
+      ).run(JSON.stringify({ name, startedAt: Date.now(), limitMs }), ...key);
+    },
+  };
+}
 
 function ownerRunning(pid?: number): boolean {
   if (!pid || !Number.isSafeInteger(pid) || pid < 1) return false;
@@ -112,7 +143,13 @@ export class DeviceBudget {
     };
   }
 
-  reserve(task: Assignment, budget: Capacity, now: number, eligible?: () => boolean): boolean {
+  reserve(
+    task: Assignment,
+    budget: Capacity,
+    now: number,
+    eligible?: () => boolean,
+    desktop?: boolean,
+  ): boolean {
     return atomic(this.#db, () => {
       if (eligible && !eligible()) return false;
       const { capacity, occupied } = this.#remaining(budget, now, true);
@@ -123,15 +160,31 @@ export class DeviceBudget {
         exclusive?.some((key) => occupied.includes(key))
       )
         return false;
-      return !!this.#db
-        .prepare('INSERT OR IGNORE INTO queue_slots VALUES(?,?,?,?)')
-        .run(
-          task.attemptId,
-          this.#id,
-          JSON.stringify({ ...task.resources, ownerPid: process.pid, projectId: task.projectId }),
-          now + task.leaseMs,
-        ).changes;
+      return !!this.#db.prepare('INSERT OR IGNORE INTO queue_slots VALUES(?,?,?,?)').run(
+        task.attemptId,
+        this.#id,
+        JSON.stringify({
+          ...task.resources,
+          ownerPid: process.pid,
+          projectId: task.projectId,
+          jobId: task.jobId,
+          snapshotId: task.snapshotId,
+          checkId: task.checkId,
+          policyVersion: task.policyVersion,
+          desktop,
+        }),
+        now + task.leaseMs,
+      ).changes;
     });
+  }
+
+  phase(task: Assignment): ExecutionPhase | undefined {
+    const row = this.#db
+      .prepare(
+        "SELECT json_extract(resources,'$.phase') phase FROM queue_slots WHERE attempt_id=? AND worker_id=?",
+      )
+      .get(task.attemptId, this.#id);
+    return row?.phase ? JSON.parse(String(row.phase)) : undefined;
   }
 
   renew(task: Assignment, now: number): boolean {

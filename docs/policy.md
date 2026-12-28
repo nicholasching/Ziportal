@@ -90,6 +90,39 @@ Inspect the before/after comparison and proposed executable changes. A failed ex
 
 To opt into an application smoke test during [snapshot sync](storage.md), set the recipe's optional `smoke` field to a pinned automatic script suite ID such as `unit`. Ziportal runs the script on the prepared candidate before activation. A failed smoke test prevents activation. The probe receives no verification credit. Built-in fixtures, manual-only suites and unknown names are invalid smoke checks.
 
+## Preparation and time limits
+
+Starting with 0.1.16, an npm suite can opt into `preparation`, `timeouts` and `isolation` independently. Upgrade the coordinator and intended workers first. Existing recipes keep their previous behavior. Built-in fixtures and the suite selected for activation `smoke` reject all three fields. Use a separate, short smoke suite for sync.
+
+Suppose a native test needs a compiler, the Node 24 runtime and a local source file. The proposed suite below builds the add-on, tests it and removes generated state. The project already has those three npm scripts. This example uses the policy API to obtain the pins. For a JSON proposal, copy the exact digests from `ziportal rules inventory` on the coordinator.
+
+```ts
+const pins = policy.inventory(project.id);
+const nativeSuite: Suite = {
+  id: 'native',
+  script: 'test:native',
+  scriptDigest: pins['test:native'],
+  requires: ['native/addon.c'],
+  preparation: {
+    version: 1,
+    runtimes: ['node:24', 'npm'],
+    tools: ['cc'],
+    steps: [{ script: 'build:native', scriptDigest: pins['build:native'] }],
+    cleanup: [{ script: 'clean:native', scriptDigest: pins['clean:native'] }],
+  },
+  timeouts: { preparation: 1800, execution: 2400, overall: 5400 },
+};
+```
+
+Add the suite to the full recipe, including path rules for the source, build and test code. Test its selection with an example. Check the scripts and any downloaded or generated inputs yourself. Pinning the text of a command cannot validate everything it invokes. Use `requires` for mandatory files that must already exist in the captured source.
+
+- List `steps` and `cleanup` in execution order. Each entry accepts only `script` and `scriptDigest`. Review every command in **Test rules → Review recipe changes**, including **Prepare** and **Clean up**. For suites with these options the coordinator checks all pins when proposing, approving and trusting. A changed or missing command in a snapshot blocks the suite.
+- Set `arch`, `desktop`, `runtimes`, `tools` or `network` inside `preparation` as needed. These requirements apply to the whole job and combine with the recipe targets. Use the names actually reported by [eligible devices](queue.md#matching-preparation-requirements). Set `desktop: true` for a graphical test. A network requirement asks for connectivity. Omitting it leaves normal network access unchanged.
+- Use whole seconds from 1 through 86,400 for each [phase or overall deadline](runner.md#execution-phases). A timeout-only change needs no preparation section. Review the effect on [device limits](queue.md#device-time-limits).
+- To require [OS restrictions](runner.md#restricted-execution), add a complete `isolation` object to the suite. For example, `{"filesystem":"restricted","installation":"online","runtime":"offline"}` permits network access for dependency installation and restricts all script phases to offline execution. Select `installation: "offline"` for local inputs only, or `runtime: "loopback"` for local TCP. An offline installation conflicts with `preparation.network: true`.
+
+Inspect `ziportal plan` or **Preview plan** after activation. Opted-in checks report effective `timeouts`, any `preparation` or `isolation` settings and, when detected, `missingPrerequisites`. A capability warning can change as devices reconnect. Approval of changed pins, command order, requirements, budgets or restrictions retires the affected suite's passing baseline. A successful result must come from a worker reporting compatible capabilities.
+
 ## Verification levels
 
 On the coordinator, use the menu beside **Run checks** on **Overview** or **Activity**. Choose a level and **Preview plan**. The requested level is a minimum. Check the effective level, any rule that raised it and the selected suites for each target. Previewing captures a local snapshot without dispatching jobs. Choose **Run checks** to dispatch, or add `--run` to the matching CLI command.
@@ -189,7 +222,7 @@ The optional session hook resolves a canonical checkout first. An unbound direct
 
 ```sh
 npm run build:core
-node --test dist/test/policy.test.js
+node --test dist/test/policy.test.js dist/test/policy-environment.test.js
 ```
 
 The suite uses temporary checkouts and starts two real Node processes against one SQLite database. It covers restart, one automatic reservation, independent checks, rollback, script drift, isolation, scoped contexts, cumulative baselines, stale outcomes, fresh release evidence and visual confirmation. Platform identities in these tests are synthetic. No physical Windows execution or real chat delivery is implied. Path rules cannot discover every semantic dependency. Review policy examples and use mandatory broad verification for releases.

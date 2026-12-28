@@ -8,7 +8,7 @@ import type {
   Capabilities,
   Completion,
   Credentials,
-  Environment,
+  ExecutionPhase,
   Extension,
   Job,
   Lease,
@@ -24,6 +24,7 @@ import type {
   WorkerInfo,
 } from './types.js';
 import * as validate from './validation.js';
+import { missingRequirements } from './requirements.js';
 import { deny, ensure, identifier, identifiers, positive } from './validation.js';
 
 type Row = Record<string, SQLOutputValue>;
@@ -43,6 +44,7 @@ function job(row: Row): Job {
   if (row.attempt_id !== null) value.attemptId = String(row.attempt_id);
   if (row.worker_id !== null) value.workerId = String(row.worker_id);
   if (row.lease_until !== null) value.leaseUntil = Number(row.lease_until);
+  if (row.phase && row.status === 'running') value.phase = JSON.parse(String(row.phase));
   return value;
 }
 
@@ -69,12 +71,13 @@ function eligible(task: Job, workerId: string, report: Capabilities): boolean {
   if (target.runtimes?.some((r) => !report.runtimes?.includes(r))) return false;
   return (
     validate.isFixture(task.checkId) ||
-    !!report.trusted?.some(
-      (check) =>
-        check.projectId === task.projectId &&
-        check.checkId === task.checkId &&
-        check.policyVersion === task.policyVersion,
-    )
+    (!missingRequirements(task.requirements, report).length &&
+      !!report.trusted?.some(
+        (check) =>
+          check.projectId === task.projectId &&
+          check.checkId === task.checkId &&
+          check.policyVersion === task.policyVersion,
+      ))
   );
 }
 
@@ -149,6 +152,7 @@ export class Queue {
               resources,
               dedupeKey,
               !!normalized.clean,
+              ...(normalized.requirements ? [normalized.requirements] : []),
             ]),
           );
     return atomic(this.#db, () => {
@@ -513,7 +517,13 @@ export class Queue {
         if (!task && waits) onWaiting!(waits);
         return task;
       },
-      renew: async (data) => this.#advance(auth, validate.lease(data), 'renew'),
+      renew: async (data) =>
+        this.#advance(
+          auth,
+          validate.lease(data),
+          'renew',
+          data.phase === undefined ? undefined : validate.phase(data.phase),
+        ),
       interrupt: async (data) => this.#advance(auth, validate.lease(data), 'interrupt'),
       complete: async (data, outcome) => this.#finish(auth, validate.lease(data), validate.outcome(outcome)),
       request: async <T>(projectId: string, path: string, body?: unknown) => {
@@ -627,8 +637,7 @@ export class Queue {
       if (!selected) return null;
       const id = randomUUID();
       const until = now + this.#leaseMs;
-      const { platform, arch, toolchain, runtimes, desktop } = report;
-      const environment: Environment = { platform, arch, toolchain, runtimes, desktop };
+      const environment = validate.environment(report);
       this.#db
         .prepare(
           `
@@ -684,7 +693,7 @@ export class Queue {
     this.#db
       .prepare(
         `
-      UPDATE queue_jobs SET status=?,lease_until=NULL,updated_at=?,attempt_id=?,worker_id=? WHERE id=?
+      UPDATE queue_jobs SET status=?,lease_until=NULL,phase=NULL,updated_at=?,attempt_id=?,worker_id=? WHERE id=?
     `,
       )
       .run(
@@ -712,7 +721,7 @@ export class Queue {
     return task.snapshotId === lease.snapshotId ? task : null;
   }
 
-  #advance(auth: WorkerAuth, lease: Lease, action: 'renew' | 'interrupt'): boolean {
+  #advance(auth: WorkerAuth, lease: Lease, action: 'renew' | 'interrupt', phase?: ExecutionPhase): boolean {
     return atomic(this.#db, () => {
       const now = this.#now();
       const task = this.#current(auth, lease, now);
@@ -722,8 +731,8 @@ export class Queue {
       } else {
         const until = now + this.#leaseMs;
         this.#db
-          .prepare('UPDATE queue_jobs SET lease_until=?,updated_at=? WHERE id=?')
-          .run(until, now, task.id);
+          .prepare('UPDATE queue_jobs SET lease_until=?,updated_at=?,phase=? WHERE id=?')
+          .run(until, now, phase ? JSON.stringify(phase) : null, task.id);
         this.#db.prepare('UPDATE queue_attempts SET lease_until=? WHERE id=?').run(until, lease.attemptId);
         const presence = this.#presence.get(auth.workerId);
         if (presence) presence.lastSeen = now;
@@ -765,7 +774,7 @@ export class Queue {
         .prepare("UPDATE queue_attempts SET status='completed',ended_at=? WHERE id=?")
         .run(now, lease.attemptId);
       this.#db
-        .prepare('UPDATE queue_jobs SET status=?,lease_until=NULL,updated_at=? WHERE id=?')
+        .prepare('UPDATE queue_jobs SET status=?,lease_until=NULL,phase=NULL,updated_at=? WHERE id=?')
         .run(outcome.status, now, task.id);
       this.#event(task, outcome.status, now);
       return 'accepted';

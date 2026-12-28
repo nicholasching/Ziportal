@@ -126,8 +126,9 @@ export class Worker {
       : this.#budget.capacity((opts.sample ?? sampleHost)(), settings, now);
     const task = await this.#client.claim(
       {
-        ...hostEnvironment(),
+        ...(opts.environment?.() ?? hostEnvironment()),
         ...opts.capabilities,
+        maxSeconds: settings.maxSeconds ?? undefined,
         power,
         unavailable,
         ...this.#budget.advertise(budget, now),
@@ -166,6 +167,7 @@ export class Worker {
             this.#client.projectIds.includes(task.projectId) &&
             generation === this.#generation &&
             this.#now() < deadline,
+          opts.capabilities?.desktop,
         );
       }
     } catch (error) {
@@ -191,7 +193,7 @@ export class Worker {
         if (start >= deadline) return abort.abort();
         renewing = true;
         try {
-          const accepted = await this.#client.renew(task);
+          const accepted = await this.#client.renew({ ...task, phase: this.#budget.phase(task) });
           if (abort.signal.aborted || !this.#active.has(task.attemptId)) return;
           if (!accepted || !this.#budget.renew(task, start)) return abort.abort();
           deadline = start + task.leaseMs;

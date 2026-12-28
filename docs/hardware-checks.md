@@ -58,6 +58,16 @@ On Windows, link a new empty [snapshot folder](storage.md) outside Git. Use **Sy
 
 To check active-use protection, run `npm.cmd run dev` again while connected. In a second terminal run `ziportal -p Atlas --json sync`. It should ask you to close the running application. Stop Atlas with `q` and retry the sync. With the same publication and toolchain, `changedFiles`, `removedFiles` and `writtenBytes` should all be zero.
 
+## Check live Electron Vite across two devices
+
+Use a disposable project and synthetic data on a private connection. Never select an existing application profile for this test.
+
+1. Start with matching launch metadata and platform-native dependencies. Give the companion a different tracked renderer value. Follow [Share live source](preview-host.md#share-live-source). Confirm which file exclusions and network restrictions apply.
+2. Enable Sandbox-only remote control and start Sandbox from the coordinator. Check that the companion sees the coordinator’s renderer value and the native bridge works. Verify the source revision on both devices.
+3. Change a tracked renderer module that accepts hot updates. Confirm the edit appears without losing state. Change preload next. Check the automatic restart and verify the companion checkout still has its original value.
+4. Withdraw access. Check that the preview closes and removes disposable state. Retry with changed launch metadata and confirm that a new approval is needed.
+5. Compare each worker’s advertised isolation with its actual permissions through synthetic fixtures. Require isolation on an unsupported worker and check for a blocked launch or a pending check without an attempt.
+
 ## Extended hardware checklist
 
 Use a disposable source and separate application data on each device. Do not run power, network or shutdown tests while another task depends on the machine. Keep all results private.

@@ -147,7 +147,6 @@
   width: min(390px, 100vw - 44px);
   -webkit-app-region: no-drag;
   transform-origin: top right;
-  animation: float-in 0.24s cubic-bezier(0.2, 0.78, 0.24, 1);
 }
 .outcome .mini-card {
   box-shadow:
@@ -173,12 +172,6 @@
 }
 .mini-card.alert .copy strong {
   color: var(--bad);
-}
-@keyframes float-in {
-  from {
-    opacity: 0;
-    transform: translateY(-9px) scale(0.975);
-  }
 }
 .recent-heading {
   display: flex;

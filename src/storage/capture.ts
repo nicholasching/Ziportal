@@ -173,11 +173,13 @@ export function captureSource(
   options: CaptureOptions,
   put: (digest: string, bytes: Buffer) => void,
   pins: readonly SourcePin[] = [],
+  resetAttempt?: () => void,
 ): SnapshotManifest {
   validateSourcePins(pins);
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const before = scan(projectId, root, options, pins);
+      resetAttempt?.();
       const after = scan(projectId, root, options, pins, put);
       if (before.id === after.id) return { ...after, projectId, createdAt: Date.now() };
     } catch (error) {

@@ -4,6 +4,7 @@ import { deviceName } from '../device-name.js';
 import {
   Queue,
   Worker,
+  getWorkerSettings,
   hasActiveReservation,
   pair,
   remoteWorker,
@@ -15,8 +16,11 @@ import {
   type ServeOptions,
   type Target,
   type WorkerClient,
+  type WorkerInfo,
   type WorkerOptions,
 } from '../queue/index.js';
+import { executionSlot } from '../queue/device.js';
+import { requirements } from '../policy/execution.js';
 import { Policy, type Bindings, type PlanOptions, type Project } from '../policy/index.js';
 import { PreviewRegistry, SnapshotStore, type CaptureOptions, type SyncOptions } from '../storage/index.js';
 import { canonicalDir, keyOf, overlaps } from '../storage/files.js';
@@ -29,12 +33,14 @@ import { previewSettings } from '../preview/setup.js';
 import { background } from './background.js';
 import type { Plan } from '../policy/types.js';
 import { prepare, type ScriptRuntime, runApproved, scriptRuntime, smokeCandidate } from './runner.js';
+import { missingPrerequisites, reportPrerequisites, workerEnvironment } from './prerequisites.js';
 
 export interface Dispatch {
   origin?: Origin;
   mode?: DeliveryMode;
   capture?: CaptureOptions;
   inspected?: string;
+  workers?: WorkerInfo[];
 }
 
 export class Portal {
@@ -265,7 +271,7 @@ export class Portal {
     const origin = this.origin(options);
     const manifest = this.capture(p.id, options.capture);
     this.reconcile(p.id, 0);
-    return atomic(this.state.db, () => {
+    const dispatch = atomic(this.state.db, () => {
       const plan = this.policy.plan(p.id, manifest, config);
       if (options.inspected) {
         const inspected = this.policy.getPlan(p.id, options.inspected);
@@ -295,6 +301,7 @@ export class Portal {
             planId: plan.id,
             origin,
             resources: check.resources,
+            requirements: requirements(check),
             dedupeKey: check.dedupeKey,
           });
           jobs.push(job);
@@ -307,6 +314,15 @@ export class Portal {
       }
       return { plan, jobs };
     });
+    const { maxSeconds } = getWorkerSettings(this.state.db);
+    reportPrerequisites(
+      dispatch.plan,
+      options.workers ?? this.queue.workers(p.id),
+      this.state.hostId,
+      () => workerEnvironment(this.scriptRuntime(), !!process.versions.electron, maxSeconds),
+      maxSeconds,
+    );
+    return dispatch;
   }
 
   /** Limit the displayed history, never the evidence or deliveries being reconciled. */
@@ -593,6 +609,18 @@ export class Portal {
     }
     const suite = this.policy.policy(p.id).suites.find((s) => s.id === task.checkId);
     if (!suite || !p.trusted || p.version !== task.policyVersion) throw new Error('Recipe needs review.');
+    const slot = executionSlot(this.state.db, workerId, task);
+    const missing = () => {
+      const { maxSeconds } = getWorkerSettings(this.state.db);
+      if (!requirements(suite) && maxSeconds == null && !suite.platforms?.length) return [];
+      return missingPrerequisites(suite, workerEnvironment(runtime, slot?.desktop, maxSeconds));
+    };
+    const unavailable = missing();
+    if (unavailable.length)
+      return {
+        status: 'failed' as const,
+        summary: ('Missing prerequisites. ' + unavailable.join(', ')).slice(0, 2048),
+      };
     if (!p.authority) await this.bridge.fetchSnapshot(p.id, task.snapshotId, undefined, signal);
     signal.throwIfAborted();
     const checkAccess = () => {
@@ -614,7 +642,11 @@ export class Portal {
       await new Promise<void>((resolve) => setImmediate(resolve));
       checkAccess();
       return await runApproved(workspace, suite, signal, {
-        beforeRun: checkAccess,
+        beforeRun: () => {
+          checkAccess();
+          if (missing().length) throw new Error('Worker prerequisites changed.');
+        },
+        onPhase: slot?.onPhase,
         runtime,
         cacheDir: join(this.state.home, 'dependency-cache'),
         projectId: p.id,
@@ -627,8 +659,17 @@ export class Portal {
 
   worker(client: WorkerClient, options: Partial<WorkerOptions> = {}, offload = false) {
     const runtime = this.scriptRuntime();
+    let report: ReturnType<typeof workerEnvironment> | undefined;
+    let refreshAt = 0;
     return new Worker(client, {
       db: this.state.db,
+      environment: () => {
+        if (!report || performance.now() >= refreshAt) {
+          report = workerEnvironment(runtime, options.capabilities?.desktop);
+          refreshAt = performance.now() + 5000;
+        }
+        return report;
+      },
       trusted: () =>
         runtime.issue
           ? []
@@ -655,7 +696,6 @@ export class Portal {
             )
           : this.executeCheck(task, signal, client.workerId, runtime),
       ...options,
-      capabilities: { ...runtime.environment, ...options.capabilities },
     });
   }
 

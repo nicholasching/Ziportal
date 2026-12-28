@@ -1,4 +1,4 @@
-import { identifier, isFixture, submission } from '../queue/validation.js';
+import { identifier, identifiers, isFixture, seconds, submission, tools } from '../queue/validation.js';
 import { checkDigest, checkPath, sha256, validateSourcePins } from '../storage/manifest.js';
 import type { CatalogItem, Milestone, Project, Recipe, Suite, Target } from './types.js';
 
@@ -107,9 +107,79 @@ export function automaticAt(recipe: Recipe, suite: Suite, milestone: Milestone):
   );
 }
 
-function validateSuite(suite: Suite): void {
-  objectKeys(suite, ['id', 'script', 'scriptDigest', 'platforms', 'resources', 'requires', 'manualOnly']);
+function validateExecution(suite: Suite) {
+  const { preparation, timeouts, isolation } = suite;
+  if (preparation !== undefined) {
+    objectKeys(preparation, [
+      'version',
+      'steps',
+      'cleanup',
+      'arch',
+      'desktop',
+      'runtimes',
+      'tools',
+      'network',
+    ]);
+    assert(preparation.version === 1, 'Unsupported preparation version');
+    for (const steps of [preparation.steps, preparation.cleanup]) {
+      if (steps === undefined) continue;
+      array(steps);
+      for (const step of steps) {
+        objectKeys(step, ['script', 'scriptDigest']);
+        assert(
+          typeof step.script === 'string' && scriptName.test(step.script),
+          'Expected an npm script name',
+        );
+        checkDigest(step.scriptDigest);
+      }
+    }
+    if (preparation.arch !== undefined) identifier(preparation.arch, 'architecture');
+    if (preparation.runtimes !== undefined) identifiers(preparation.runtimes, 'runtimes');
+    if (preparation.tools !== undefined) tools(preparation.tools);
+    if (preparation.desktop !== undefined)
+      assert(typeof preparation.desktop === 'boolean', 'Invalid desktop requirement');
+    if (preparation.network !== undefined)
+      assert(typeof preparation.network === 'boolean', 'Invalid network requirement');
+  }
+  if (timeouts !== undefined) {
+    objectKeys(timeouts, ['installation', 'preparation', 'execution', 'cleanup', 'overall']);
+    for (const value of Object.values(timeouts)) seconds(value);
+  }
+  if (isolation !== undefined) {
+    objectKeys(isolation, ['filesystem', 'installation', 'runtime']);
+    assert(isolation.filesystem === 'restricted', 'Invalid filesystem restriction');
+    assert(
+      isolation.installation === 'offline' || isolation.installation === 'online',
+      'Invalid installation network',
+    );
+    assert(isolation.runtime === 'offline' || isolation.runtime === 'loopback', 'Invalid runtime network');
+    assert(
+      !preparation?.network || isolation.installation === 'online',
+      'A network requirement conflicts with offline installation',
+    );
+  }
+}
+
+export function validateSuite(suite: Suite, smoke?: string): void {
+  objectKeys(suite, [
+    'id',
+    'script',
+    'scriptDigest',
+    'platforms',
+    'resources',
+    'requires',
+    'manualOnly',
+    'preparation',
+    'timeouts',
+    'isolation',
+  ]);
   identifier(suite.id, 'suite id');
+  if (isFixture(suite.id) || suite.id === smoke) {
+    assert(
+      suite.preparation === undefined && suite.timeouts === undefined && suite.isolation === undefined,
+      'Fixtures and smoke checks do not support preparation, timeouts or isolation',
+    );
+  } else validateExecution(suite);
   if (isFixture(suite.id)) {
     assert(
       suite.script === undefined && suite.scriptDigest === undefined,
@@ -165,7 +235,7 @@ export function validateRecipe(recipe: Recipe): Recipe {
   const automatic = new Set<string>();
   const ids = new Set<string>();
   for (const suite of recipe.suites) {
-    validateSuite(suite);
+    validateSuite(suite, recipe.smoke);
     assert(!ids.has(suite.id), 'Duplicate suite');
     ids.add(suite.id);
     if (!suite.manualOnly) automatic.add(suite.id);

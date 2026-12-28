@@ -18,7 +18,11 @@ const seed = new Portal(home);
 const p = seed.add(source, 'Project Atlas');
 await exerciseHistory(seed, p.id);
 const longCheckout = join(root, 'another');
-cpSync(source, longCheckout, { recursive: true });
+// This project has no web entry and needs preview setup on this device.
+cpSync(source, longCheckout, {
+  recursive: true,
+  filter: (path) => path !== join(source, 'renderer', 'index.html'),
+});
 const longProject = seed.add(
   longCheckout,
   'Design system and cross-platform application for very long project names',
@@ -115,6 +119,15 @@ try {
   await panel.getByRole('button', { name: 'Start preview' }).waitFor();
   const activityHere = panel.locator('.test-status .device-activity');
   assert.equal(await activityHere.innerText(), 'Idle on this device');
+  assert.equal(
+    await activityHere.evaluate((item) => {
+      item.classList.add('blue');
+      const content = getComputedStyle(item, '::before').content;
+      item.classList.remove('blue');
+      return content;
+    }),
+    'none',
+  );
   for (const page of [manager, panel])
     assert.equal(await page.locator('header img, aside img, link[rel="icon"]').count(), 0);
   assert.ok(await manager.locator('.logo').evaluate((el) => parseFloat(getComputedStyle(el).fontSize) >= 24));
@@ -512,7 +525,16 @@ try {
   await capture(manager, 'remove-long-enlarged');
   await manager.keyboard.press('Escape');
   await panel.getByLabel('Active project').selectOption(longProject.id);
+  const setup = panel.getByRole('button', { name: 'Set up preview' });
+  await setup.waitFor();
+  assert.equal(await panel.locator('.preview-heading,.preview-hint').count(), 0);
+  assert.equal(await panel.getByRole('button', { name: 'Start preview' }).count(), 0);
   await capture(panel, 'panel-long');
+  await setup.click();
+  const review = manager.getByRole('dialog', { name: 'Preview setup' });
+  await review.waitFor();
+  await capture(manager, 'setup-from-tray-enlarged');
+  await review.getByRole('button', { name: 'Cancel' }).click();
   // Capture calls to the native tray while both automation windows are hidden.
   await application.evaluate(({ Tray }) => {
     const calls = (globalThis.queueCalls = {});
@@ -578,6 +600,9 @@ try {
     }
     const clear = await refreshQueue(0);
     if (process.platform === 'darwin') assert.equal(clear.title, '');
+    await manager.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await manager.getByRole('heading', { name: p.name }).waitFor();
+    await checkOutcomes([manager, panel], fixture, spare, env);
   } finally {
     fixture.close();
   }
@@ -590,4 +615,69 @@ try {
 } finally {
   if (application) await application.close().catch(() => {});
   rmSync(root, { recursive: true, force: true, maxRetries: 4 });
+}
+
+async function checkOutcomes(pages, fixture, worker, env) {
+  const both = (fn) => Promise.all(pages.map(fn));
+  const cleared = () => both((page) => page.locator('.outcome').waitFor({ state: 'detached' }));
+  const dismiss = async () => {
+    await both((page) => page.locator('.outcome .dismiss').click());
+    await cleared();
+  };
+  const complete = async (status) => {
+    fixture.queue.submit({
+      projectId: p.id,
+      checkId: 'fixture.pass',
+      snapshotId: 'notification',
+      target: { platform: env.platform, workerId: worker.workerId },
+    });
+    const lease = await worker.claim(env);
+    assert.ok(lease);
+    await worker.complete(lease, { status, summary: 'Notification check' });
+    await both(async (page) => {
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await page
+        .locator('.outcome')
+        .getByText('Check ' + status)
+        .waitFor();
+    });
+  };
+  await cleared();
+  await both(async (page) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.evaluate(() => {
+      const seen = [];
+      const observer = new MutationObserver(() => {
+        const card = document.querySelector('.outcome[inert]');
+        if (!card) return;
+        const end = (node) => node.getAnimations()[0]?.effect.getKeyframes().at(-1);
+        seen.push([end(card)?.opacity, end(card.parentElement)?.height === '0px']);
+      });
+      observer.observe(document.querySelector('.outcome-slot'), {
+        subtree: true,
+        attributeFilter: ['inert'],
+      });
+      window.finishOutcomes = () => {
+        observer.disconnect();
+        return seen;
+      };
+    });
+  });
+  await complete('passed');
+  await complete('failed'); // Replace the previous notification.
+  await dismiss();
+  await complete('passed');
+  await cleared(); // Timeout.
+  await both((page) => page.emulateMedia({ reducedMotion: 'reduce' }));
+  await complete('failed');
+  await dismiss();
+  await both(async (page) => {
+    const events = await page.evaluate(() => window.finishOutcomes());
+    const tray = page === pages[1];
+    assert.deepEqual(events, [
+      ['0', false],
+      ['0', tray],
+      ['0', tray],
+    ]);
+  });
 }

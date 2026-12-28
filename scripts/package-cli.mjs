@@ -66,12 +66,13 @@ try {
     bin,
     dependencies,
     type,
-    files: ['dist/src'],
+    files: ['dist/src', 'scripts/native-preview.cjs'],
     bundleDependencies: Object.keys(dependencies),
     os: [os],
     cpu: [cpu],
   };
   writeFileSync(join(staging, 'package.json'), JSON.stringify(manifest, null, 2));
+  cpSync(join(root, 'scripts/native-preview.cjs'), join(staging, 'scripts/native-preview.cjs'));
   const dist = join(root, 'dist', 'src');
   cpSync(dist, join(staging, 'dist/src'), {
     recursive: true,

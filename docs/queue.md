@@ -16,7 +16,7 @@ One coordinator owns the SQLite queue. A companion pulls work over an outbound c
 
 Open the menu bar or system tray pop-up and look under **Automated tests**. **Idle** means this device is running zero checks across all projects. **1 check running** means a local worker has taken a check. The pending count is separate. An idle device can still have queued work or show activity on another device in the selected project.
 
-The desktop counts pending checks across all enrolled projects after matching project grants, device ID, operating system, architecture, desktop requirements, toolchain, runtimes and local trust. Running and completed checks leave the count. An **Any device** check can appear on multiple eligible machines until one takes it. The Activity link in the pop-up shows project-wide work, including checks on other devices.
+The desktop counts pending checks across all enrolled projects after matching project grants, device ID, operating system, [worker prerequisites](#matching-preparation-requirements), [time limits](#device-time-limits) and local trust. Running and completed checks leave the count. An **Any device** check can appear on multiple eligible machines until one takes it. The Activity link in the pop-up shows project-wide work, including checks on other devices.
 
 On macOS the count sits beside the menu bar icon. Windows shows a blue count, capped at **99+**. Both restore the normal icon when the count is zero. When no checks are running locally and work is held, the Mac adds a reason such as **RAM**, and the Windows badge turns amber. Hover for the exact count and leading cause. Open quick controls for grouped reasons. **Automated tests** also shows this information in Overview and Settings.
 
@@ -69,6 +69,30 @@ Run `ziportal settings` to check the CLI's selected toolchain. The desktop compa
 The desktop probes external Node and npm installations. It checks absolute PATH entries and common installation locations, including nvm, Homebrew, Volta and Windows Program Files. It skips checkout, snapshot store, private application and project `node_modules/.bin` paths. With multiple installations, set `ZIPORTAL_NODE` in the companion's launch environment to the absolute path of a trusted `node` or `node.exe` executable installed with npm 7 or newer. The CLI defaults to its own Node installation. An explicit invalid override disables project script execution. Restart the companion after changing the setting or upgrading the installation.
 
 Without usable tools, unrelated fixtures still work and approved scripts remain pending. Dependency-free snapshot preparation can continue. Dependency installation requires both tools. Each worker pins the selected installation for its lifetime. The dependency cache and snapshot preparation keys include that installation's fingerprint. The queue records platform and version information without local executable paths.
+
+## Matching preparation requirements
+
+For [suites with preparation, timeouts or isolation](policy.md#preparation-and-time-limits), use 0.1.16 or later on all participating devices. The queue requires a worker reporting `executionVersion: 1`. It matches the suite's requirements together with the requested target, resource availability and local trust. The worker reads commands from the approved revision and rechecks prerequisites before execution.
+
+Inspect `ziportal devices` on the coordinator for each worker's latest report. `ziportal settings` describes the local CLI environment. A desktop worker can have different tools and a graphical session.
+
+| Requirement | How to read the report |
+| --- | --- |
+| `arch`, `desktop` | Match the architecture and require a desktop when the job needs a graphical session. |
+| `runtimes` | Require every listed value. Workers report Node and npm names, major and exact versions, and the selected Node ABI as `node-abi:NUMBER`. |
+| `tools` | The worker looks for known executable names such as `cc`, `c++`, `make`, `cmake`, `python3` and `msbuild` on its filtered search path. Names alone do not establish a compiler version or working SDK. Unknown tools remain unsatisfied. |
+| `network` | A non-loopback interface suggests connectivity. The probe never contacts a registry or project service. A required network is separate from permission to use it. |
+| `isolation` | The worker reports whether its local backend passed the [restriction probe](runner.md#restricted-execution). |
+
+Use **Preview plan** or `ziportal plan` to look for `missingPrerequisites`. These hints reflect recent worker reports and can change after a reconnect or permission review. A queued job can wait for a capable worker. The plan's `dispatch` flag alone cannot prove a worker is ready or a check has passed.
+
+## Device time limits
+
+Open **Settings** on the device. Under **Capacity** or **Testing limits**, set **Maximum check budget (seconds)**. Leave the field blank for automatic behavior. The CLI equivalent for a one-hour ceiling is `ziportal settings --max-seconds 3600`. Run `ziportal settings --max-seconds auto` to clear it. Numeric limits are whole seconds from 1 through 86,400.
+
+The device compares this ceiling with the suite's requested overall budget when present. Otherwise it compares the largest installation, execution or configured preparation and cleanup phase budget. A check with a 2,700-second execution phase and no overall deadline cannot run on a device capped at 1,800 seconds. Another eligible worker can take it. Ordinary npm checks request 900 seconds by default. Fixtures remain available. Review the [phase budgets](runner.md#execution-phases) before extending them.
+
+During a run, **Activity** and `ziportal inspect JOB_ID` can show the phase reported at the latest lease renewal. Short phases can finish between renewals. A lease renewal keeps the attempt active without extending its time budget. `ziportal result JOB_ID --wait 30` waits up to 30 seconds for an answer and leaves the job deadline unchanged. Inspect the accepted result and the exact plan's gate to confirm success.
 
 ## Device limits
 

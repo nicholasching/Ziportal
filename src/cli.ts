@@ -13,6 +13,7 @@ import {
   Presence,
   untilStopped,
 } from './app/companion.js';
+import { workerEnvironment } from './app/prerequisites.js';
 import { configurePreview, previewSetup } from './preview/setup.js';
 import { adapters } from './preview/options.js';
 import { PreviewRouting } from './app/preview-routing.js';
@@ -31,7 +32,7 @@ import {
 
 const program = new Command()
   .name('ziportal')
-  .version('0.1.15')
+  .version('0.1.16')
   .description('Coordinate local and paired devices, trusted checks, previews and offline snapshots.')
   .option('-p, --project <id-or-name>', 'enrolled project, inferred from the current checkout')
   .option('--home <path>', 'private application data directory')
@@ -221,7 +222,7 @@ dispatch(program.command('plan').description('Inspect selection reasons, or rese
   .option('--lineage <name>')
   .option('--extra <checks...>')
   .option('--run', 'reserve and dispatch')
-  .action((o) => {
+  .action(async (o) => {
     const specific = o.target || o.device || o.arch || o.desktop || o.toolchain;
     print(
       portal.plan(
@@ -233,7 +234,7 @@ dispatch(program.command('plan').description('Inspect selection reasons, or rese
           extra: o.extra,
           targets: specific ? [target(o)] : undefined,
         },
-        dispatchOptions(o),
+        { ...dispatchOptions(o), workers: await liveWorkers(portal, current().id) },
       ),
     );
   });
@@ -494,6 +495,7 @@ program
   .option('--cpu <units|auto>')
   .option('--memory <MiB|auto>')
   .option('--battery <percent|off>')
+  .option('--max-seconds <seconds|auto>', 'device limit for a requested phase or overall budget')
   .action(async (o) => {
     const settings: Partial<WorkerSettings> = {};
     if (o.tests) {
@@ -502,11 +504,14 @@ program
     }
     if (o.cpu) settings.cpu = o.cpu === 'auto' ? null : Number(o.cpu);
     if (o.memory) settings.memoryMb = o.memory === 'auto' ? null : Number(o.memory);
+    if (o.maxSeconds) settings.maxSeconds = o.maxSeconds === 'auto' ? null : Number(o.maxSeconds);
     if (o.battery) settings.batteryCutoff = o.battery === 'off' ? null : Number(o.battery);
     const values = Object.keys(settings).length
       ? setWorkerSettings(portal.state.db, settings)
       : getWorkerSettings(portal.state.db);
-    const { environment, issue } = portal.scriptRuntime();
+    const runtime = portal.scriptRuntime();
+    const { issue } = runtime;
+    const environment = workerEnvironment(runtime, false, values.maxSeconds);
     print({
       settings: values,
       capacity: autoCapacity(sampleHost(), values),

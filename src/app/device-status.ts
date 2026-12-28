@@ -13,6 +13,7 @@ import { peekGitStatus, sanitizeGitStatus, type GitStatus } from './git-status.j
 export interface LivePreview {
   sessionId: string;
   profile: PreviewProfile;
+  revision?: string;
 }
 
 export interface Workspace {
@@ -29,6 +30,7 @@ export interface DeviceStatus {
   workspace?: Workspace;
   active: LivePreview[];
   native?: NativeReport;
+  otherNative?: NativeReport[];
   accepts: boolean;
 }
 
@@ -46,6 +48,7 @@ export function visibleDevices(devices: WorkerInfo[], now = Date.now()) {
 
 /** Live, per-project reports. Never treat a past request receipt as proof that a window still exists. */
 export class DeviceDirectory {
+  readonly revisions = new Map<string, string>();
   private peers = new Map<string, { at: number; info: DeviceStatus }>();
   constructor(
     private portal: Portal,
@@ -101,25 +104,32 @@ export class DeviceDirectory {
     report.workspace = this.localWorkspace(p).workspace;
     report.accepts = !p.authority && p.trusted && this.portal.state.get('remote-preview.' + p.id) === true;
     if (!p.authority && report.accepts) {
-      const enabled = previewSettings(this.portal, p.id).find(
-        (s) => s.approval && this.portal.selectedSession(p.id, s.sessionId)?.primary,
-      );
-      if (enabled) {
+      for (const enabled of previewSettings(this.portal, p.id)) {
+        const session = this.portal.selectedSession(p.id, enabled.sessionId);
+        if (!enabled.approval || !session || (!session.primary && !session.live)) continue;
         const setup = previewSetup(this.portal, p.id, enabled.sessionId);
-        if (setup.active !== 'web')
-          report.native = {
-            sessionId: enabled.sessionId,
-            adapter: setup.active,
-            ready: setup.ready,
-            incoming: setup.incoming,
-          };
+        if (setup.active === 'web') continue;
+        const item: NativeReport = {
+          sessionId: enabled.sessionId,
+          adapter: setup.active,
+          ready: setup.ready,
+          incoming: setup.incoming,
+          ...(setup.live && { live: true }),
+          ...(setup.sandboxOnly && { localDefault: true }),
+        };
+        if (session.primary) report.native = item;
+        else (report.otherNative ??= []).push(item);
       }
     }
     if (!p.authority || scope === 'local') {
       report.active = this.portal.previews
         .active(p.id)
         .filter((i) => i.state === 'running')
-        .map(({ sessionId, profile }) => ({ sessionId, profile }));
+        .map(({ id, sessionId, profile }) => ({
+          sessionId,
+          profile,
+          ...(this.revisions.has(id) && { revision: this.revisions.get(id) }),
+        }));
     }
     return report;
   }
@@ -147,22 +157,38 @@ export class DeviceDirectory {
       };
       info.accepts = input.accepts === true;
       const ids = new Set(this.portal.bridge.sessions(project).map((s) => s.id));
-      const native = input.native;
-      if (
-        native &&
-        ids.has(native.sessionId) &&
-        (native.adapter === 'electron' || native.adapter === 'electron-vite')
-      )
-        info.native = {
+      const parseNative = (native?: NativeReport): NativeReport | undefined => {
+        if (
+          !native ||
+          !ids.has(native.sessionId) ||
+          (native.adapter !== 'electron' && native.adapter !== 'electron-vite')
+        )
+          return;
+        return {
           sessionId: native.sessionId,
           adapter: native.adapter,
           ready: native.ready === true,
           incoming: native.incoming === true,
+          ...(native.live === true && { live: true }),
+          ...(native.localDefault === true && { localDefault: true }),
         };
+      };
+      if (input.native) info.native = parseNative(input.native);
+      if (Array.isArray(input.otherNative)) {
+        for (const value of input.otherNative.slice(0, 32)) {
+          const item = parseNative(value);
+          if (item?.live) (info.otherNative ??= []).push(item);
+        }
+      }
       if (Array.isArray(input.active)) {
         for (const i of input.active.slice(0, 128)) {
           if (ids.has(i?.sessionId) && (i.profile === 'default' || i.profile === 'sandbox'))
-            info.active.push({ sessionId: i.sessionId, profile: i.profile });
+            info.active.push({
+              sessionId: i.sessionId,
+              profile: i.profile,
+              ...(typeof i.revision === 'string' &&
+                /^[a-f0-9]{64}$/.test(i.revision) && { revision: i.revision }),
+            });
         }
       }
     }

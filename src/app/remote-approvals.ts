@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { suiteScripts } from '../policy/execution.js';
 import type { Project, Proposal, Recipe } from '../policy/index.js';
 import { scriptDigest, validateRecipe } from '../policy/recipe.js';
 import { compare } from '../policy/rules.js';
@@ -163,11 +164,11 @@ export class ApprovalService {
       throw new ProtocolError('Review this proposal again before approval.', 409);
     const commands = checkoutCommands(project.checkout, proposal.recipe);
     if (
-      proposal.recipe.suites.some(
-        (s) =>
-          s.script &&
-          (!Object.hasOwn(commands, s.script) || scriptDigest(commands[s.script]) !== s.scriptDigest),
-      )
+      proposal.recipe.suites
+        .flatMap(suiteScripts)
+        .some(
+          (s) => !Object.hasOwn(commands, s.script) || scriptDigest(commands[s.script]) !== s.scriptDigest,
+        )
     )
       throw new ProtocolError(
         'A proposed command changed or is unavailable. Check the coordinator checkout.',

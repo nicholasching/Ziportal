@@ -33,6 +33,7 @@ export function publicSession(session: PreviewSession): PreviewSession {
     name: label(name),
     configuration: label(configuration),
     ...(typeof session.primary === 'boolean' && { primary: session.primary }),
+    ...(session.live === true && { live: true }),
     ...(typeof session.web === 'boolean' && { web: session.web }),
   };
 }

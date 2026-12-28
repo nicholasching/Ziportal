@@ -64,7 +64,8 @@ export function initialize(db: DatabaseSync): void {
       max_attempts INTEGER NOT NULL,
       attempt_id TEXT,
       worker_id TEXT REFERENCES queue_devices(id),
-      lease_until INTEGER
+      lease_until INTEGER,
+      phase TEXT
     ) STRICT;
     CREATE INDEX IF NOT EXISTS queue_projects ON queue_jobs(project_id, status);
     CREATE INDEX IF NOT EXISTS queue_history_by_project ON queue_jobs(project_id);
@@ -97,4 +98,11 @@ export function initialize(db: DatabaseSync): void {
     ) STRICT;
     CREATE INDEX IF NOT EXISTS queue_event_projects ON queue_events(project_id);
   `);
+  // Existing homes may be opened by the desktop and a CLI process at the same time.
+  const needsPhase = () =>
+    !db.prepare("SELECT 1 FROM pragma_table_info('queue_jobs') WHERE name='phase'").get();
+  if (needsPhase())
+    atomic(db, () => {
+      if (needsPhase()) db.exec('ALTER TABLE queue_jobs ADD COLUMN phase TEXT');
+    });
 }

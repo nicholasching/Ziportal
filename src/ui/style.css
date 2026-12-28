@@ -614,16 +614,6 @@ input[type='checkbox'] {
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
-.device-activity.blue::before {
-  content: '';
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  vertical-align: 1px;
-  margin-right: 5px;
-  background: currentColor;
-}
 .compact .device-queue.blue {
   color: var(--muted);
 }
@@ -969,11 +959,12 @@ button.link-row:hover:not(:disabled) {
   width: 38px;
 }
 .compact {
+  --panel-gap: 10px;
   background: var(--surface);
   padding: 14px 18px 9px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--panel-gap);
 }
 .compact > * {
   flex-shrink: 0;
@@ -1626,6 +1617,16 @@ html:has(.compact) {
   gap: 6px;
   font-size: 12px;
 }
+.review-command {
+  display: contents;
+}
+.execution-summary {
+  grid-column: 1/-1;
+  display: grid;
+  gap: 4px;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
 .review-script strong,
 .review-script small {
   overflow-wrap: anywhere;
@@ -1661,11 +1662,14 @@ html:has(.compact) {
   height: 17px;
   margin-right: 1px;
 }
+.compact .outcome-slot {
+  overflow: clip;
+  margin-top: calc(-1 * var(--panel-gap));
+}
 .compact .outcome {
   width: 100%;
   position: static;
-  transform: none;
-  animation: open-dialog 0.22s ease-out;
+  padding-top: var(--panel-gap);
 }
 .compact .outcome .mini-card {
   background: var(--wash);
@@ -1689,9 +1693,9 @@ html:has(.compact) {
   min-height: 30px;
   font-size: 12px;
 }
-.preview .preview-hint {
-  margin: 0;
-  line-height: 1.5;
+.preview-form .decision {
+  display: grid;
+  gap: 4px;
 }
 .preview-form .launch-files {
   overflow-wrap: anywhere;

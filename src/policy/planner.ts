@@ -1,5 +1,6 @@
 import { identifier } from '../queue/validation.js';
 import { sha256 } from '../storage/manifest.js';
+import { limits } from './execution.js';
 import { pinnedBytes } from './inventory.js';
 import {
   assert,
@@ -78,11 +79,23 @@ export function visualSignature(recipe: Recipe): string {
 
 /** Only evidence affected by a recipe change loses compatibility. Gaps are independent of policy version. */
 export function signature(recipe: Recipe, suite: Suite): string {
-  const resources = suite.resources;
+  const { resources, preparation, isolation } = suite;
   const definition = {
     id: suite.id,
     script: suite.script,
     scriptDigest: suite.scriptDigest,
+    preparation: preparation && {
+      version: preparation.version,
+      steps: preparation.steps?.map(({ script, scriptDigest }) => [script, scriptDigest]) ?? [],
+      cleanup: preparation.cleanup?.map(({ script, scriptDigest }) => [script, scriptDigest]) ?? [],
+      arch: preparation.arch,
+      desktop: preparation.desktop || undefined,
+      runtimes: sorted(preparation.runtimes ?? []),
+      tools: sorted(preparation.tools ?? []),
+      network: preparation.network || undefined,
+    },
+    timeouts: suite.timeouts && limits(suite),
+    isolation: isolation && [isolation.filesystem, isolation.installation, isolation.runtime],
     platforms: suite.platforms && !suite.platforms.includes('any') ? sorted(suite.platforms) : undefined,
     resources: resources && {
       cpu: resources.cpu,
@@ -322,6 +335,9 @@ export function decide(
         reviewIds: optionalFallback ? gaps.map((g) => g.id) : [],
       };
       if (suite.resources) check.resources = suite.resources;
+      if (suite.preparation) check.preparation = suite.preparation;
+      if (suite.isolation) check.isolation = suite.isolation;
+      if (suite.preparation || suite.timeouts || suite.isolation) check.timeouts = limits(suite);
       if (baseline) check.baseline = baseline.id;
       if (milestone === 'routine')
         check.dedupeKey = sha256(

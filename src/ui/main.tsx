@@ -43,7 +43,7 @@ import {
 import type { Action, Invite, Page, Reply, ViewState } from '../desktop/contract.js';
 import { defaultDeviceName, deviceName, deviceNameLimit } from '../device-name.js';
 import type { PreviewProfile } from '../storage/types.js';
-import { MiniCard, newOutcome, actionUpdate, type Update } from './cards.js';
+import { Outcome, newOutcome, actionUpdate, type Update } from './cards.js';
 import { Branch, Steps, Mosaic } from './glyphs.js';
 import { Checks, ActivityPage } from './tracking.js';
 import { ScriptReview } from './script-review.js';
@@ -226,7 +226,12 @@ function Welcome({ run }: { run: Run }) {
   );
 }
 
-function Preview({ s, run }: Screen) {
+interface PreviewRequest {
+  openSetup?: boolean;
+  onSetupHandled?: () => void;
+}
+
+function Preview({ s, run, ...request }: Screen & PreviewRequest) {
   const p = s.project!;
   const inaccessible = !p.authority && (!s.projectPaired || s.denied);
   if (inaccessible || !s.shared)
@@ -234,7 +239,7 @@ function Preview({ s, run }: Screen) {
       <section className="preview card">
         <div className="row wide">
           <div className="grow">
-            <strong>Live preview</strong>
+            {!compact && <strong>Live preview</strong>}
             <small>
               {inaccessible ? 'Pair again to open previews.' : 'This pairing includes fixture checks only.'}
             </small>
@@ -281,23 +286,26 @@ function Preview({ s, run }: Screen) {
           </button>
         </section>
       )}
-      <PreviewControls s={s} run={run} />
+      <PreviewControls s={s} run={run} {...request} />
     </>
   );
 }
 
-function PreviewControls({ s, run }: Screen) {
+function PreviewControls({ s, run, ...request }: Screen & PreviewRequest) {
   const p = s.project!;
   const remote = s.devices.filter((w) => s.previewDevices.includes(w.id));
   const source = s.sessions.find((a) => a.id === s.selected);
   return (
     <section className="preview card">
-      <PreviewHeading
-        key={JSON.stringify([p.id, s.selected, s.selectedDevice])}
-        s={s}
-        run={run}
-        compact={compact}
-      />
+      {!compact && (
+        <PreviewHeading
+          key={JSON.stringify([p.id, s.selected, s.selectedDevice])}
+          s={s}
+          run={run}
+          compact={compact}
+          {...request}
+        />
+      )}
       <div className="preview-grid">
         <Field label="Source session">
           <div className="picker">
@@ -353,7 +361,12 @@ function PreviewControls({ s, run }: Screen) {
           </Dropdown>
         </Field>
       )}
-      <PreviewButton key={JSON.stringify([p.id, s.selectedDevice, s.selected, s.profile])} s={s} run={run} />
+      <PreviewButton
+        key={JSON.stringify([p.id, s.selectedDevice, s.selected, s.profile])}
+        s={s}
+        run={run}
+        compact={compact}
+      />
     </section>
   );
 }
@@ -598,7 +611,7 @@ function Panel({ s, run, children }: Screen & { children?: ReactNode }) {
   );
 }
 
-function Overview({ s, run }: Screen) {
+function Overview({ s, run, ...request }: Screen & PreviewRequest) {
   const p = s.project;
   if (!p) return <Welcome run={run} />;
   const plan = s.lastPlan;
@@ -615,7 +628,7 @@ function Overview({ s, run }: Screen) {
         </div>
         {p.authority && <Verification key={p.id} s={s} run={run} />}
       </div>
-      <Preview s={s} run={run} />
+      <Preview s={s} run={run} {...request} />
       <div className="columns lower">
         <section className="card">
           <Testing s={s} run={run} />
@@ -1574,7 +1587,12 @@ function Settings({ s, run }: Screen) {
     const number = (name: string) => (data.get(name) ? Number(data.get(name)) : null);
     void run({
       kind: 'configure',
-      settings: { cpu: number('cpu'), memoryMb: number('memory'), batteryCutoff: number('battery') },
+      settings: {
+        cpu: number('cpu'),
+        memoryMb: number('memory'),
+        batteryCutoff: number('battery'),
+        maxSeconds: number('maxSeconds'),
+      },
     });
   };
   return (
@@ -1671,6 +1689,16 @@ function Settings({ s, run }: Screen) {
               min={64}
               placeholder="Auto"
               defaultValue={s.settings.memoryMb ?? ''}
+            />
+          </Field>
+          <Field label="Maximum phase or overall budget (seconds)">
+            <input
+              name="maxSeconds"
+              type="number"
+              min={1}
+              max={86400}
+              placeholder="Auto"
+              defaultValue={s.settings.maxSeconds ?? ''}
             />
           </Field>
           <Field label="Battery cutoff when unplugged (%)">
@@ -1786,6 +1814,8 @@ function App() {
   useKeyboardNavigation();
   const [view, setView] = useState<ViewState>();
   const [page, setPage] = useState<Page>('overview');
+  const pendingSetup = useRef(false);
+  const [openSetup, setOpenSetup] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState<Update>();
   const last = useRef<ViewState | undefined>(undefined);
@@ -1810,6 +1840,13 @@ function App() {
         (redundant ? undefined : actionUpdate(action, reply)) ?? newOutcome(last.current, reply.state);
       last.current = reply.state;
       setView(reply.state);
+      // The hidden manager may still have the tray's previous project or session.
+      if (pendingSetup.current) {
+        pendingSetup.current = false;
+        setOpenSetup(
+          !!reply.state.previewSetup && !!reply.state.project?.trusted && !reply.state.selectedDevice,
+        );
+      }
       if (changed || redundant) {
         setError('');
         setNotice(undefined);
@@ -1856,7 +1893,8 @@ function App() {
       if (!document.hidden) refresh();
     }, 1800);
     const unlisten = api.listen((next) => {
-      setPage(next);
+      pendingSetup.current = next === 'preview-setup';
+      setPage(next === 'preview-setup' ? 'overview' : next);
       refresh();
     });
     const escape = (e: KeyboardEvent) => {
@@ -1893,23 +1931,15 @@ function App() {
     rules: Rules,
     settings: Settings,
   }[page];
-  const feedback = (error || notice) && (
-    <div className="outcome" role={error ? 'alert' : 'status'}>
-      {error ? (
-        <MiniCard
-          alert
-          title="Action unavailable"
-          detail={error}
-          symbol={<Steps status="failed" label="Failed" />}
-          dismiss={() => {
-            setError('');
-            setNotice(undefined);
-          }}
-        />
-      ) : (
-        notice && <MiniCard {...notice} dismiss={() => setNotice(undefined)} />
-      )}
-    </div>
+  const feedback = (
+    <Outcome
+      value={error || notice}
+      compact={compact}
+      dismiss={() => {
+        setError('');
+        setNotice(undefined);
+      }}
+    />
   );
   return (
     <>
@@ -1967,7 +1997,7 @@ function App() {
                   {s.error}
                 </div>
               )}
-              <Body s={s} run={run} />
+              <Body s={s} run={run} openSetup={openSetup} onSetupHandled={() => setOpenSetup(false)} />
             </div>
           </main>
         </div>

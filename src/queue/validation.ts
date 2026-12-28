@@ -1,9 +1,12 @@
 import type {
   Assignment,
   Capabilities,
+  Environment,
+  ExecutionPhase,
   Lease,
   Outcome,
   QueueWait,
+  Requirements,
   Resources,
   Snooze,
   Submission,
@@ -45,6 +48,53 @@ export function identifiers(values: unknown, field: string, limit = 256): string
 export function positive(n: unknown, field: string, min = 1): number {
   ensure(Number.isSafeInteger(n) && (n as number) >= min, `Invalid ${field}`);
   return n as number;
+}
+
+export function seconds(value: unknown): number {
+  const limit = positive(value, 'time limit');
+  ensure(limit <= 86_400, 'Time limits cannot exceed 86400 seconds');
+  return limit;
+}
+
+export function tools(value: unknown) {
+  ensure(Array.isArray(value) && value.length <= 256, 'Invalid tools');
+  for (const name of value) {
+    ensure(typeof name === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,127}$/.test(name), 'Invalid tool name');
+  }
+  return [...new Set<string>(value)].sort();
+}
+
+function features(value: Requirements | Environment) {
+  ensure(value.network === undefined || typeof value.network === 'boolean', 'Invalid network capability');
+  ensure(
+    value.isolation === undefined || typeof value.isolation === 'boolean',
+    'Invalid isolation capability',
+  );
+  return {
+    ...(value.network !== undefined && { network: value.network }),
+    ...(value.isolation !== undefined && { isolation: value.isolation }),
+    ...(value.tools !== undefined && { tools: tools(value.tools) }),
+  };
+}
+
+function requirements(value: Requirements): Requirements {
+  object(value);
+  ensure(value.desktop === undefined || typeof value.desktop === 'boolean', 'Invalid desktop requirement');
+  return {
+    ...features(value),
+    ...(value.desktop !== undefined && { desktop: value.desktop }),
+    ...(value.arch !== undefined && { arch: identifier(value.arch, 'architecture') }),
+    ...(value.runtimes !== undefined && { runtimes: identifiers(value.runtimes, 'runtimes') }),
+    seconds: seconds(value.seconds),
+  };
+}
+
+export function phase(value: ExecutionPhase): ExecutionPhase {
+  object(value);
+  ensure(['installation', 'preparation', 'execution', 'cleanup'].includes(value.name), 'Invalid phase');
+  const limitMs = positive(value.limitMs, 'phase limit');
+  ensure(limitMs <= 86_400_000, 'Invalid phase limit');
+  return { name: value.name, startedAt: positive(value.startedAt, 'phase start', 0), limitMs };
 }
 
 export function object(value: unknown): Record<string, unknown> {
@@ -134,6 +184,7 @@ export function submission(input: Submission): Submission & { resources: Resourc
   object(input);
   ensure(input.clean === undefined || typeof input.clean === 'boolean', 'Invalid clean run flag');
   const checkId = identifier(input.checkId, 'check');
+  ensure(!isFixture(checkId) || input.requirements === undefined, 'Unexpected fixture prerequisites');
   const policyVersion =
     input.policyVersion === undefined ? undefined : positive(input.policyVersion, 'policy version');
   ensure(isFixture(checkId) || policyVersion !== undefined, 'Custom checks require a policy version');
@@ -165,13 +216,29 @@ export function submission(input: Submission): Submission & { resources: Resourc
     dedupeKey: input.dedupeKey,
     clean: input.clean,
     resources: resources(input.resources, checkId),
+    ...(input.requirements !== undefined && { requirements: requirements(input.requirements) }),
+  };
+}
+
+export function environment(input: Environment): Environment {
+  object(input);
+  const t = target(input);
+  ensure(t.platform !== 'any', 'Missing worker platform');
+  ensure(input.executionVersion === undefined || input.executionVersion === 1, 'Invalid execution version');
+  return {
+    platform: t.platform,
+    arch: identifier(t.arch, 'architecture'),
+    desktop: t.desktop,
+    toolchain: t.toolchain,
+    runtimes: t.runtimes,
+    ...features(input),
+    ...(input.executionVersion !== undefined && { executionVersion: input.executionVersion }),
+    ...(input.maxSeconds !== undefined && { maxSeconds: seconds(input.maxSeconds) }),
   };
 }
 
 export function capabilities(input: Capabilities): Capabilities {
-  object(input);
-  const t = target(input);
-  ensure(t.platform !== 'any', 'Missing worker platform');
+  const observed = environment(input);
   object(input.capacity);
   if (input.power !== undefined) {
     object(input.power);
@@ -185,11 +252,7 @@ export function capabilities(input: Capabilities): Capabilities {
   }
   ensure(input.trusted === undefined || (Array.isArray(input.trusted) && input.trusted.length <= 2048));
   return {
-    platform: t.platform,
-    arch: identifier(t.arch, 'architecture'),
-    desktop: t.desktop,
-    toolchain: t.toolchain,
-    runtimes: t.runtimes,
+    ...observed,
     capacity: {
       cpu: positive(input.capacity.cpu, 'CPU capacity', 0),
       memoryMb: positive(input.capacity.memoryMb, 'memory capacity', 0),

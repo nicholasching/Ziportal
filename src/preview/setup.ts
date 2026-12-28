@@ -1,3 +1,4 @@
+import { isolationAvailable } from '../app/isolation.js';
 import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Portal } from '../app/portal.js';
@@ -5,12 +6,27 @@ import { atomic } from '../app/state.js';
 import { canonicalDir, readRegular } from '../storage/files.js';
 import { checkPath, sha256 } from '../storage/manifest.js';
 import { sourceRoot } from './host.js';
+import { assertExternalProfile } from '../storage/roots.js';
 import { adapters, type Adapter, type PreviewSetup } from './options.js';
 
+interface Access {
+  sandboxOnly?: boolean;
+  restricted?: boolean;
+  live?: boolean;
+  includeUntracked?: boolean;
+  profilePath?: string;
+}
+function existingProfile(portal: Portal, path: string) {
+  const folder = canonicalDir(path);
+  if (folder !== path) throw new Error('Choose the original profile directory.');
+  assertExternalProfile(portal.state.db, portal.state.home, folder);
+  const stat = lstatSync(folder, { bigint: true });
+  return sha256(JSON.stringify([folder, String(stat.dev), String(stat.ino), String(stat.birthtimeNs)]));
+}
 interface Setting {
   sessionId: string;
   proposed?: Adapter;
-  approval?: { adapter: Adapter; fingerprint: string; incoming: boolean };
+  approval?: Access & { adapter: Adapter; fingerprint: string; incoming: boolean; profileIdentity?: string };
 }
 
 export function webReady(checkout?: string) {
@@ -136,7 +152,12 @@ export function previewSetup(
   const setting = previewSettings(portal, p.id).find((s) => s.sessionId === session.id);
   const approval = setting?.approval;
   const shared = p.authority || sourceAccess(portal, p.id);
-  const checkout = p.authority ? session.checkout : session.primary === true ? p.checkout : undefined;
+  const checkout = p.authority
+    ? session.checkout
+    : session.primary === true || session.live
+      ? p.checkout
+      : undefined;
+  const liveOnly = !p.authority && !session.primary && session.live === true;
   const web = p.authority ? webReady(session.checkout) : session.web !== false;
   const native = nativeCheck(
     checkout,
@@ -145,28 +166,45 @@ export function previewSetup(
   );
   const suggested = web ? 'web' : native.adapter;
   const active = approval?.adapter ?? 'web';
-  const problem = !shared
-    ? 'Pair with source access to use previews.'
-    : !p.trusted
-      ? 'Review project access first.'
-      : active === 'web'
-        ? web
-          ? undefined
-          : native.fingerprint
-            ? 'Review ' +
-              (native.adapter === 'electron-vite' ? 'Electron Vite' : 'Electron') +
-              ' to launch the local checkout.'
-            : missingWeb
-        : (native.issue ??
-          (approval?.fingerprint !== native.fingerprint || active !== native.adapter
-            ? 'Launch configuration changed. Review native preview again.'
-            : undefined));
+  let profileIssue = false;
+  if (approval?.profilePath) {
+    try {
+      profileIssue = existingProfile(portal, approval.profilePath) !== approval.profileIdentity;
+    } catch {
+      profileIssue = true;
+    }
+  }
+  const problem = profileIssue
+    ? 'The selected application profile changed. Review preview setup.'
+    : !shared
+      ? 'Pair with source access to use previews.'
+      : !p.trusted
+        ? 'Review project access first.'
+        : active === 'web'
+          ? web
+            ? undefined
+            : native.fingerprint
+              ? 'Review ' +
+                (native.adapter === 'electron-vite' ? 'Electron Vite' : 'Electron') +
+                ' to launch the local checkout.'
+              : missingWeb
+          : (native.issue ??
+            (approval?.fingerprint !== native.fingerprint || active !== native.adapter
+              ? 'Launch configuration changed. Review native preview again.'
+              : undefined));
   return {
     sessionId: session.id,
     active,
     suggested,
     proposed: setting?.proposed,
     incoming: approval?.incoming === true,
+    sandboxOnly: !!approval?.profilePath || approval?.sandboxOnly === true,
+    live: approval?.live === true,
+    liveOnly,
+    restricted: approval?.restricted === true,
+    isolationAvailable: isolationAvailable(),
+    includeUntracked: approval?.includeUntracked === true,
+    profilePath: approval?.profilePath,
     ready: !problem,
     problem,
     web,
@@ -180,7 +218,7 @@ export function configurePreview(
   id: string,
   sessionId: string,
   adapter: Adapter,
-  decision?: { fingerprint?: string; incoming: boolean },
+  decision?: Access & { fingerprint?: string; incoming: boolean },
   runtimeIssue?: string,
 ) {
   return atomic(portal.state.db, () => {
@@ -202,7 +240,18 @@ export function configurePreview(
           throw new Error('Review local project access first.');
         if (!current.native.fingerprint || current.native.fingerprint !== decision.fingerprint)
           throw new Error(current.native.issue ?? 'Launch configuration changed. Review it again.');
+        if (current.liveOnly && !decision.live) throw new Error('An alternate source requires live sharing.');
+        if (decision.live && adapter !== 'electron-vite')
+          throw new Error('Live sharing requires Electron Vite.');
+        const profilePath = decision.profilePath;
+        const profileIdentity = profilePath ? existingProfile(portal, profilePath) : undefined;
         setting.approval = {
+          sandboxOnly: !!profilePath || decision.sandboxOnly === true,
+          profilePath,
+          profileIdentity,
+          restricted: decision.restricted === true,
+          live: decision.live === true,
+          includeUntracked: project.authority && decision.live === true && decision.includeUntracked === true,
           adapter,
           fingerprint: current.native.fingerprint,
           incoming: !project.authority && decision.incoming === true,

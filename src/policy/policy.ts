@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import { identifier } from '../queue/validation.js';
+import { missingRequirements } from '../queue/requirements.js';
+import { environment, identifier } from '../queue/validation.js';
 import { sha256, validateManifest } from '../storage/manifest.js';
+import { requirements } from './execution.js';
 import { decide, normalize, signature, visualSignature } from './planner.js';
 import { assert, automaticAt, targetKey } from './recipe.js';
 import { Registry } from './registry.js';
@@ -23,8 +25,13 @@ function execution(plan: Plan, check: PlannedCheck): string {
   return check.dedupeKey ?? sha256(JSON.stringify([plan.id, check.checkId, targetKey(check.target)]));
 }
 
-function validateResult(value: Evidence) {
-  const { target, environment: actual, workerId } = value;
+function observed(value: Evidence) {
+  return value.environment && JSON.stringify(environment(value.environment));
+}
+
+function validateResult(value: Evidence, check: PlannedCheck) {
+  const { target, workerId, environment: actual } = value;
+  const needs = requirements(check);
   identifier(value.jobId, 'job id');
   assert(typeof value.passed === 'boolean', 'Invalid outcome');
   const ms = value.durationMs ?? 0;
@@ -32,7 +39,8 @@ function validateResult(value: Evidence) {
   if (target.workerId) assert(target.workerId === workerId, 'Wrong worker');
   if (
     value.passed &&
-    (target.platform !== 'any' ||
+    (needs ||
+      target.platform !== 'any' ||
       target.arch ||
       target.workerId ||
       target.toolchain ||
@@ -52,6 +60,11 @@ function validateResult(value: Evidence) {
         (!target.runtimes || target.runtimes.every((r) => actual.runtimes?.includes(r))),
       'Result does not match requested target',
     );
+    const normalized = environment(actual);
+    if (value.passed && needs) {
+      const missing = missingRequirements(needs, normalized);
+      assert(!missing.length, 'Worker lacks required capabilities. ' + missing.join(', '));
+    }
   }
 }
 
@@ -251,7 +264,7 @@ export class Policy extends Registry {
       const key = targetKey(evidence.target);
       const check = plan.checks.find((c) => c.checkId === evidence.checkId && targetKey(c.target) === key);
       assert(check?.dispatch, 'Result was not requested');
-      validateResult(evidence);
+      validateResult(evidence, check);
       const id = execution(plan, check);
       const prior = this.db
         .prepare('SELECT payload FROM policy_evidence WHERE project_id=? AND execution=?')
@@ -262,8 +275,7 @@ export class Policy extends Registry {
           accepted.jobId === evidence.jobId &&
             accepted.passed === evidence.passed &&
             accepted.workerId === evidence.workerId &&
-            (accepted.environment && targetKey(accepted.environment)) ===
-              (evidence.environment && targetKey(evidence.environment)),
+            observed(accepted) === observed(evidence),
           'Conflicting accepted result',
         );
         return;
@@ -311,7 +323,7 @@ export class Policy extends Registry {
           result.checkId,
           signature(recipe, suite),
           targetKey(result.target),
-          targetKey(result.environment ?? result.target),
+          observed(result) ?? targetKey(result.target),
           snapshot.id,
           snapshot.createdAt,
           Number(row.ordinal),

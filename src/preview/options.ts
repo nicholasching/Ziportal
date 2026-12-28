@@ -11,6 +11,13 @@ export interface PreviewSetup {
   active: Adapter;
   suggested: Adapter;
   proposed?: Adapter;
+  sandboxOnly?: boolean;
+  restricted?: boolean;
+  isolationAvailable?: boolean;
+  liveOnly?: boolean;
+  live?: boolean;
+  includeUntracked?: boolean;
+  profilePath?: string;
   incoming: boolean;
   ready: boolean;
   problem?: string;
@@ -27,6 +34,8 @@ export interface PreviewSetup {
 
 /** The only part of a native configuration visible to the coordinator. */
 export interface NativeReport {
+  live?: boolean;
+  localDefault?: boolean;
   sessionId: string;
   adapter: Exclude<Adapter, 'web'>;
   ready: boolean;

@@ -2,7 +2,7 @@
 
 Ziportal queues development checks for your own machines, opens a live preview on a chosen desktop and keeps an optional source copy usable offline. A Mac or PC can coordinate work and run checks at the same time. The CLI, menu bar and system tray share the same local state.
 
-**Development preview · 0.1.15** · [What has been tested](docs/progress.md) · [Desktop builds](docs/packaging.md) · [Try the sample project](examples/README.md)
+**Development preview · 0.1.16** · [What has been tested](docs/progress.md) · [Desktop builds](docs/packaging.md) · [Try the sample project](examples/README.md)
 
 [Set up Codex](#set-up-codex) · [Copy the project prompt](#one-time-project-prompt) · [Choose a verification level](#choose-a-verification-level) · [Set up live preview](#set-up-live-preview) · [Maintain tests and previews](#everyday-development)
 
@@ -54,13 +54,27 @@ Upgrading leaves existing recipes intact. Use the [project prompt](#one-time-pro
 
 ![Preview of a Routine plan raised to Full by the project's storage rule](docs/images/verification-promotion.png)
 
+## Prepare native and long-running checks
+
+For a suite that needs a compiled dependency or generated files, [pin the preparation and cleanup scripts](docs/policy.md#preparation-and-time-limits) alongside its test. Declare the runtime, architecture, tools and desktop it needs. Ziportal keeps npm lifecycle hooks off and runs the reviewed steps in a disposable workspace. A native module may need separate builds for Node and Electron.
+
+Installation, preparation and execution each default to 900 seconds. Cleanup defaults to 60 seconds. A suite can request [longer phases or an overall deadline](docs/runner.md#execution-phases). A device can set a [maximum check budget](docs/queue.md#device-time-limits). Review commands and budgets in **Test rules**. Check **Preview plan** for missing prerequisites before dispatch. A job without a matching worker stays pending.
+
+By default, project code has the signed-in user's file and network access. If you need [enforced restrictions](docs/runner.md#restricted-execution), request them explicitly for the suite and check that a worker supports them. A disposable profile alone leaves those permissions in place.
+
 ## Set up live preview
 
-For a self-contained web renderer, the coordinator serves the selected source to a sandboxed window. For an Electron app that needs its main process and preload, use a native preview. **Native previews run the destination's local checkout with your operating system permissions.** Sandbox gives the app a disposable profile only. The app can still read and change files you can access.
+For a self-contained web renderer, the coordinator serves the selected source to a sandboxed window. For an Electron app that needs its main process and preload, use a native preview. **Native code normally runs with your operating system permissions.** Sandbox gives the app a disposable profile. For enforced restrictions, review [Sandbox controls](docs/preview-host.md#sandbox-controls). Required isolation blocks a launch on an unsupported device.
 
-1. On the device that will run the app, select **Overview → Live preview → This device**. Choose the source session and open **Set up** or **Manage**. You can also ask [Codex to prepare a recommendation](docs/preview-host.md#prepare-a-preview-with-codex).
+1. On the device that will run the app, select **Overview → Live preview → This device**. Choose the source session and open **Set up**, **Manage** or **Review setup**. You can also ask [Codex to prepare a recommendation](docs/preview-host.md#prepare-a-preview-with-codex).
 2. Review the checkout, adapter and prerequisites. Electron needs an existing main entry. Electron Vite supports the standard Electron Vite 4 and Vite 7 layout. Both use the project's installed Electron and dependencies. Enable native execution here only after reviewing the local code. Test trust is separate.
-3. Choose **Sandbox** and **Start preview**. For a native preview on another device, [link its checkout and review both remote permissions](docs/preview-host.md#remote-control) there first. A native request sends no code. Compare branches and local edits before relying on what you see.
+3. Choose **Sandbox** and **Start preview**. Native previews normally run the destination's checkout. **Default** keeps separate preview data unless you [choose an existing Electron profile](docs/preview-host.md#choose-a-profile) on that device.
+
+### Edit on a Mac and preview on Windows
+
+With Electron Vite, you can [share live source](docs/preview-host.md#share-live-source) from the coordinator. Pair with source access, trust the project on both devices and link the Windows checkout. Review the main session on both desktops. Enable **Share live source with paired devices** on the Mac and **Run live source from the coordinator** on Windows. These choices are optional and remain off after an upgrade from 0.1.15.
+
+All paired devices with source access to the project can then request the eligible source tree, including uncommitted edits. Review what you share first. Start **Sandbox** on Windows or [allow remote requests](docs/preview-host.md#remote-control) to start it from the Mac. Keep **Limit remote controls to Sandbox** enabled for local-only Default starts. Selecting an existing profile enforces this automatically. Renderer edits update live. Save your work before editing main or preload code because the app can restart.
 
 ## Compare devices
 
@@ -112,6 +126,7 @@ The running desktop companion may collect the job before the one-shot worker. Ru
 | Pause new work locally | `ziportal snooze 30m` or `ziportal snooze plugged` |
 | Resume new work | `ziportal resume` |
 | Inspect runner limits and capabilities | `ziportal settings` |
+| Set this device's maximum check budget or clear it | `ziportal settings --max-seconds 3600` or `ziportal settings --max-seconds auto` |
 | Check local preview readiness without running project code | `ziportal sessions` then `ziportal preview-check --session SESSION_ID` |
 | Recommend Electron Vite for local review | `ziportal preview-setup --adapter electron-vite --session SESSION_ID` |
 | Choose a source and open a preview | `ziportal sessions` then `ziportal preview --session SESSION_ID --profile sandbox` |
@@ -163,7 +178,7 @@ Install the [Ziportal skill](integrations/codex/ziportal/SKILL.md) **once per Co
 3. **Check discovery.** Review the exact startup command under **Codex Settings → Hooks** and approve it if expected. Omit `--hook` during installation to use the skill alone. In a fresh Codex session in the **project checkout**, confirm that `$ziportal` is available and `ziportal project current` identifies the right project. The coordinator reports `authority: true`. A linked companion reports `false`.
 4. **Prepare and review the tests.** Give the prompt below to the coordinator's project agent. Review its proposal in **Test rules**, including the actual scripts, paths, examples and platforms. Choose **Approve revision** only when satisfied. For approval on the coordinator, use **Trust revision** separately on each executing device. [Remote approval by an Admin](#device-roles-and-remote-approvals) includes coordinator trust. On the companion, use **Devices → Refresh projects** if the revision is missing.
 5. **Verify a real check.** Tell the agent when trust is complete. Confirm the dispatched plan ran a project suite on each intended platform and the [gate verified its snapshot](docs/codex.md#verify-a-checkpoint). A passing `fixture.pass` proves queue delivery only.
-6. **Review live preview.** If the project has a UI, [review the recommended setup](#set-up-live-preview) on each device that will run it. An agent can check readiness and stage a recommendation. Only you can approve native execution and incoming requests.
+6. **Review live preview.** If the project has a UI, [review the recommended setup](#set-up-live-preview) on each device that will run it. An agent can check readiness and stage a recommendation. Keep control of native execution, live source sharing, incoming requests and profile selection.
 
 Already installed? Review the changes, then run `node scripts/install-codex.mjs --update-skill` on each development machine. This backs up and updates only the installed instructions. See [updates, discovery and troubleshooting](docs/codex.md#update-an-existing-skill) for existing sessions.
 
@@ -183,6 +198,10 @@ Preserve existing coverage. Start with a real, low-risk npm check that can
 run in a clean workspace on macOS and Windows. Flag unsupported prerequisites.
 Propose a private recipe with pinned scripts, paths, inputs, platform targets,
 fallback, milestone requirements and examples for mixed and unknown changes.
+For native or long checks, identify the required runtime, tools and assets.
+Pin any necessary preparation and cleanup scripts. Justify time limits from
+observed runs. Report missing capabilities and any required isolation.
+Leave device limits and access settings to me.
 Design Routine, Stage, Full and Release around this project's risks and CI.
 Show which suites would run for typical edits, which paths should raise the
 level and why, and whether any checks belong only at Release. Call out any
@@ -192,9 +211,10 @@ Leave approval and trust to me. Wait for my confirmation before dispatch.
 
 For a project with a UI, check the local preview session and prerequisites.
 Stage a suitable web, Electron or Electron Vite recommendation for my review.
-Explain what would run here and on a companion, any missing requirements and
-where I review permissions. Leave working setups alone. Do not install, build,
-launch the app or enable permissions as part of preview setup.
+Explain whose edits would run here and on a companion. For Electron Vite,
+check the local live source setting and identify what I need to review on
+each device. Preserve working setups. Leave installation, builds, launches,
+source sharing, permissions and any use of real app data to me.
 
 After I confirm, recheck the revision, devices and full plan. If it covers
 the intended checks and platforms, dispatch it and verify the exact gate.
@@ -212,12 +232,12 @@ Use this optional audit prompt after a migration or a missed regression. Routine
 
 ```text
 Use $ziportal to audit this project's current test selection against recent
-changes and CI. Look for missed coverage, stale script pins, redundant runs
-and changes that should raise the verification level. Compare the actual
-suites at each level and explain any Release-only checks. Reuse equivalent
-proposals and propose only necessary repairs with examples. Check the preview
-adapter and prerequisites for drift. Leave activation, trust and preview
-permissions to me.
+changes and CI. Look for missed coverage, stale script pins, redundant runs,
+runtime drift, repeated timeouts and changes that should raise the
+verification level. Compare suites across levels and explain any Release-only
+checks. Reuse equivalent proposals and propose only necessary repairs with
+examples. Check the preview adapter, live source settings and prerequisites
+for drift. Leave activation, trust, permissions and profile selection to me.
 ```
 
 ## State and trust
@@ -226,8 +246,8 @@ The private application directory defaults to `~/Library/Application Support/Zip
 
 - One coordinator owns each project's catalog, queue, reviews and evidence. A transaction records the submitted plan and its jobs. Evidence is scoped to the source, suite and target. A release request starts fresh.
 - Each worker chooses what it trusts and how much capacity to offer. It pulls assignments, renews leases, stores pending completions and reconciles them on reconnect. Results from stale attempts receive no credit. **Test rules → Trusted on this device → Remove trust** withdraws local approval without unpairing or deleting files.
-- Approved scripts run as the signed-in user in scratch directories with a limited environment. They can execute project code. Only enroll and share sources you trust. The checks are unsuitable for hostile code.
-- Web previews use a private Vite server and a sandboxed Electron window. [Native previews](docs/preview-host.md) run local project code with your permissions. Offline copies change only on sync, recovery or rollback. Normal Git operations belong in the original checkout.
+- Approved scripts use scratch directories with a limited environment. Review each suite's [file and network permissions](docs/runner.md#restricted-execution) and its dependencies. Only enroll and share sources you trust. The checks are unsuitable for hostile code.
+- Web previews use a private Vite server and a sandboxed Electron window. [Native previews](docs/preview-host.md) run local or explicitly shared project code with your permissions. Offline copies change only on sync, recovery or rollback. Normal Git operations belong in the original checkout.
 - [Codex integration](docs/codex.md) is optional. Local notifications are the default. No model call is needed for scheduling or test selection.
 
 ![Activity in light mode showing individual attempts and their durations](docs/images/activity-light.png)

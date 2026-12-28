@@ -1,3 +1,5 @@
+import { previewCommand } from '../app/isolation.js';
+import type { receiveLive } from '../preview/live-client.js';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -25,14 +27,21 @@ export function launchNative(
   setup: PreviewSetup,
   runtime: ScriptRuntime,
   onExit: (receipt: string) => void,
+  live?: Awaited<ReturnType<typeof receiveLive>>,
+  privateRoot?: string,
 ) {
   const { checkout, main, configFile } = setup.native;
   if (!setup.ready || !checkout || !main || setup.active === 'web')
     throw new Error(setup.problem ?? 'Review the native preview setup.');
   // Never share a Chromium profile with the built-in web viewer.
-  const profile = privateDir(join(req.profilePath, 'native'));
+  const externalProfile = !!setup.profilePath && req.profile === 'default';
+  if (externalProfile && (!privateRoot || req.incoming || req.profilePath !== setup.profilePath))
+    throw new Error('Open an existing profile on this device.');
+  const profile = externalProfile ? req.profilePath : privateDir(join(req.profilePath, 'native'));
   const tools = runtime.resolve({ path: checkout, profile });
-  const work = mkdtempSync(join(profile, 'launch-'));
+  const work = mkdtempSync(
+    join(externalProfile ? privateDir(join(privateRoot!, 'preview')) : profile, 'launch-'),
+  );
   const cleanup = () => rmSync(work, { force: true, recursive: true, maxRetries: 3 });
   const create = () => {
     for (const name of ['native-preview.cjs', 'native-shell.mjs']) {
@@ -41,14 +50,27 @@ export function launchNative(
       });
     }
     const env = scratchEnv(work, tools);
-    env.HOME = profile;
-    env.USERPROFILE = profile;
+    if (!externalProfile) {
+      env.HOME = profile;
+      env.USERPROFILE = profile;
+    }
     env.ZIPORTAL_PROFILE_PATH = profile;
     env.ZIPORTAL_PROFILE = req.profile;
     tools.assertCurrent();
-    return spawn(tools.node, [join(work, 'native-preview.cjs')], {
+    const args = [join(work, 'native-preview.cjs')];
+    const command =
+      setup.restricted && req.profile === 'sandbox'
+        ? previewCommand(
+            tools.node,
+            args,
+            { path: live?.root ?? checkout, profile },
+            join(checkout, 'node_modules'),
+            setup.active === 'electron-vite' ? 'loopback' : 'offline',
+          )
+        : { file: tools.node, args };
+    return spawn(command.file, command.args, {
       stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
-      cwd: checkout,
+      cwd: live?.root ?? checkout,
       env,
       windowsHide: true,
     });
@@ -66,11 +88,23 @@ export function launchNative(
   const send = (kind: string) => {
     if (child.connected) child.send({ kind }, () => {});
   };
+  let pending: ReturnType<typeof Promise.withResolvers<void>> | undefined;
+  const rebuild = async () => {
+    if (stopping || pending || !child.connected) throw new Error('Preview cannot restart.');
+    pending = Promise.withResolvers<void>();
+    send('rebuild');
+    try {
+      await pending.promise;
+    } finally {
+      pending = undefined;
+    }
+  };
   let stopping = false;
   const stop = () => {
     if (!stopping) {
       stopping = true;
       send('stop');
+      if (externalProfile) return exited.promise;
       const force = setTimeout(() => child.kill('SIGKILL'), 4000);
       force.unref();
       void exited.promise.then(() => clearTimeout(force));
@@ -90,9 +124,13 @@ export function launchNative(
     if (message?.kind === 'ready' && !stopping) {
       clearTimeout(timeout);
       started.resolve();
-    } else if (message?.kind === 'error') fail(failures[message.stage ?? ''] ?? failures.launch);
+      live?.watch(rebuild, () => void stop());
+    } else if (message?.kind === 'rebuilt') pending?.resolve();
+    else if (message?.kind === 'error') fail(failures[message.stage ?? ''] ?? failures.launch);
   });
-  child.once('close', () => {
+  child.once('close', async () => {
+    pending?.reject(new Error('Native preview exited during restart.'));
+    await live?.close().catch(() => {});
     clearTimeout(timeout);
     started.reject(new Error(failures.launch));
     try {
@@ -104,8 +142,22 @@ export function launchNative(
     onExit(receipt);
   });
   if (child.connected)
-    child.send({ kind: 'start', adapter: setup.active, profilePath: profile, main, configFile }, (err) => {
-      if (err) fail(failures.launch);
-    });
+    child.send(
+      {
+        kind: 'start',
+        adapter: setup.active,
+        restricted: setup.restricted && req.profile === 'sandbox',
+        profilePath: profile,
+        main,
+        configFile,
+        externalProfile,
+        rendererKey: live?.rendererKey,
+        rendererUrl: live?.rendererUrl,
+        modules: live?.modules,
+      },
+      (err) => {
+        if (err) fail(failures.launch);
+      },
+    );
   return { receipt, ready: started.promise, stop, focus: () => send('focus'), req };
 }

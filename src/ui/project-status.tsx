@@ -53,8 +53,8 @@ function CheckoutGraph({ devices }: { devices: Device[] }) {
   const y = (i: number) => 15 + 30 * i;
   const origin = joint.length ? y((joint[0] + joint[joint.length - 1]) / 2) : 0;
   const same = lanes.every((lane) => lane.commits === 0);
-  // For an ancestor and descendant, draw one continuous history through
-  // the earlier tip. Only independent commits on both sides get a fork.
+  // The short arm labels the shared commit. Only the descendant arm
+  // has new commits beyond the junction.
   const earlier = pair && joint.length === 2 && !same ? lanes.findIndex((lane) => lane.commits === 0) : -1;
   const summary = same ? 'Same commit' : pair && !joint.length ? lanes[1].label : undefined;
   // Replay the drawing only when the tips or their known history change between polls.
@@ -85,9 +85,9 @@ function CheckoutGraph({ devices }: { devices: Device[] }) {
           const count = earlier === i ? 0 : Math.min(lane.commits || 1, 6);
           const curve =
             earlier === i
-              ? `M8 ${row} H40`
+              ? `M8 ${row} H66`
               : earlier >= 0
-                ? `M40 ${y(earlier)} C67 ${y(earlier)}, 52 ${row}, 80 ${row} H136`
+                ? `M45 ${y(earlier)} C70 ${y(earlier)}, 52 ${row}, 80 ${row} H136`
                 : known
                   ? `M24 ${origin} C41 ${origin}, 34 ${row}, 57 ${row} H136`
                   : `M108 ${row} H136`;
@@ -99,6 +99,15 @@ function CheckoutGraph({ devices }: { devices: Device[] }) {
                 d={curve}
                 style={earlier === i ? { animationDelay: '0ms', animationDuration: '100ms' } : undefined}
               />
+              {earlier === i && (
+                <circle
+                  className="checkout-junction"
+                  cx={40}
+                  cy={row}
+                  r={4.3}
+                  style={{ animationDelay: '65ms' }}
+                />
+              )}
               {Array.from({ length: count }, (_, n) => (
                 <circle
                   className={n ? undefined : 'checkout-tip'}

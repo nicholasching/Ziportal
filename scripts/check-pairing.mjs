@@ -449,10 +449,18 @@ try {
     [peer, 'reference'],
   ]) {
     const history = page.locator('.checkout-graph');
-    assert.equal(await history.locator('.' + older + ' circle').count(), 0);
+    const shortArm = history.locator('.' + older);
+    assert.equal(await shortArm.locator('circle').count(), 1);
+    const junction = await shortArm.locator('.checkout-junction').boundingBox();
+    const arm = await shortArm.locator('path').boundingBox();
+    assert.ok(
+      arm.x + arm.width > junction.x + junction.width + 10,
+      'short arm continues past the shared commit',
+    );
     assert.equal(await history.locator('.checkout-tip').count(), 1);
     const before = await history.locator('.earlier .checkout-name').boundingBox();
     const after = await history.locator('.checkout-lane:not(.earlier) .checkout-name').boundingBox();
+    assert.ok(arm.x + arm.width < before.x, 'line ends before the device name');
     assert.ok(before.x + 40 < after.x, 'the earlier checkout label sits closer to the bend');
   }
   await status.screenshot({ path: join(shots, 'checkout-linear-reverse.png'), animations: 'disabled' });

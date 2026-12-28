@@ -8,7 +8,7 @@ Use **Snapshots → Source and snapshots** to compare devices. The verified ID c
 
 When two or more connected devices report linked commits, one graph appears below all the device rows. With two devices, each line gives that checkout's position relative to the other. For example, **2 ahead · 1 behind** means this checkout has two commits the other lacks and is missing one commit from the other. With three or more checkouts, each peer is compared with the first linked device, marked **Reference**.
 
-For two different commits, a short line beside the earlier checkout continues into the newer checkout’s commits when both devices follow the same history. A fork means both sides have unique commits. The graph shows up to six dots per line. Read the labels for exact counts. **Shared history unavailable** means neither device could establish the relationship from its available history. **Matching short ID** means an older desktop reported only a short commit ID, so Ziportal cannot confirm a match.
+For two different commits, the dot at the split marks the shared commit. When only one device has new commits, a short straight line points to the earlier checkout and the other line curves toward the newer one. When both have unique commits, both lines carry commit dots. The graph shows up to six dots per line. Read the labels for exact counts. **Shared history unavailable** means neither device could establish the relationship from its available history. **Matching short ID** means an older desktop reported only a short commit ID, so Ziportal cannot confirm a match.
 
 ![The Mac checkout is 20 commits ahead on the same history](images/checkout-linear.png)
 

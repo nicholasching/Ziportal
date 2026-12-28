@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path';
 import { Portal } from '../src/app/portal.js';
 import type { Recipe } from '../src/policy/index.js';
 import { panelBounds } from '../src/desktop/layout.js';
-import { groupJobs, timeline } from '../src/ui/timeline.js';
+import { connectors, groupJobs, timeline } from '../src/ui/timeline.js';
 
 function scenario(t: TestContext) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'ziportal-integrated-')));
@@ -189,6 +189,59 @@ test('the timeline derives progress and retry positions from scoped jobs and att
   );
   for (const lane of trace.rows) assert.ok(0 <= lane.start && lane.start <= lane.end && lane.end <= 100);
   assert.equal(timeline([], [], 0).progress, 0);
+});
+
+test('simultaneous lanes share one connector, with exact timings preserved for retries and separate jobs', (t) => {
+  const { host, id } = scenario(t);
+  const job = host.submit(id, 'fixture.pass', { platform: 'any' });
+  const first = { ...job, createdAt: 100, updatedAt: 100, planId: 'same' };
+  const second = { ...first, id: 'second', createdAt: 104, updatedAt: 104 };
+  const queued = timeline([first, second], [], 300);
+  assert.deepEqual(
+    queued.rows.map((r) => [r.from, r.duration]),
+    [
+      [0, 200],
+      [0, 196],
+    ],
+  );
+  assert.deepEqual(
+    connectors(queued.rows).map((w) => [w.offset, w.index]),
+    [[0, 1]],
+  );
+  const separate = timeline(
+    [first, second].map((j) => ({ ...j, planId: undefined })),
+    [],
+    300,
+  );
+  assert.deepEqual(
+    connectors(separate.rows).map((w) => w.offset),
+    [0, 4],
+  );
+  const retry = timeline(
+    [{ ...first, attemptCount: 1, updatedAt: 210 }],
+    [
+      {
+        id: 'attempt',
+        jobId: first.id,
+        workerId: 'studio',
+        startedAt: 125,
+        endedAt: 210,
+        leaseUntil: 1000,
+        status: 'interrupted',
+        environment: { platform: 'macos', arch: 'arm64' },
+      },
+    ],
+    300,
+  );
+  assert.deepEqual(
+    connectors(retry.rows).map((w) => [w.offset, w.index]),
+    [
+      [25, 0],
+      [110, 1],
+    ],
+  );
+  assert.equal(retry.rows[0].end, retry.rows[1].start);
+  assert.equal(retry.rows[1].duration, 90);
 });
 
 test('tray placement stays in the selected monitor work area with top, side and bottom taskbars', () => {

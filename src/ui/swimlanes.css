@@ -1,5 +1,4 @@
 .run-card {
-  --lane-step: 37px;
   --who: 136px;
   --state: 89px;
   --trace: light-dark(#4160e0, #9eaefe);
@@ -173,12 +172,10 @@
   width: 100%;
   height: 100%;
   overflow: visible;
+  clip-path: inset(0 -1px);
   fill: none;
   stroke: var(--line);
   stroke-width: 1.4;
-}
-.lane-wires path {
-  vector-effect: non-scaling-stroke;
 }
 .lane-wires .grid-line {
   stroke: var(--soft);
@@ -189,26 +186,27 @@
   opacity: 0.44;
   stroke-dasharray: 3 4;
 }
-.wire path {
+.wire {
+  transform-box: view-box;
   stroke: var(--trace);
   opacity: 0.5;
   stroke-linecap: round;
 }
-.wire .return {
+.wire.return {
   stroke-dasharray: 2 3;
   opacity: 0.65;
 }
-.wire.pending path {
+.wire.pending {
   stroke: var(--wait);
   stroke-dasharray: 3 5;
 }
-.wire.failed .return {
+.wire.failed.return {
   stroke: var(--bad);
 }
-.wire.passed .return {
+.wire.passed.return {
   stroke: var(--good);
 }
-.wire.running path {
+.wire.running {
   stroke-dasharray: 5 4;
   animation: trail 0.65s linear infinite;
 }
@@ -222,6 +220,7 @@
   position: absolute;
   inset: 0 0 0 auto;
   width: 1px;
+  transform: translateX(50%);
   opacity: 0.65;
 }
 .playhead:before {
@@ -314,25 +313,36 @@ button.lane:hover:not(:disabled) {
 }
 .lane-period {
   position: absolute;
+  left: var(--from);
+  right: calc(100% - var(--to));
   transform: translateY(-50%);
   top: 50%;
   height: 24px;
-  min-width: 3px;
   border-radius: 7px;
   background: color-mix(in srgb, var(--track) 14%, var(--surface));
+}
+.lane-period::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
   border: 1px solid color-mix(in srgb, var(--track) 25%, var(--surface));
 }
 .lane-period:before {
   content: '';
   position: absolute;
-  left: -3px;
-  top: 7px;
+  left: 0;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 1;
   background: var(--track);
   width: 6px;
   height: 6px;
   border-radius: 50%;
 }
 .lane-label {
+  left: var(--from);
+  max-width: calc(var(--to) - var(--from));
   display: flex;
   align-items: center;
   gap: 5px;
@@ -358,6 +368,15 @@ button.lane:hover:not(:disabled) {
   background: var(--surface);
   border-radius: 4px;
 }
+.lane-label.after {
+  left: calc(var(--to) + 9px);
+  max-width: calc(100% - var(--to) - 9px);
+}
+.lane-label.before {
+  left: auto;
+  right: calc(100% - var(--from) + 9px);
+  max-width: calc(var(--from) - 9px);
+}
 .lane.expired,
 .lane.revoked,
 .lane.interrupted,
@@ -375,6 +394,8 @@ button.lane:hover:not(:disabled) {
 }
 .lane.pending .lane-period {
   background: color-mix(in srgb, var(--wait-bg) 65%, var(--surface));
+}
+.lane.pending .lane-period::after {
   border-style: dashed;
 }
 .lane.running .lane-label svg {

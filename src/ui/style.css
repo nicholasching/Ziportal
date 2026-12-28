@@ -507,6 +507,43 @@ input[type='checkbox'] {
   max-width: 105px;
   background: transparent;
 }
+.access-review {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 20px;
+  border: 1px solid color-mix(in srgb, var(--wait) 24%, transparent);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--wait-bg) 35%, var(--surface));
+}
+.access-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  color: var(--wait);
+  background: var(--wait-bg);
+}
+.access-icon svg {
+  width: 20px;
+  height: 20px;
+}
+.access-review small {
+  margin-top: 2px;
+}
+@media (max-width: 710px) {
+  .access-review {
+    grid-template-columns: auto minmax(0, 1fr);
+    padding: 12px;
+    gap: 10px;
+    border-radius: 13px;
+  }
+  .access-review button {
+    grid-column: 1 / -1;
+  }
+}
 .preview {
   display: grid;
   gap: 17px;
@@ -1453,18 +1490,6 @@ button.destructive:hover:not(:disabled) {
 }
 details .checkbox {
   margin-top: 10px;
-}
-.preview > .hint,
-.preview > .text {
-  grid-column: 1/-1;
-  font-size: 13px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  justify-self: start;
-}
-.compact .hint {
-  font-size: 12px;
 }
 body:has(.compact) {
   background: var(--surface);

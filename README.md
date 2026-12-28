@@ -2,7 +2,7 @@
 
 Ziportal queues development checks for your own machines, opens a live preview on a chosen desktop and keeps an optional source copy usable offline. A Mac or PC can coordinate work and run checks at the same time. The CLI, menu bar and system tray share the same local state.
 
-**Development preview · 0.1.12** · [What has been tested](docs/progress.md) · [Desktop builds](docs/packaging.md) · [Try the sample project](examples/README.md)
+**Development preview · 0.1.13** · [What has been tested](docs/progress.md) · [Desktop builds](docs/packaging.md) · [Try the sample project](examples/README.md)
 
 [Set up Codex on your devices](#set-up-codex) · [Copy the project setup prompt](#one-time-project-prompt) · [Maintain test coverage](#everyday-development)
 

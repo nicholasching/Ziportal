@@ -142,9 +142,8 @@
 .checkout-graph > svg path {
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.7;
+  stroke-width: 1.45;
   stroke-linecap: round;
-  vector-effect: non-scaling-stroke;
 }
 .checkout-graph .reference {
   color: var(--accent);
@@ -191,8 +190,40 @@
   color: var(--good);
 }
 @media (prefers-reduced-motion: no-preference) {
+  .checkout-graph path[pathLength] {
+    stroke-dasharray: 1;
+    animation: checkout-draw 360ms cubic-bezier(0.3, 0.32, 0.68, 0.8) 90ms backwards;
+  }
+  .checkout-graph .joint path {
+    animation-duration: 60ms;
+    animation-delay: 30ms;
+  }
+  .checkout-graph .unknown path {
+    /* Reveal the existing dashes without drawing a connection to an unverified ancestor. */
+    animation: checkout-reveal 360ms ease-out 90ms backwards;
+  }
   .checkout-graph circle {
-    animation: ref-dot 0.28s ease-out backwards;
+    animation: ref-dot 180ms cubic-bezier(0.2, 0.8, 0.25, 1.25) backwards;
+  }
+  @keyframes checkout-draw {
+    from {
+      stroke-dashoffset: 1;
+      opacity: 0;
+    }
+    8% {
+      opacity: 1;
+    }
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+  @keyframes checkout-reveal {
+    from {
+      clip-path: inset(0 100% 0 0);
+    }
+    to {
+      clip-path: inset(0);
+    }
   }
   @keyframes ref-dot {
     from {
@@ -206,6 +237,9 @@
     --lane-height: 26px;
     column-gap: 8px;
     padding-inline: 10px;
+  }
+  .checkout-graph > svg path {
+    stroke-width: 1.95;
   }
   .git-details {
     margin-left: 0;

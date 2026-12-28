@@ -262,6 +262,47 @@ try {
   await capture(manager, 'activity-light');
   await theme('dark');
   await capture(manager, 'activity-dark');
+  // The automation window is hidden. Exercise a foreground chart without focusing it.
+  const motion = await manager.evaluate(async () => {
+    const chart = document.querySelector('.lane-chart');
+    const active = (hidden) => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: hidden });
+      document.dispatchEvent(new Event('visibilitychange'));
+    };
+    const target = chart.querySelector('.lane.failed .lane-period');
+    const wire = chart.querySelector('.wire.failed:not(.return)');
+    const origin = chart.querySelector('.wire.pending');
+    const waiting = chart.querySelector('.lane.pending .lane-period');
+    const tip = (path) => path.getPointAtLength(path.getTotalLength()).matrixTransform(path.getScreenCTM());
+    const xs = new Set();
+    let error = 0;
+    active(false);
+    for (let i = 0; i < 12; i++) {
+      await new Promise(requestAnimationFrame);
+      const bar = target.getBoundingClientRect();
+      xs.add(bar.x);
+      const dot = tip(wire);
+      error = Math.max(
+        error,
+        Math.abs(dot.x - bar.x),
+        Math.abs(dot.y - (bar.y + bar.height / 2)),
+        Math.abs(tip(origin).x - waiting.getBoundingClientRect().x),
+      );
+    }
+    active(true);
+    const paused = !chart.style.getPropertyValue('--clock');
+    active(false);
+    return { positions: xs.size, error, paused };
+  });
+  assert.ok(motion.positions >= 6 && motion.error < 0.1 && motion.paused, JSON.stringify(motion));
+  await manager.emulateMedia({ reducedMotion: 'reduce' });
+  const paused = () =>
+    manager.waitForFunction(() => !document.querySelector('.lane-chart').style.getPropertyValue('--clock'));
+  await paused();
+  await manager.emulateMedia({ reducedMotion: 'no-preference' });
+  await manager.waitForFunction(
+    () => !!document.querySelector('.lane-chart').style.getPropertyValue('--clock'),
+  );
   await manager.locator('.track button').last().focus();
   await manager.keyboard.press('ArrowLeft');
   assert.equal(
@@ -286,6 +327,11 @@ try {
   );
   await manager.getByRole('button', { name: /Snapshot checks/ }).press('Enter');
   assert.equal(await manager.locator('.run-head').getAttribute('aria-expanded'), 'false');
+  await paused();
+  await manager.evaluate(() => {
+    delete document.hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
   await capture(manager, 'activity-compact');
   await manager.getByRole('button', { name: /Snapshot checks/ }).press('Space');
   await manager.locator('.lane-chart button.failed').click();

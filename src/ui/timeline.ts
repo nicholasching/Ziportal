@@ -31,6 +31,14 @@ export function timeline(jobs: DisplayJob[], attempts: Attempt[], now: number) {
   const elapsed = end - start;
   const domain = Math.max(1, elapsed);
   const position = (stamp: number) => Math.max(0, Math.min(100, (100 * (stamp - start)) / domain));
+  // Offsets are stable while the live time scale changes. An open interval follows the playhead.
+  const interval = (from: number, until?: number) => ({
+    from: Math.max(0, from - start),
+    until: until == null ? undefined : Math.max(0, until - start),
+    start: position(from),
+    end: position(until ?? end),
+    duration: Math.max(0, (until ?? end) - from),
+  });
   const rows = jobs.flatMap((j) => {
     const history = attempts.filter((a) => a.jobId === j.id).sort((a, b) => a.startedAt - b.startedAt);
     const lanes = history.map((a, i) => ({
@@ -38,13 +46,14 @@ export function timeline(jobs: DisplayJob[], attempts: Attempt[], now: number) {
       job: j,
       attempt: a,
       index: i + 1,
-      start: position(a.startedAt),
-      end: position(a.endedAt ?? end),
-      duration: Math.max(0, (a.endedAt ?? end) - a.startedAt),
+      ...interval(a.startedAt, a.endedAt),
       status: a.status === 'completed' ? j.status : a.status,
     }));
     if (j.status === 'pending' || !history.length) {
+      // A plan enters the queue in one transaction. Individual inserts can be a few
+      // milliseconds apart. Retries and independently submitted checks keep their own times.
       const since = history.at(-1)?.endedAt ?? j.createdAt;
+      const queuedTogether = j.planId && j.status === 'pending' && !j.attemptCount;
       return [
         ...lanes,
         {
@@ -52,9 +61,8 @@ export function timeline(jobs: DisplayJob[], attempts: Attempt[], now: number) {
           job: j,
           attempt: undefined,
           index: history.length + 1,
-          start: position(since),
-          end: position(completed(j) ? j.updatedAt : end),
-          duration: Math.max(0, (completed(j) ? j.updatedAt : end) - since),
+          ...interval(since, completed(j) ? j.updatedAt : undefined),
+          ...(queuedTogether && { from: 0, start: 0 }),
           status: j.status,
         },
       ];
@@ -62,6 +70,7 @@ export function timeline(jobs: DisplayJob[], attempts: Attempt[], now: number) {
     return lanes;
   });
   return {
+    start,
     elapsed,
     complete,
     active,
@@ -72,4 +81,21 @@ export function timeline(jobs: DisplayJob[], attempts: Attempt[], now: number) {
     retries: jobs.reduce((n, j) => n + Math.max(0, j.attemptCount - 1), 0),
     devices: new Set(rows.flatMap((r) => (r.attempt ? [r.attempt.workerId] : []))).size,
   };
+}
+
+// A connector is one continuous stroke through all events at this instant.
+// Drawing the same dashed line once per lane would darken the overlapping sections.
+export function connectors(rows: ReturnType<typeof timeline>['rows']) {
+  type Wire = { offset: number; index: number; status: string; returning: boolean };
+  const wires = new Map<number, Wire>();
+  rows.forEach((row, index) => {
+    const add = (offset: number, returning: boolean) => {
+      const prior = wires.get(offset);
+      const shared = prior && (prior.status !== row.status || prior.returning !== returning);
+      wires.set(offset, { offset, index, status: shared ? 'shared' : row.status, returning });
+    };
+    add(row.from, false);
+    if (row.attempt && row.until != null) add(row.until, true);
+  });
+  return [...wires.values()];
 }

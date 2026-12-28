@@ -33,6 +33,10 @@ Each line starts at **This device**. **Connected to network** means this project
 
 ## Review surfaces
 
+![A revision requiring review on this device](images/access-card.png)
+
+When a revision needs permission on this device, **Review project access** appears above Live preview. It opens **Test rules** for inspection. Granting trust remains a separate action.
+
 ![Custom snooze picker in a dark tray](images/panel-menu-dark.png)
 
 The picker uses Chromium’s customizable select with native keyboard selection. Deliberate keyboard navigation reveals focus outlines. Clicking, leaving the window and taking a screenshot with a modifier shortcut keep the surrounding controls quiet.
@@ -46,5 +50,9 @@ In each expanded check, the timing panel starts at the status icon. **Job detail
 ![Expanded job details and copy actions in dark mode](images/job-details-dark.png)
 
 In Activity use **Cmd/Ctrl+F** to search, **Enter** or **Space** to expand the timeline, and **Left**, **Right**, **Home** or **End** to explore the history strip. **Escape** clears the current inspection or dismisses feedback. The tray also closes on Escape.
+
+Live Activity bars, labels and connectors use one time scale. Initial waits from a single plan line up at zero. Retries keep their individual start times. Events at the same time share a vertical line. Collapsing the timeline or hiding the window stops the frame updates.
+
+In **Snapshots**, the lines draw toward the tips when the comparison first appears or the commits change. A routine status refresh leaves the graph in place. Reduced motion shows the final drawing immediately and disables continuous motion on the timeline.
 
 Run `npm run test:desktop` and `npm run test:pairing` to generate synthetic screenshots in `out/desktop/`. Review the two appearance modes, the 125% zoom case, long project names, empty and disconnected states, the rule comparison, the failure explanation and the confirmation dialog. The desktop suite runs axe-core on its captured management and tray states. OS title bars, native menus, focus behavior, magnification and screen-reader use still need manual checks on each platform.

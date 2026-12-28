@@ -32,6 +32,7 @@ import {
   RefreshCw,
   Server,
   Settings2,
+  ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
   Wifi,
@@ -219,8 +220,6 @@ function Welcome({ run }: { run: Run }) {
 
 function Preview({ s, run }: Screen) {
   const p = s.project!;
-  const remote = s.devices.filter((w) => s.previewDevices.includes(w.id));
-  const source = s.sessions.find((a) => a.id === s.selected);
   const inaccessible = !p.authority && (!s.projectPaired || s.denied);
   if (inaccessible || !s.shared)
     return (
@@ -239,6 +238,32 @@ function Preview({ s, run }: Screen) {
         </div>
       </section>
     );
+  return (
+    <>
+      {!p.trusted && (
+        <section className="access-review" aria-labelledby="access-title">
+          <span className="access-icon">
+            <ShieldAlert aria-hidden="true" />
+          </span>
+          <div>
+            <strong id="access-title">Revision {p.version} needs review</strong>
+            <small>Project scripts and previews need your permission on this device.</small>
+          </div>
+          <button className="primary" onClick={() => run({ kind: 'manage', page: 'rules' })}>
+            Review project access
+            <ArrowRight aria-hidden="true" />
+          </button>
+        </section>
+      )}
+      <PreviewControls s={s} run={run} />
+    </>
+  );
+}
+
+function PreviewControls({ s, run }: Screen) {
+  const p = s.project!;
+  const remote = s.devices.filter((w) => s.previewDevices.includes(w.id));
+  const source = s.sessions.find((a) => a.id === s.selected);
   return (
     <section className="preview card">
       {!compact && (
@@ -305,12 +330,6 @@ function Preview({ s, run }: Screen) {
         </Field>
       )}
       <PreviewButton key={JSON.stringify([p.id, s.selectedDevice, s.selected, s.profile])} s={s} run={run} />
-      {!p.trusted && (
-        <button className="text" onClick={() => run({ kind: 'manage', page: 'rules' })}>
-          <ShieldCheck />
-          Review project access
-        </button>
-      )}
     </section>
   );
 }

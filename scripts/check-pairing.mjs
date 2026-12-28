@@ -228,7 +228,22 @@ try {
   await button(peer, 'Pair device').click();
   await peer.getByRole('heading', { name: 'Atlas', exact: true }).waitFor();
   assert.equal(await button(peer, 'Start preview').isDisabled(), true);
-  await go(peer, 'Test rules');
+  const review = peer.getByRole('region', { name: 'Revision 2 needs review' });
+  await review.waitFor();
+  const prompt = await review.boundingBox();
+  assert.ok(prompt.y + prompt.height <= (await peer.locator('.preview.card').boundingBox()).y);
+  await peer.keyboard.press('Escape');
+  await peer.emulateMedia({ colorScheme: 'dark' });
+  await screenshot(peer, 'review-access-dark');
+  await review.screenshot({ path: join(shots, 'access-card.png'), animations: 'disabled' });
+  const quick = peerApp.windows().find((page) => page.url().includes('panel=1'));
+  await poll(quick, () => button(quick, 'Review project access').isVisible(), 'access prompt in tray');
+  assert.ok(await quick.locator('.access-review').evaluate((el) => el.scrollWidth <= el.clientWidth));
+  await quick.screenshot({ path: join(shots, 'access-panel.png'), animations: 'disabled' });
+  await peer.emulateMedia({ colorScheme: 'light' });
+  await screenshot(peer, 'review-access-light');
+  await button(review, 'Review project access').click();
+  await peer.getByRole('heading', { name: 'Test rules', exact: true }).waitFor();
   await script(peer).waitFor();
   await peer.getByText(included, { exact: true }).waitFor();
   assert.equal(await peer.getByText(moduleText, { exact: true }).count(), 0);
@@ -240,6 +255,7 @@ try {
   await host.getByText(/^1 check pending ·/).waitFor();
   await button(peer, 'Trust revision 2').click();
   await button(peer, 'Trust revision 2').waitFor({ state: 'detached' });
+  await poll(quick, async () => !(await quick.locator('.access-review').count()), 'access prompt dismissed');
   await go(peer, 'Devices');
   await poll(
     peer,
@@ -367,6 +383,25 @@ try {
   assert.equal(await status.locator('.git-line .git-origin').count(), 1);
   assert.equal(await status.locator('.checkout-graph .peer .checkout-tip').count(), 1);
   const graph = status.locator('.checkout-graph');
+  const branch = graph.locator('.reference path');
+  const drawing = await branch.elementHandle();
+  await host.emulateMedia({ reducedMotion: 'no-preference' });
+  assert.deepEqual(
+    await branch.evaluate((path) => [path.getAttribute('pathLength'), getComputedStyle(path).animationName]),
+    ['1', 'checkout-draw'],
+  );
+  await host.emulateMedia({ reducedMotion: 'reduce' });
+  assert.equal(await graph.evaluate((g) => g.getAnimations({ subtree: true }).length), 0);
+  await host.emulateMedia({ reducedMotion: 'no-preference' });
+  const halfway = await branch.evaluate((path) => {
+    const animation = path.getAnimations()[0];
+    animation.currentTime = 270;
+    return parseFloat(getComputedStyle(path).strokeDashoffset);
+  });
+  assert.ok(halfway > 0 && halfway < 1, 'branch should be partially drawn');
+  await host.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await delay(620);
+  assert.equal(await drawing.evaluate((path) => path.isConnected), true, 'polling replaced graph');
   const rows = status.locator('.checkout-list .source-row');
   assert.deepEqual(await graph.locator('.checkout-name').allTextContents(), [
     'This device',
@@ -397,6 +432,8 @@ try {
   git('-C', laptop, 'checkout', '-q', 'notes');
   appendFileSync(join(laptop, 'dev.js'), '\n// Unsaved test change\n');
   await poll(host, () => comparison(host, 'Same commit'), 'same commit after change of branch');
+  assert.equal(await drawing.evaluate((path) => path.isConnected), false, 'changed checkout should redraw');
+  await drawing.dispose();
   await status.getByText('1 modified', { exact: true }).waitFor();
   assert.equal(await status.locator('.checkout-graph .checkout-tip').count(), 2);
   assert.equal(await status.locator('.checkout-list').getByText('Same commit').count(), 0);

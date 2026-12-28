@@ -54,6 +54,8 @@ function CheckoutGraph({ devices }: { devices: Device[] }) {
   const origin = joint.length ? y((joint[0] + joint[joint.length - 1]) / 2) : 0;
   const same = lanes.every((lane) => lane.commits === 0);
   const summary = same ? 'Same commit' : pair && !joint.length ? lanes[1].label : undefined;
+  // Replay the drawing only when the tips or their known history change between polls.
+  const drawing = JSON.stringify(repos.map((repo, i) => [repo.commit, lanes[i].commits]));
   const labels = lanes.map((lane, i) => {
     if (i) return lane.label;
     return pair ? compareCheckouts([repos[1], repos[0]])[1].label : 'Reference';
@@ -66,10 +68,10 @@ function CheckoutGraph({ devices }: { devices: Device[] }) {
       role="group"
       aria-label="Git checkout comparison across devices"
     >
-      <svg viewBox={`0 0 145 ${height}`} aria-hidden="true" preserveAspectRatio="none">
+      <svg key={drawing} viewBox={`0 0 145 ${height}`} aria-hidden="true" preserveAspectRatio="none">
         {joint.length > 0 && (
           <g className="joint">
-            <path d={`M8 ${origin} H24`} />
+            <path pathLength={1} d={`M8 ${origin} H24`} />
             <circle cx={8} cy={origin} r={4.3} />
           </g>
         )}
@@ -80,7 +82,7 @@ function CheckoutGraph({ devices }: { devices: Device[] }) {
           const curve = known ? `M24 ${origin} C41 ${origin}, 34 ${row}, 57 ${row} H136` : `M57 ${row} H136`;
           return (
             <g key={i} className={known ? (i ? 'peer' : 'reference') : 'unknown'}>
-              <path d={curve} />
+              <path pathLength={known ? 1 : undefined} d={curve} />
               {Array.from({ length: count }, (_, n) => (
                 <circle
                   className={n ? undefined : 'checkout-tip'}
@@ -88,6 +90,7 @@ function CheckoutGraph({ devices }: { devices: Device[] }) {
                   cx={136 - 14 * n}
                   cy={row}
                   r={4.3}
+                  style={{ animationDelay: `${410 - 42 * n}ms` }}
                 />
               ))}
             </g>

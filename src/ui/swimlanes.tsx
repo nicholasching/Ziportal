@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
@@ -17,7 +17,7 @@ import {
 import type { ViewState } from '../desktop/contract.js';
 import type { Attempt } from '../queue/types.js';
 import { CheckReveal, useCheckHistory } from './check-history.js';
-import { completed, formatDuration as duration, groupJobs, timeline } from './timeline.js';
+import { completed, connectors, formatDuration as duration, groupJobs, timeline } from './timeline.js';
 import './swimlanes.css';
 
 const platform = { windows: 'Windows', macos: 'macOS', linux: 'Linux', any: 'Any device' };
@@ -76,9 +76,11 @@ export function RunCard({ s, focus, inspect }: Props) {
   const active = jobs.some((j) => !completed(j));
   useEffect(() => {
     if (!open || !active || offline) return;
+    // Only the text needs a periodic React render. Lane geometry has its own frame clock.
+    setNow(Date.now());
     const timer = window.setInterval(() => {
       if (!document.hidden) setNow(Date.now());
-    }, 500);
+    }, 250);
     return () => window.clearInterval(timer);
   }, [active, offline, open]);
   if (!latest) return null;
@@ -138,6 +140,7 @@ export function RunCard({ s, focus, inspect }: Props) {
                 ) : (
                   <LaneChart
                     key={shown.jobs.at(-1)?.id}
+                    open={open}
                     run={shown === trace ? run : timeline(shown.jobs, shown.attempts, now)}
                     s={s}
                     inspect={inspect}
@@ -172,9 +175,52 @@ export function RunCard({ s, focus, inspect }: Props) {
 
 type Chart = ReturnType<typeof timeline>;
 const laneHeight = 37;
-function LaneChart({ run, s, inspect }: { run: Chart; s: ViewState; inspect: (id: string) => void }) {
+const at = (offset: number) => `min(100%, calc(100% * ${offset} / var(--span)))`;
+
+// Update one inherited value for the SVG and HTML layers together. Individual clocks,
+// CSS transitions or animating the whole React tree let bars drift away from wires.
+function useLiveScale(start: number, live: boolean) {
+  const chart = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const node = chart.current;
+    if (!node || !live) return;
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+    let frame = 0;
+    const draw = () => {
+      node.style.setProperty('--clock', String(Date.now() - start));
+      frame = requestAnimationFrame(draw);
+    };
+    const sync = () => {
+      cancelAnimationFrame(frame);
+      if (reduced.matches || document.hidden) node.style.removeProperty('--clock');
+      else draw();
+    };
+    sync();
+    reduced.addEventListener('change', sync);
+    document.addEventListener('visibilitychange', sync);
+    return () => {
+      cancelAnimationFrame(frame);
+      node.style.removeProperty('--clock');
+      reduced.removeEventListener('change', sync);
+      document.removeEventListener('visibilitychange', sync);
+    };
+  }, [start, live]);
+  return chart;
+}
+
+function LaneChart({
+  run,
+  open,
+  s,
+  inspect,
+}: {
+  run: Chart;
+  open: boolean;
+  s: ViewState;
+  inspect: (id: string) => void;
+}) {
   const { elapsed, active, rows } = run;
-  const height = laneHeight * (rows.length + 1);
+  const chart = useLiveScale(run.start, open && active);
   const ticks = [0, 0.25, 0.5, 0.75, 1];
   const device = (row: Chart['rows'][number]) => {
     const worker = row.attempt?.workerId;
@@ -182,68 +228,39 @@ function LaneChart({ run, s, inspect }: { run: Chart; s: ViewState; inspect: (id
     return name || platform[row.attempt?.environment.platform ?? row.job.target.platform];
   };
   return (
-    <div className="lane-chart">
+    <div
+      className="lane-chart"
+      ref={chart}
+      style={
+        {
+          '--span': `max(${Math.max(elapsed, 1)}, var(--clock, 0))`,
+          '--lane-step': laneHeight + 'px',
+        } as CSSProperties
+      }
+    >
       <div className="lane-canvas" aria-hidden="true">
         <div className="lane-ticks">
           {ticks.map((t) => (
             <span key={t}>{!t ? '0' : duration(elapsed * t)}</span>
           ))}
         </div>
-        <svg className="lane-wires" viewBox={'0 0 1000 ' + height} preserveAspectRatio="none">
+        <svg className="lane-wires">
           {ticks.map((t) => (
-            <path key={t} className="grid-line" d={'M' + 1000 * t + ' 0V' + height} />
+            <line key={t} className="grid-line" x1={percent(100 * t)} x2={percent(100 * t)} y2="100%" />
           ))}
-          <path className="root-line" d="M0 18.5H1000" />
-          {rows.map((row, i) => {
-            const y = (i + 1.5) * laneHeight;
-            const start = row.start * 10;
-            const end = row.end * 10;
-            const radius = Math.min(20, start / 2);
-            const back = Math.min(20, (1000 - end) / 2);
+          <line className="root-line" y1={laneHeight / 2} x2="100%" y2={laneHeight / 2} />
+          {connectors(rows).map(({ offset, index, returning, status }) => {
+            const top = laneHeight / 2;
+            const y = (index + 1.5) * laneHeight;
+            // Bend only at the coordinator, keeping the vertical segment on the timestamp.
+            const bend = offset === 0 || status === 'shared' ? 0 : returning ? 9 : -9;
             return (
-              <g key={row.key} className={'wire ' + row.status}>
-                <path
-                  d={[
-                    'M',
-                    start - radius * 2,
-                    18.5,
-                    'Q',
-                    start - radius,
-                    18.5,
-                    start - radius,
-                    27,
-                    'V',
-                    y - 8,
-                    'Q',
-                    start - radius,
-                    y,
-                    start,
-                    y,
-                  ].join(' ')}
-                />
-                {row.attempt?.endedAt != null && (
-                  <path
-                    className="return"
-                    d={[
-                      'M',
-                      end,
-                      y,
-                      'Q',
-                      end + back,
-                      y,
-                      end + back,
-                      y - 8,
-                      'V',
-                      27,
-                      'Q',
-                      end + back,
-                      18.5,
-                      end + back * 2,
-                      18.5,
-                    ].join(' ')}
-                  />
-                )}
-              </g>
+              <path
+                key={offset}
+                className={`wire ${status}${returning && status !== 'shared' ? ' return' : ''}`}
+                style={{ transform: `translateX(${at(offset)})` }}
+                d={bend ? `M${bend} ${top} Q0 ${top} 0 ${top + 9} V${y}` : `M0 ${top} V${y}`}
+              />
             );
           })}
         </svg>
@@ -292,19 +309,20 @@ function LaneChart({ run, s, inspect }: { run: Chart; s: ViewState; inspect: (id
               <span>{nested ? <CornerDownRight /> : <Device />}</span>
               <b>{device(row)}</b>
             </span>
-            <span className="lane-events">
-              <span className="lane-period" style={{ left: percent(row.start), width: percent(width) }} />
+            <span
+              className="lane-events"
+              style={
+                {
+                  '--from': at(row.from),
+                  '--to': row.until == null ? '100%' : at(row.until),
+                } as CSSProperties
+              }
+            >
+              <span className="lane-period" />
               <span
-                className={'lane-label ' + (outside ? 'outside' : '')}
-                style={
-                  outside
-                    ? row.start < 100 - row.end
-                      ? { left: 'calc(' + percent(row.end) + ' + 9px)', maxWidth: percent(99 - row.end) }
-                      : {
-                          right: 'calc(' + percent(100 - row.start) + ' + 9px)',
-                          maxWidth: percent(row.start),
-                        }
-                    : { left: percent(row.start), maxWidth: percent(width) }
+                className={
+                  'lane-label' +
+                  (outside ? (row.start < 100 - row.end ? ' outside after' : ' outside before') : '')
                 }
               >
                 <Icon />

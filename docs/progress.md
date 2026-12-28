@@ -1,6 +1,10 @@
 # Development status
 
-Ziportal 0.1.12 is a local development build. The generic application, CLI and sample project work together. Packaging and hardware validation are separate. [The setup guide](../README.md) starts with a disposable project.
+Ziportal 0.1.13 is a local development build. The generic application, CLI and sample project work together. Packaging and hardware validation are separate. [The setup guide](../README.md) starts with a disposable project.
+
+## Changes in 0.1.13
+
+**Overview** and the quick panel show a [review card](design-references.md#review-surfaces) when a project needs local trust. The live Activity chart moves the check bars and connectors together. Snapshots draws the branches from their shared origin and reveals the commit dots as it goes. Both graphs respect the system's reduced motion setting.
 
 ## Changes in 0.1.12
 

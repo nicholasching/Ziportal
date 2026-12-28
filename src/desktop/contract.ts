@@ -52,12 +52,14 @@ export type Action =
   | { kind: 'select' | 'remove-project'; id: string }
   | { kind: 'trust' | 'distrust'; projectId: string; version: number }
   | { kind: 'review-commands'; version: number; proposalId?: string }
+  | { kind: 'source-candidates'; version: number }
+  | { kind: 'review-source'; version: number; path: string; digest: string }
   | { kind: 'manage'; page: Page }
   | { kind: 'publish'; name: string; planId?: string }
   | { kind: 'check'; full?: boolean }
   | { kind: 'trace'; ids: string[] }
   | { kind: 'revoke' | 'approve' | 'result' | 'retire' | 'confirm' | 'remove-session'; id: string }
-  | { kind: 'propose'; recipe: Recipe }
+  | { kind: 'propose'; recipe: Recipe; version: number }
   | { kind: 'starter'; script: string; smoke: boolean }
   | { kind: 'check-view'; view: CheckView }
   | { kind: 'configure'; settings: Partial<WorkerSettings> }
@@ -129,6 +131,8 @@ export interface ViewState {
 }
 export interface Reply {
   state: ViewState;
+  candidates?: { path: string; digest: string; size: number }[];
+  sourceText?: string;
   commands?: Record<string, string>;
   message?: string;
   transfer?: { changed: number; removed: number };

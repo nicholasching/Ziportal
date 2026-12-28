@@ -31,6 +31,8 @@ Base the candidate on `rules show`. Save the complete [recipe](../src/policy/typ
 - Use relative paths in each rule. Keep a conservative fallback and existing milestone requirements. To require both platforms, set `"targets": [{"platform":"macos"},{"platform":"windows"}]`. A suite's `platforms` limits where it is applicable. An unconstrained job can pass on one machine.
 - Include examples for affected, unaffected, mixed, moved, configuration and unknown paths. Each example supplies a name, paths and expected suite IDs. Check target applicability in the actual plan too.
 
+If a mandatory source module is filtered, run `ziportal rules source-candidates` on the coordinator for eligible paths, byte counts and digests. The optional recipe field `sourceAllowlist` is an array of objects with only `path` and `digest`. Keep existing entries when updating unrelated rules. A proposal containing an exception requires [individual source review](storage.md#source-allowlist) and device trust even if it only runs fixtures. Never add an exception merely to clear a failing check.
+
 Reuse an equivalent unapproved proposal whose `baseVersion` equals the current revision. Otherwise replace the placeholder below with the file path. The command stores a proposal in private coordinator state.
 
 ```sh

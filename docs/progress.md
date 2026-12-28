@@ -1,6 +1,10 @@
 # Development status
 
-Ziportal 0.1.9 is a local development build. The generic application, CLI and sample project work together. Packaging and hardware validation are separate. [The setup guide](../README.md) starts with a disposable project.
+Ziportal 0.1.10 is a local development build. The generic application, CLI and sample project work together. Packaging and hardware validation are separate. [The setup guide](../README.md) starts with a disposable project.
+
+## Changes in 0.1.10
+
+The coordinator can propose narrowly scoped [source exceptions](storage.md#source-allowlist) from the active recipe or an existing proposal. Capture and transfer validate exact reviewed bytes. **Snapshots** compares linked checkouts in one shared graph. The [Codex guide](codex.md) covers proactive maintenance, installation, updates and project setup.
 
 ## Changes in 0.1.9
 

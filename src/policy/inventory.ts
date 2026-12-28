@@ -1,6 +1,7 @@
 import { lstatSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { readRegular } from '../storage/files.js';
+import type { SourcePin } from '../storage/types.js';
 import { checkPath, excludedPath, sha256 } from '../storage/manifest.js';
 import { assert, scriptDigest, scriptName } from './recipe.js';
 import type { Project, ReadBlob, SnapshotManifest } from './types.js';
@@ -48,12 +49,17 @@ function inspect(paths: string[], bytes?: Buffer): Inventory {
 }
 
 /** Enrollment records path names and digests only. No config imports or package manager invocation. */
-export function inspectCheckout(root: string): Inventory {
+export function inspectCheckout(root: string, pins: readonly SourcePin[] = []): Inventory {
   const paths: string[] = [];
   function visit(folder: string): void {
     for (const child of readdirSync(join(root, folder), { withFileTypes: true })) {
       const path = (folder ? folder + '/' : '') + child.name.normalize('NFC');
-      if (excludedPath(path) || child.isSymbolicLink()) continue;
+      if (child.isSymbolicLink()) continue;
+      if (excludedPath(path)) {
+        const pin = pins.find((entry) => entry.path === path);
+        if (pin && child.isFile() && sha256(readRegular(root, path).bytes) === pin.digest) paths.push(path);
+        continue;
+      }
       checkPath(path);
       if (child.isDirectory()) {
         if (!lstatSync(join(root, path, '.git'), { throwIfNoEntry: false })) visit(path);

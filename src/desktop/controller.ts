@@ -423,6 +423,12 @@ export class Controller {
         data.commands = Object.fromEntries(Object.values(commands).map((body) => [scriptDigest(body), body]));
         break;
       }
+      case 'source-candidates':
+        data.candidates = policy.sourceCandidates(id, action.version);
+        break;
+      case 'review-source':
+        data.sourceText = policy.reviewSource(id, action.version, action.path, action.digest);
+        break;
       case 'distrust':
         if (action.projectId !== project().id)
           throw new Error('Selection changed. Review the selected project.');
@@ -608,7 +614,8 @@ export class Controller {
         break;
       }
       case 'propose':
-        policy.propose(id, action.recipe);
+        if (action.version !== project().version) throw new Error('Review the current revision.');
+        policy.propose(id, action.recipe, action.version);
         break;
       case 'approve':
         policy.approve(id, action.id);

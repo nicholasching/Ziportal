@@ -68,7 +68,7 @@ this repository's required verification steps. If Ziportal is unavailable
 or the checkout is unenrolled, continue with the normal workflow.
 ```
 
-For a dedicated review, use the [optional audit prompt](../README.md#everyday-development). See [how to prepare and review a proposal](policy.md#prepare-a-proposal-with-the-cli) for the exact commands and file format.
+For a dedicated review, use the [optional audit prompt](../README.md#everyday-development). See [how to prepare and review a proposal](policy.md#prepare-a-proposal-with-the-cli) for the exact commands and file format. If a required input exists in the checkout but is excluded from snapshots, identify the filter and flag it for the owner. Preserve existing [source exceptions](storage.md#source-allowlist) when editing unrelated rules. Leave file inclusion and fingerprint renewal to explicit review.
 
 ## Verify a checkpoint
 

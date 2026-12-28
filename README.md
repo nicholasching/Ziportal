@@ -2,7 +2,7 @@
 
 Ziportal queues development checks for your own machines, opens a live preview on a chosen desktop and keeps an optional source copy usable offline. A Mac or PC can coordinate work and run checks at the same time. The CLI, menu bar and system tray share the same local state.
 
-**Development preview · 0.1.9** · [What has been tested](docs/progress.md) · [Desktop builds](docs/packaging.md) · [Try the sample project](examples/README.md)
+**Development preview · 0.1.10** · [What has been tested](docs/progress.md) · [Desktop builds](docs/packaging.md) · [Try the sample project](examples/README.md)
 
 [Set up Codex on your devices](#set-up-codex) · [Copy the project setup prompt](#one-time-project-prompt) · [Maintain test coverage](#everyday-development)
 
@@ -35,9 +35,13 @@ In **Settings → Latest checks**, choose **Status line** for four stages on eve
 
 On **Overview**, choose a source, profile and destination. The preview button changes to **Stop preview** when the chosen window is running, including after a manual launch on the other computer. Remote control requires two updated desktops, source access, trust and permission on the receiving device.
 
-Open **Snapshots → Source and snapshots** for the branch, commit, pending changes, tracking counts and installed snapshot on each reporting device. A GitHub remote on a local checkout opens in your browser when you click its name. The [device status guide](docs/storage.md#compare-checkouts-and-snapshots) explains what stays local and how to link an existing checkout.
+Open **Snapshots → Source and snapshots** to compare connected Git checkouts on one graph. Each peer's label compares its commit with the first linked device. The branch line shows that checkout's local edits and tracking branch separately. A GitHub remote on a local checkout opens in your browser when you click its name. The [device status guide](docs/storage.md#compare-checkouts-and-snapshots) explains what stays local and how to link an existing checkout.
 
-![A paired Atlas example with two commits ahead and one behind its tracking branch](docs/images/paired-snapshots.png)
+![Two Atlas devices on divergent commits, each in sync with its own tracking branch](docs/images/paired-snapshots.png)
+
+## Include a filtered source file
+
+If a source module such as `secrets.ts` is missing from a test workspace, open **Test rules → Source allowlist → Manage files** on the coordinator. For a pending test proposal, choose **Edit allowlist** on that proposal to keep its checks. Review the file locally before including it. Only its exact path and fingerprint can be approved for this project. [Review limits and how to renew or remove an entry](docs/storage.md#source-allowlist).
 
 ## Stop tracking a project
 

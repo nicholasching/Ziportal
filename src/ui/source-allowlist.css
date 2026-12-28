@@ -1,0 +1,80 @@
+.source-pins {
+  display: grid;
+  gap: 10px;
+}
+.source-pins.embedded {
+  border-block: 1px solid var(--soft);
+  padding-block: 12px;
+}
+.source-pins .pin-entry {
+  background: var(--wash);
+  padding: 10px 12px;
+  border-radius: 11px;
+}
+.source-pins code,
+.source-dialog code {
+  direction: ltr;
+  unicode-bidi: isolate;
+  white-space: pre-wrap;
+}
+.file-digest {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px;
+  margin-top: 5px;
+  color: var(--muted);
+  font-size: 11px;
+}
+dialog.source-dialog {
+  width: min(660px, 90vw);
+  padding: 24px;
+}
+.source-dialog > .form {
+  max-height: calc(90vh - 50px);
+}
+.source-dialog header h2 {
+  font-size: 19px;
+  margin-bottom: 3px;
+}
+.source-dialog p {
+  font-size: 13px;
+}
+.source-dialog .file-intro,
+.source-dialog .file-body,
+.source-files {
+  overflow-y: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.source-dialog .file-intro {
+  flex-shrink: 0;
+  max-height: 22vh;
+}
+.source-dialog .file-body {
+  line-height: 1.55;
+  tab-size: 2;
+}
+.source-files .row {
+  padding: 12px 0;
+  border-top: 1px solid var(--soft);
+}
+.source-files .row:last-child {
+  border-bottom: 1px solid var(--soft);
+}
+.source-files .row .buttons {
+  padding-top: 0;
+  flex-shrink: 0;
+}
+.source-files .row > button,
+.source-files .row .buttons > button {
+  min-height: 32px;
+  padding: 5px 10px;
+}
+.source-files .row > svg.wait {
+  color: var(--wait);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .source-dialog .file-body {
+    animation: open-dialog 160ms ease-out;
+  }
+}

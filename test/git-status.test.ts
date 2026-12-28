@@ -12,6 +12,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
+import { compareCheckouts } from '../src/ui/checkout-comparison.js';
 import { gitStatus, peekGitStatus, requireGitCheckout, sanitizeGitStatus } from '../src/app/git-status.js';
 
 function checkout(t: TestContext) {
@@ -44,6 +45,13 @@ function checkout(t: TestContext) {
     return git('rev-parse', 'HEAD').slice(0, 8);
   };
   return { root, path, git, write, commit };
+}
+
+async function summary(path: string) {
+  const git = await gitStatus(path);
+  assert.ok(git.state === 'git' && git.recent?.length);
+  const { recent: _recent, ...rest } = git;
+  return rest;
 }
 
 const clean = {
@@ -106,7 +114,7 @@ test('Git status uses local tracking refs and no credentials, paths or untrusted
     }
   });
   for (const key of inherited) process.env[key] = join(path, 'unexpected');
-  assert.deepEqual(await gitStatus(path), {
+  assert.deepEqual(await summary(path), {
     ...clean,
     commit: head,
     staged: 1,
@@ -129,8 +137,8 @@ test('Git status supports detached linked worktrees and SSH URLs without an upst
   const linked = join(root, 'linked');
   git('worktree', 'add', '-q', '--detach', linked);
   const expected = { ...clean, commit: head, remote: 'github.com/Example/Repo', github: 'Example/Repo' };
-  assert.deepEqual(await gitStatus(path), expected);
-  assert.deepEqual(await gitStatus(linked), {
+  assert.deepEqual(await summary(path), expected);
+  assert.deepEqual(await summary(linked), {
     state: 'git',
     detached: true,
     staged: 0,
@@ -151,7 +159,7 @@ test('Status is scoped to the enrolled subdirectory and skips the old path in re
   git('mv', 'folder/before', 'folder/after');
   write('unrelated', 'outside');
   git('remote', 'add', 'origin', 'file:///private/sensitive.git');
-  assert.deepEqual(await gitStatus(nested), { ...clean, commit: head, staged: 1 });
+  assert.deepEqual(await summary(nested), { ...clean, commit: head, staged: 1 });
 });
 
 test('Merge conflicts have their own count and do not reveal conflicted paths', async (t) => {
@@ -162,7 +170,7 @@ test('Merge conflicts have their own count and do not reveal conflicted paths', 
   git('checkout', '-q', 'main');
   const head = commit('note', 'local\n');
   assert.throws(() => git('merge', '--no-edit', 'other'));
-  assert.deepEqual(await gitStatus(path), { ...clean, commit: head, conflicts: 1 });
+  assert.deepEqual(await summary(path), { ...clean, commit: head, conflicts: 1 });
 });
 
 test('Git status fails closed on executable filters and never invokes them', async (t) => {
@@ -253,4 +261,83 @@ test('Peer status is reconstructed from bounded metadata and sanitized remote id
       github: 'User/Project',
     },
   );
+});
+
+test('checkout graph compares recent tips across devices independently of branch, edits or upstream', async (t) => {
+  const { root, path, git, commit, write } = checkout(t);
+  const base = commit('base', 'initial');
+  // Both worktrees have an independent tip and neither has an upstream.
+  git('checkout', '-qb', 'peer');
+  commit('remote', 'peer');
+  const peerPath = join(root, 'peer');
+  git('worktree', 'add', '-q', '--detach', peerPath);
+  git('checkout', '-q', 'main');
+  commit('local', 'one');
+  commit('local', 'two');
+  const samePath = join(root, 'same');
+  git('worktree', 'add', '-q', '--detach', samePath);
+  write('local', 'edited');
+  const earlierPath = join(root, 'earlier');
+  git('worktree', 'add', '-q', '--detach', earlierPath, base);
+  const [local, peer, same, earlier] = await Promise.all(
+    [path, peerPath, samePath, earlierPath].map(gitStatus),
+  );
+  assert.ok(local.state === 'git' && peer.state === 'git' && same.state === 'git' && earlier.state === 'git');
+  assert.equal(local.modified, 1);
+  assert.equal(same.modified, 0);
+  assert.equal(local.recent?.length, 3);
+  assert.ok(local.recent?.every((id) => /^[0-9a-f]{24}$/.test(id)));
+  assert.equal(JSON.stringify(local).includes(git('rev-parse', 'HEAD')), false);
+  assert.deepEqual(sanitizeGitStatus(local), local);
+  assert.deepEqual(compareCheckouts([local]), []);
+  assert.deepEqual(compareCheckouts([local, same]), [{ commits: 0 }, { commits: 0, label: 'Same commit' }]);
+  assert.deepEqual(compareCheckouts([local, peer, earlier, same]), [
+    { commits: 2 },
+    { commits: 1, label: '1 ahead · 2 behind' },
+    { commits: 0, label: '2 behind' },
+    { commits: 2, label: 'Same commit' },
+  ]);
+  assert.deepEqual(compareCheckouts([earlier, local]), [{ commits: 0 }, { commits: 2, label: '2 ahead' }]);
+  assert.deepEqual(compareCheckouts([local, peer, { commit: '12345678' }]), [
+    { commits: 2 },
+    { commits: 1, label: '1 ahead · 2 behind' },
+    { label: 'Different commits' },
+  ]);
+  assert.deepEqual(compareCheckouts([local, { commit: local.commit }]), [{}, { label: 'Matching short ID' }]);
+});
+
+test('checkout graph stops at merge commits and omits unsupported distances', async (t) => {
+  const { path, git, commit, root } = checkout(t);
+  commit('base', 'initial');
+  git('checkout', '-qb', 'other');
+  commit('other', 'one');
+  git('checkout', '-q', 'main');
+  commit('local', 'one');
+  const earlier = join(root, 'earlier');
+  git('worktree', 'add', '-q', '--detach', earlier);
+  git('merge', '--no-edit', 'other');
+  const [merged, parent] = await Promise.all([gitStatus(path), gitStatus(earlier)]);
+  assert.ok(merged.state === 'git' && parent.state === 'git');
+  assert.equal(merged.recent?.length, 1);
+  assert.deepEqual(compareCheckouts([parent, merged]), [{}, { label: 'Different commits' }]);
+});
+
+test('recent checkout metadata is bounded and excludes malformed or repeated identifiers', async (t) => {
+  const { path, git, commit } = checkout(t);
+  commit('a', 'first');
+  for (let i = 0; i < 18; i++) git('commit', '--allow-empty', '-qm', 'test');
+  const report = await gitStatus(path);
+  assert.ok(report.state === 'git');
+  assert.equal(report.recent?.length, 17);
+  const { recent, ...minimal } = report;
+  for (const value of [
+    [...recent!, 'f'.repeat(24)],
+    ['a'.repeat(40)],
+    ['invalid'],
+    [recent![0], recent![0]],
+    [],
+    'secret',
+  ]) {
+    assert.deepEqual(sanitizeGitStatus({ ...report, recent: value }), minimal);
+  }
 });

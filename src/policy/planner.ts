@@ -80,6 +80,9 @@ export function signature(recipe: Recipe, suite: Suite): string {
       exclusive: resources.exclusive?.length ? sorted(resources.exclusive) : undefined,
     },
     requires: suite.requires?.length ? sorted(suite.requires) : undefined,
+    sourceAllowlist: recipe.sourceAllowlist?.length
+      ? sorted(recipe.sourceAllowlist.map(({ path, digest }) => path + ':' + digest))
+      : undefined,
     manualOnly: suite.manualOnly || undefined,
   };
   return sha256(

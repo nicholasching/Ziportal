@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { lstat } from 'node:fs/promises';
 import { delimiter, dirname, isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -11,6 +12,8 @@ export type GitStatus =
       branch?: string;
       detached: boolean;
       commit?: string;
+      /** Opaque fingerprints from HEAD back through an unbroken linear history. */
+      recent?: string[];
       staged: number;
       modified: number;
       untracked: number;
@@ -25,6 +28,8 @@ export type GitStatus =
 // Git for Windows translates /dev/null itself. Node's Win32 device path is
 // rejected as an invalid config file before Git can inspect the checkout.
 const gitNull = '/dev/null';
+const historyLimit = 17;
+const objectId = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const run = promisify(execFile);
 interface Reading {
   status?: GitStatus;
@@ -97,6 +102,16 @@ export function sanitizeGitStatus(value: unknown): GitStatus {
     ...identity(v.remote),
   };
   if (typeof v.commit === 'string' && /^[a-f0-9]{8}$/.test(v.commit)) status.commit = v.commit;
+  const recent = v.recent;
+  if (
+    status.commit &&
+    Array.isArray(recent) &&
+    recent.length > 0 &&
+    recent.length <= historyLimit &&
+    Array.from(recent).every((s) => typeof s === 'string' && /^[a-f0-9]{24}$/.test(s)) &&
+    new Set(recent).size === recent.length
+  )
+    status.recent = [...recent];
   if (!v.detached && safeRef(v.branch)) {
     status.branch = v.branch;
     if (safeRef(v.upstream)) {
@@ -108,6 +123,28 @@ export function sanitizeGitStatus(value: unknown): GitStatus {
     }
   }
   return status;
+}
+
+// Walk from the exact observed tip, even if HEAD moves while we read it. Stop at
+// merges and shallow boundaries rather than inferring a distance through them.
+async function recentCommits(head: string, git: (...args: string[]) => Promise<string[]>) {
+  const tag = (oid: string) =>
+    createHash('sha256')
+      .update('ziportal.git.v1:' + oid)
+      .digest('hex')
+      .slice(0, 24);
+  const recent = [tag(head)];
+  const [log] = await git('rev-list', '--parents', '--max-count=' + historyLimit, head, '--').catch(() => [
+    '',
+  ]);
+  let expected = head;
+  for (const row of log.trim().split(/\r?\n/)) {
+    const [id, parent, merge] = row.split(' ');
+    if (id !== expected || merge || !objectId.test(parent) || recent.length === historyLimit) break;
+    recent.push(tag(parent));
+    expected = parent;
+  }
+  return recent;
 }
 
 async function checkoutRoot(path: string) {
@@ -220,8 +257,13 @@ async function inspect(checkout: string): Promise<GitStatus> {
       const name = line.slice(14);
       if (name === '(detached)') status.detached = true;
       else status.branch = name;
-    } else if (line.startsWith('# branch.oid ')) status.commit = line.slice(13, 21);
-    else if (line.startsWith('# branch.upstream ')) status.upstream = line.slice(18);
+    } else if (line.startsWith('# branch.oid ')) {
+      const head = line.slice(13);
+      if (objectId.test(head)) {
+        status.commit = head.slice(0, 8);
+        status.recent = await recentCommits(head, git);
+      }
+    } else if (line.startsWith('# branch.upstream ')) status.upstream = line.slice(18);
     else if (line.startsWith('# branch.ab ')) {
       const ab = /^# branch\.ab \+(\d+) -(\d+)$/.exec(line);
       if (ab) [status.ahead, status.behind] = [Number(ab[1]), Number(ab[2])];

@@ -44,6 +44,7 @@ import { MiniCard, newOutcome, actionUpdate, type Update } from './cards.js';
 import { Branch, Steps, Mosaic } from './glyphs.js';
 import { Checks, ActivityPage } from './tracking.js';
 import { ScriptReview } from './script-review.js';
+import { SourceAllowlist } from './source-allowlist.js';
 import { Dropdown } from './dropdown.js';
 import './style.css';
 import './dropdown.css';
@@ -1023,13 +1024,14 @@ function Snapshots({ s, run }: Screen) {
 }
 
 function Rules({ s, run }: Screen) {
-  const [editing, setEditing] = useState(false);
+  const [editVersion, setEditVersion] = useState<number>();
   const [access, setAccess] = useState(false);
   const [value, setValue] = useState('');
   const [invalid, setInvalid] = useState('');
   const [pin, setPin] = useState(s.project?.scripts.includes('test') ? 'test' : '');
   const [smoke, setSmoke] = useState(false);
   if (!s.project || !s.rules) return <Welcome run={run} />;
+  const editing = editVersion === s.project.version;
   return (
     <>
       <div className="title">
@@ -1043,7 +1045,7 @@ function Rules({ s, run }: Screen) {
           <button
             onClick={() => {
               setValue(JSON.stringify(s.rules, null, 2));
-              setEditing(!editing);
+              setEditVersion(editing ? undefined : s.project!.version);
             }}
           >
             <Code2 />
@@ -1059,6 +1061,7 @@ function Rules({ s, run }: Screen) {
           </div>
           <p>Trust only sources you control. A trusted recipe can run project code on this device.</p>
           <ScriptReview s={s} recipe={s.rules} />
+          <SourceAllowlist s={s} run={run} embedded />
           <details>
             <summary>Review all checks and resource limits</summary>
             <pre>{JSON.stringify(s.rules.suites, null, 2)}</pre>
@@ -1120,8 +1123,12 @@ function Rules({ s, run }: Screen) {
             onClick={async () => {
               try {
                 setInvalid('');
-                const reply = await run({ kind: 'propose', recipe: JSON.parse(value) });
-                if (reply) setEditing(false);
+                const reply = await run({
+                  kind: 'propose',
+                  version: editVersion,
+                  recipe: JSON.parse(value),
+                });
+                if (reply) setEditVersion(undefined);
               } catch {
                 setInvalid('Enter valid JSON.');
               }
@@ -1131,13 +1138,16 @@ function Rules({ s, run }: Screen) {
           </button>
         </section>
       )}
+      {s.project.trusted && s.shared && <SourceAllowlist s={s} run={run} />}
       {s.proposals.map((p) => (
         <section key={p.id} className="card form">
           <div className="heading">
             <GitBranch />
             Proposed revision {p.baseVersion + 1}
+            <small>{short(p.id)}</small>
           </div>
           <ScriptReview s={s} recipe={p.recipe} proposalId={p.id} />
+          <SourceAllowlist s={s} run={run} proposal={p} embedded />
           <div className="comparison headings">
             <b>Example</b>
             <b>Current checks</b>

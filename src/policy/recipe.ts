@@ -1,5 +1,5 @@
 import { identifier, isFixture, submission } from '../queue/validation.js';
-import { checkDigest, checkPath, sha256 } from '../storage/manifest.js';
+import { checkDigest, checkPath, sha256, validateSourcePins } from '../storage/manifest.js';
 import type { CatalogItem, Project, Recipe, Suite, Target } from './types.js';
 
 export const milestones = ['routine', 'stage', 'release', 'full'] as const;
@@ -140,7 +140,18 @@ function validateSuite(suite: Suite): void {
 
 /** Rules are data. Reject unknown fields to keep unsupported syntax from silently reducing coverage. */
 export function validateRecipe(recipe: Recipe): Recipe {
-  objectKeys(recipe, ['suites', 'rules', 'initial', 'fallback', 'targets', 'required', 'examples', 'smoke']);
+  objectKeys(recipe, [
+    'suites',
+    'rules',
+    'initial',
+    'fallback',
+    'targets',
+    'required',
+    'examples',
+    'smoke',
+    'sourceAllowlist',
+  ]);
+  if (recipe.sourceAllowlist !== undefined) validateSourcePins(recipe.sourceAllowlist);
   array(recipe.suites, true);
   array(recipe.rules);
   array(recipe.examples, true);

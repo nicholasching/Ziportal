@@ -29,7 +29,7 @@ import {
 
 const program = new Command()
   .name('ziportal')
-  .version('0.1.9')
+  .version('0.1.10')
   .description('Coordinate local and paired devices, trusted checks, previews and offline snapshots.')
   .option('-p, --project <id-or-name>', 'enrolled project, inferred from the current checkout')
   .option('--home <path>', 'private application data directory')
@@ -250,6 +250,13 @@ program
 const rules = program.command('rules').description('Check, compare and approve deterministic rule changes');
 rules.command('show').action(() => print(portal.policy.policy(current().id)));
 rules.command('inventory').action(() => print(portal.policy.inventory(current().id)));
+rules
+  .command('source-candidates')
+  .description('List eligible filtered source files and SHA-256 fingerprints for local review')
+  .action(() => {
+    const p = current();
+    print(portal.policy.sourceCandidates(p.id, p.version));
+  });
 rules.command('check').action(() => {
   const p = current();
   print({ findings: portal.policy.check(p.id, portal.capture(p.id)), reviews: portal.policy.reviews(p.id) });

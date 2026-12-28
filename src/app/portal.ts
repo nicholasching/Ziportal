@@ -44,7 +44,7 @@ export class Portal {
     this.state = new State(home);
     const { db } = this.state;
     this.queue = new Queue(db);
-    this.storage = new SnapshotStore(db, this.state.home);
+    this.storage = new SnapshotStore(db, this.state.home, (id) => this.policy.trustedSources(id));
     this.previews = new PreviewRegistry(db, this.state.home);
     this.policy = new Policy(db, Date.now, this.storage.readBlob.bind(this.storage));
     this.delivery = new Delivery(this.state);

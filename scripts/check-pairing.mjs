@@ -2,7 +2,7 @@
 // Only the native folder picker is substituted. All state changes use visible controls.
 import { _electron as electron } from 'playwright';
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -150,6 +150,11 @@ try {
       },
     ).trim();
   git('init', '-q', '-b', 'notes');
+  const included = 'secrets.ts';
+  const excluded = 'credentials.ts';
+  const moduleText = 'export function readLabel() { return "demo" }';
+  appendFileSync(join(source, included), moduleText);
+  appendFileSync(join(source, excluded), 'excluded');
   git('add', '.');
   git('commit', '-qm', 'Start notebook');
   git('remote', 'add', 'origin', 'https://github.com/example/atlas.git');
@@ -158,8 +163,11 @@ try {
   git('branch', '--set-upstream-to=origin/main');
   git('commit', '--allow-empty', '-qm', 'Local change');
   git('commit', '--allow-empty', '-qm', 'Second local change');
+  const laptop = join(root, 'Laptop checkout');
+  cpSync(source, laptop, { recursive: true });
+  git('-C', laptop, 'checkout', '-q', '-b', 'main', 'origin/main');
   const { page: host } = await open('host', [source, feature]);
-  let { page: peer, app: peerApp } = await open('peer', [store]);
+  let { page: peer, app: peerApp } = await open('peer', [store, laptop]);
   await screenshot(host, 'empty');
   await host.getByRole('main').getByRole('button', { name: 'Add project' }).click();
   await host.getByRole('heading', { name: 'Atlas', exact: true }).waitFor();
@@ -178,7 +186,23 @@ try {
   await host.getByText('Script fingerprint').click();
   await host.keyboard.press('Escape');
   await screenshot(host, 'review');
-  await button(host, 'Approve revision').click();
+  // Review an excluded module on top of a pending recipe without losing the test or smoke suite.
+  await button(host, 'Edit allowlist').click();
+  const editor = host.getByRole('dialog', { name: 'Source allowlist' });
+  await button(editor, 'Review file').waitFor();
+  assert.equal(await editor.getByText(excluded, { exact: true }).count(), 0);
+  await button(editor, 'Review file').click();
+  await editor.getByText(moduleText, { exact: true }).waitFor();
+  await screenshot(host, 'source-review');
+  await button(editor, 'Include file').click();
+  await button(editor, 'Create proposal').click();
+  await host.locator('dialog.source-dialog').waitFor({ state: 'detached' });
+  const reviewed = host
+    .locator('section.card.form')
+    .filter({ has: host.locator('.pin-entry').getByText(included, { exact: true }) });
+  await script(reviewed).waitFor();
+  assert.equal(await button(host, 'Approve revision').count(), 2);
+  await button(reviewed, 'Approve revision').click();
   await script(host).waitFor();
   await button(host, 'Trust revision 2').click();
   await button(host, 'Trust revision 2').waitFor({ state: 'detached' });
@@ -206,6 +230,8 @@ try {
   assert.equal(await button(peer, 'Start preview').isDisabled(), true);
   await go(peer, 'Test rules');
   await script(peer).waitFor();
+  await peer.getByText(included, { exact: true }).waitFor();
+  assert.equal(await peer.getByText(moduleText, { exact: true }).count(), 0);
   assert.equal(await peer.getByText('node dev.js').count(), 0);
   await screenshot(peer, 'local-trust');
   // The host is paused and the peer has yet to approve the script.
@@ -292,6 +318,8 @@ try {
     readFileSync(join(source, 'renderer/app.js'), 'utf8'),
   );
   assert.ok(!existsSync(join(store, '.git')));
+  assert.equal(readFileSync(join(store, included), 'utf8'), moduleText);
+  assert.ok(!existsSync(join(store, excluded)));
   await go(host, 'Snapshots');
   await poll(
     host,
@@ -300,15 +328,15 @@ try {
   );
   await host.keyboard.press('Escape');
   const status = host.getByLabel('Source and snapshots');
-  await status.getByText('2 ahead', { exact: true }).waitFor();
-  await status.getByText('1 behind', { exact: true }).waitFor();
+  await status.getByLabel('2 ahead', { exact: true }).waitFor();
+  await status.getByLabel('1 behind', { exact: true }).waitFor();
   await status.getByRole('button', { name: 'github.com/example/atlas' }).waitFor();
   assert.equal(await status.locator('.git-line .git-origin').count(), 1);
-  await screenshot(host, 'paired-snapshots');
+  assert.equal(await status.locator('.checkout-graph').count(), 0);
   await peer.keyboard.press('Escape');
   await poll(
     peer,
-    () => peer.getByLabel('Source and snapshots').getByText('2 ahead', { exact: true }).isVisible(),
+    () => peer.getByLabel('Source and snapshots').getByLabel('2 ahead', { exact: true }).isVisible(),
     'shared Git status',
   );
   await peer.keyboard.press('Escape');
@@ -319,11 +347,35 @@ try {
   git('update-ref', 'refs/remotes/origin/main', git('rev-parse', 'HEAD'));
   const synced = status.locator('.git-line .in-sync[title*="origin/main"]');
   await poll(host, () => synced.isVisible(), 'inline upstream status');
-  assert.equal(await status.locator('.comparison').count(), 0);
+  assert.equal(await status.locator('.checkout-graph').count(), 0);
   const branchBox = await status.locator('.git-line .repo-label').boundingBox();
   const syncBox = await synced.boundingBox();
   assert.ok(Math.abs(branchBox.y - syncBox.y) < 3, 'sync state shares the branch row');
-  git('update-ref', 'refs/remotes/origin/main', upstream);
+  // Both tracking refs now match their local branch. The two checkouts still differ.
+  await button(peer, 'Link checkout').click();
+  await button(peer, 'Link checkout').waitFor({ state: 'detached' });
+  await go(peer, 'Test rules');
+  await button(peer, 'Trust revision 2').click();
+  await button(peer, 'Trust revision 2').waitFor({ state: 'detached' });
+  await go(peer, 'Snapshots');
+  const comparison = (page, label) => page.locator('.checkout-name').getByText(label).isVisible();
+  await poll(host, () => comparison(host, '1 ahead · 2 behind'), 'peer compared to host');
+  await poll(peer, () => comparison(peer, '2 ahead · 1 behind'), 'host compared to peer');
+  assert.equal(await status.locator('.checkout-graph').count(), 1);
+  assert.equal(await status.locator('.checkout-graph .checkout-tip').count(), 2);
+  assert.equal(await status.locator('.git-line .git-origin').count(), 1);
+  assert.equal(await status.locator('.checkout-graph .peer .checkout-tip').count(), 1);
+  await screenshot(host, 'paired-snapshots');
+  // A shared tip survives separate working edits. These edits remain local.
+  git('-C', laptop, 'checkout', '-q', 'notes');
+  appendFileSync(join(laptop, 'dev.js'), '\n// Unsaved test change\n');
+  await poll(host, () => comparison(host, 'Same commit'), 'same commit after change of branch');
+  await status.getByText('1 modified', { exact: true }).waitFor();
+  assert.equal(await status.locator('.checkout-graph .reference .checkout-tip').count(), 2);
+  await poll(peer, () => comparison(peer, 'Same commit'), 'same tip on the companion');
+  await peer.emulateMedia({ colorScheme: 'dark' });
+  await screenshot(peer, 'same-checkout-dark');
+  await peer.emulateMedia({ colorScheme: 'light' });
   await go(host, 'Overview');
   await host.getByLabel('Source session').selectOption({ label: 'Main checkout' });
   await host.getByLabel('Open on').selectOption({ label: 'Test companion' });

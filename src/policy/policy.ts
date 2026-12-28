@@ -136,9 +136,9 @@ export class Policy extends Registry {
   }
 
   plan(project: string, source: SnapshotManifest, config: PlanOptions = {}): Plan {
-    const manifest = validateManifest(source);
     return this.atomic(() => {
       const p = this.local(this.get(project));
+      const manifest = validateManifest(source, this.trustedSources(p.id));
       assert(manifest.projectId === p.id, 'Snapshot belongs to another project');
       const recipe = this.policy(p.id);
       const options = normalize(recipe, config);

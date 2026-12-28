@@ -1,3 +1,8 @@
+export interface SourcePin {
+  path: string;
+  digest: string;
+}
+
 export interface SnapshotManifest {
   id: string;
   projectId: string;

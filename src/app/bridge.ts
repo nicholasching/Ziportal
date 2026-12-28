@@ -9,8 +9,19 @@ import {
   type WorkerClient,
 } from '../queue/index.js';
 import { submission } from '../queue/validation.js';
-import { publicSession, validateManifest, type PreviewSession, type Publication } from '../storage/index.js';
-import { MAX_FILE_BYTES, MAX_SOURCE_BYTES } from '../storage/manifest.js';
+import {
+  publicSession,
+  type PreviewSession,
+  type Publication,
+  type SnapshotManifest,
+} from '../storage/index.js';
+import {
+  reviewedEntries,
+  sourceText,
+  MAX_FILE_BYTES,
+  MAX_SOURCE_BYTES,
+  REVIEW_LIMIT,
+} from '../storage/manifest.js';
 import type { CatalogItem } from '../policy/index.js';
 import { ProjectNameConflict } from '../policy/registry.js';
 import type { Portal } from './portal.js';
@@ -442,15 +453,21 @@ export class Bridge {
   ) {
     const { storage } = this.portal;
     signal?.throwIfAborted();
-    const manifest = validateManifest(await this.request(client, projectId, 'manifest', { id }));
+    const incoming = await this.request<SnapshotManifest>(client, projectId, 'manifest', { id });
     signal?.throwIfAborted();
-    if (manifest.projectId !== projectId || manifest.id !== id) return deny();
+    if (incoming?.projectId !== projectId || incoming.id !== id) return deny();
+    const manifest = storage.validate(projectId, incoming);
+    const reviewed = new Set(reviewedEntries(manifest.files).map((entry) => entry.digest));
     let received = 0;
     for (const digest of storage.missing(manifest)) {
       let offset = 0;
       const chunks: Buffer[] = [];
       do {
         signal?.throwIfAborted();
+        if (reviewed.has(digest)) {
+          this.checkCurrent(client, false, projectId);
+          storage.validate(projectId, manifest);
+        }
         const part = await this.request<{ length: number; bytes: string }>(client, projectId, 'blob', {
           id,
           digest,
@@ -460,7 +477,7 @@ export class Bridge {
         const data = Buffer.from(part.bytes, 'base64');
         if (
           !Number.isSafeInteger(part.length) ||
-          part.length > MAX_FILE_BYTES ||
+          part.length > (reviewed.has(digest) ? REVIEW_LIMIT : MAX_FILE_BYTES) ||
           data.length !== Math.min(chunkSize, part.length - offset)
         )
           return deny();
@@ -470,7 +487,13 @@ export class Bridge {
         if (received > MAX_SOURCE_BYTES) return deny();
         if (offset === part.length) break;
       } while (offset < MAX_FILE_BYTES);
-      storage.putBlob(digest, Buffer.concat(chunks));
+      const bytes = Buffer.concat(chunks);
+      if (reviewed.has(digest)) {
+        this.checkCurrent(client, false, projectId);
+        storage.validate(projectId, manifest);
+        sourceText(bytes);
+      }
+      storage.putBlob(digest, bytes);
     }
     this.checkCurrent(client, false, projectId);
     return storage.importManifest(manifest);

@@ -6,13 +6,36 @@ The coordinator captures a checkpoint independently of a live preview. A trusted
 
 Use **Snapshots → Source and snapshots** to compare devices. The verified ID comes from the latest verified publication. **Current** means the installed ID matches that publication. A source checkout can have uncommitted changes after publication. Its current branch and the published snapshot have separate identities.
 
-Ziportal reads Git from the linked checkout. It reports the branch, short commit, staged, modified, untracked and conflicted paths as counts. A partially staged file can contribute to two counts. Hover over **In sync** to see the upstream branch. If the local branch is ahead or behind, the diagram shows up to six dots per side. Ziportal shows a common remote once. If the repositories have different remotes, each appears beside its branch.
+When two or more connected devices report linked commits, a single graph compares their checkouts. The first linked device is the reference, usually **This device**. Hollow endpoints mark devices. The line joins matching commits or splits at a known common ancestor. Small dots show up to four commits since that point. Each peer's numbers give its distance from the reference. A dashed segment means the recent history cannot establish a common ancestor. A matching short ID from an older desktop is weaker evidence than a match between full commit fingerprints.
 
-The comparison uses the last locally known upstream. Run a fetch in your usual Git client when you want newer tracking information. Ziportal never fetches, pushes or authenticates with GitHub for this view. A recognized GitHub remote on the local device opens its repository page only on click. Unsupported configurations, including executable repository filters, can make status unavailable.
+**Same commit** can appear alongside different edits. Ziportal reports staged, modified, untracked and conflicted paths as counts. A partially staged file can contribute to two counts. The check mark or arrows beside the upstream compare each branch to its own last locally known tracking ref. Both checkouts can be in sync with their upstreams and still differ from each other.
+
+![Two devices at the same commit with one locally modified file](images/same-checkout.png)
+
+Run a fetch in your usual Git client when you want newer tracking information. Ziportal never fetches, pushes or authenticates with GitHub for this view. A shared remote appears once. A recognized GitHub remote on the local device opens its repository page only on click. Unsupported configurations, including executable repository filters, can make status unavailable.
 
 The managed copy excludes Git metadata. To inspect a separate clone on a source-enabled companion, use **Link checkout** and select an existing Git folder outside the managed copy. Changing the checkout for a scripted project resets local script trust. Review the current recipe again before resuming checks.
 
 With source access and trust, the desktops exchange these counts, branch and upstream labels, a recognized remote identity, snapshot IDs and active preview information in the background for each shared project, even when you select another one. File names, local paths, raw remote URLs and Git credentials stay out of status reports. The coordinator and each paired device exchange their own summaries directly. A fixture-only pairing shares system identity and fixture results without workspace status.
+
+For the comparison, source-enabled trusted peers also exchange opaque fingerprints for the current commit and up to 16 linear predecessors. The walk stops at merges and shallow boundaries. Commit messages, authors and file contents stay out of the graph.
+
+## Source allowlist
+
+Update both desktops and CLIs to 0.1.10 or newer before proposing exceptions. The default filter can exclude a legitimate module named `secrets.ts`. Review each exception in the project that needs it.
+
+1. Open **Test rules** on the coordinator. Choose **Manage files** for the active recipe or **Edit allowlist** on a pending proposal to preserve its proposed checks.
+2. Select **Review file**. Inspect the entire file for credentials and personal data. The dialog reads the current file locally. Only include code you intend to share with every source-enabled device on this project.
+3. Choose **Include file**, then **Create proposal**. This leaves the original proposal intact. Identify the new proposal by its short ID and the **Added** entry. Check its command bodies, file paths, fingerprints, platforms and examples before choosing **Approve revision**.
+4. Review and trust the exact revision separately on each participating device. Refresh the companion's projects if needed. Run a [fresh verification](codex.md#verify-a-checkpoint). Include the module in the relevant suites' `requires` lists when missing it would invalidate the check.
+
+![Reviewing a synthetic source file and its fingerprint on the coordinator](images/source-review.png)
+
+The allowlist accepts up to 64 individual relative paths per project. Only regular UTF-8 code files up to 512 KiB whose names triggered the `secret` or `secrets` filename rule are eligible. In Git, discovery is limited to tracked files. There are no folder or wildcard grants. Vaults, credentials files, environment files, private keys, dependency folders, links and other hard exclusions stay excluded. Ziportal rejects some recognizable credential patterns, but embedded secrets can evade detection. Review the contents yourself.
+
+Approval pins the exact SHA-256 digest of the bytes, including line endings. Changes or deletions block normal capture. Use **Manage files → Review update → Update fingerprint** or **Remove** and propose the change. An ineligible file must be removed from the list. Approval of the new revision invalidates prior trust. The receiving device validates the project, path and digest against its own trusted revision before fetching protected bytes.
+
+Revoking permission blocks subsequent access to that exception, including rollback to a superseded fingerprint. Existing copies remain on disk. A new sync can still check the integrity of an old installed tree before replacing it. The allowlist applies to source snapshots. Live preview retains its own exclusions.
 
 ## Publish and use a checkpoint
 

@@ -11,6 +11,9 @@ import {
   MAX_SOURCE_BYTES,
   sha256,
   validateManifest,
+  excludedPath,
+  reviewedEntries,
+  sourceText,
 } from './manifest.js';
 import { ManagedStores } from './managed.js';
 import { initializeRoots, registerSource } from './roots.js';
@@ -18,6 +21,7 @@ import type {
   CaptureOptions,
   Publication,
   SnapshotManifest,
+  SourcePin,
   StoreStatus,
   SyncOptions,
   SyncResult,
@@ -28,11 +32,12 @@ export class SnapshotStore {
   readonly root: string;
   private readonly objects: string;
   private readonly managed: ManagedStores;
-  private cache?: { projectId: string; snapshotId: string; digests: Set<string> };
+  private cache?: { projectId: string; snapshotId: string; digests: Set<string>; reviewed: Set<string> };
 
   constructor(
     private readonly db: DatabaseSync,
     privateRoot: string,
+    private readonly trustedSources: (projectId: string) => readonly SourcePin[] = () => [],
   ) {
     this.root = privateDir(privateRoot);
     this.objects = privateDir(join(this.root, 'objects'));
@@ -48,15 +53,27 @@ export class SnapshotStore {
       );
       CREATE INDEX IF NOT EXISTS storage_latest ON storage_publications (project_id, seq);
     `);
-    this.managed = new ManagedStores(db, this);
+    this.managed = new ManagedStores(db, this, (project, id) => this.stored(project, id, true));
   }
 
   capture(projectId: string, source: string, options: CaptureOptions = {}): SnapshotManifest {
     checkIdentifier(projectId);
     const root = canonicalDir(source);
     registerSource(this.db, this.root, root);
-    const input = captureSource(projectId, root, options, (digest, bytes) => this.putBlob(digest, bytes));
-    return this.save(validateManifest(input));
+    const input = captureSource(
+      projectId,
+      root,
+      options,
+      (digest, bytes) => this.putBlob(digest, bytes),
+      this.trustedSources(projectId),
+    );
+    return this.save(this.validate(projectId, input));
+  }
+
+  validate(projectId: string, input: unknown) {
+    const manifest = validateManifest(input, this.trustedSources(projectId));
+    if (manifest.projectId !== projectId) throw new Error('Incorrect manifest identity');
+    return manifest;
   }
 
   private save(entry: SnapshotManifest): SnapshotManifest {
@@ -68,13 +85,22 @@ export class SnapshotStore {
   }
 
   manifest(projectId: string, snapshotId: string): SnapshotManifest {
+    return this.stored(projectId, snapshotId, false);
+  }
+
+  private stored(projectId: string, snapshotId: string, localComparison: boolean): SnapshotManifest {
     checkIdentifier(projectId);
     checkDigest(snapshotId);
     const row = this.db
       .prepare('SELECT manifest FROM storage_snapshots WHERE project_id=? AND id=?')
       .get(projectId, snapshotId);
     if (!row) throw new Error('Snapshot not found for this project');
-    const entry = validateManifest(JSON.parse(String(row.manifest)));
+    const saved = JSON.parse(String(row.manifest)) as SnapshotManifest;
+    // Previously installed local trees still need an integrity check after a pin
+    // changes. Never use retired metadata to authorize a read or activation.
+    const entry = localComparison
+      ? validateManifest(saved, reviewedEntries(saved.files))
+      : this.validate(projectId, saved);
     if (entry.projectId !== projectId || entry.id !== snapshotId)
       throw new Error('Incorrect manifest identity');
     return entry;
@@ -91,9 +117,11 @@ export class SnapshotStore {
     // Possession of a hash alone is never sufficient. The transport also checks device membership.
     if (this.cache?.projectId !== projectId || this.cache?.snapshotId !== snapshotId) {
       const manifest = this.manifest(projectId, snapshotId);
-      this.cache = { projectId, snapshotId, digests: new Set(Object.values(manifest.files)) };
+      const reviewed = new Set(reviewedEntries(manifest.files).map((entry) => entry.digest));
+      this.cache = { projectId, snapshotId, digests: new Set(Object.values(manifest.files)), reviewed };
     }
     if (!this.cache.digests.has(digest)) throw new Error('Object is outside this project snapshot');
+    if (this.cache.reviewed.has(digest)) this.manifest(projectId, snapshotId);
     return this.readObject(digest);
   }
 
@@ -118,7 +146,7 @@ export class SnapshotStore {
   }
 
   missing(input: SnapshotManifest): string[] {
-    const manifest = validateManifest(input);
+    const manifest = this.validate(input.projectId, input);
     const needed: string[] = [];
     for (const digest of new Set(Object.values(manifest.files))) {
       try {
@@ -131,11 +159,14 @@ export class SnapshotStore {
   }
 
   importManifest(input: SnapshotManifest): SnapshotManifest {
-    const manifest = validateManifest(input);
+    const manifest = this.validate(input.projectId, input);
     const sizes = new Map<string, number>();
     let total = 0;
-    for (const digest of Object.values(manifest.files)) {
-      const size = sizes.get(digest) ?? this.readObject(digest).length;
+    for (const [path, digest] of Object.entries(manifest.files)) {
+      const reviewed = excludedPath(path);
+      const bytes = reviewed || !sizes.has(digest) ? this.readObject(digest) : undefined;
+      if (reviewed) sourceText(bytes!);
+      const size = bytes?.length ?? sizes.get(digest)!;
       sizes.set(digest, size);
       total += size;
       if (total > MAX_SOURCE_BYTES) throw new Error('Snapshot exceeds size limit');

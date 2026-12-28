@@ -12,6 +12,7 @@ import {
   within,
 } from '../storage/files.js';
 import { validateManifest } from '../storage/manifest.js';
+import { sourceCandidates, reviewSources } from '../storage/capture.js';
 import { inspectCheckout, inspectManifest, type Inventory } from './inventory.js';
 import {
   assert,
@@ -227,7 +228,9 @@ export class Registry {
         );
       }
       this.checkBindings(p.id, { checkout, store });
-      const revoke = p.checkout !== checkout && this.policy(p.id).suites.some((s) => s.script);
+      const recipe = this.policy(p.id);
+      const revoke =
+        p.checkout !== checkout && (recipe.suites.some((s) => s.script) || !!recipe.sourceAllowlist?.length);
       this.db
         .prepare(
           'UPDATE policy_projects SET checkout=?, store=?, ' +
@@ -296,6 +299,7 @@ export class Registry {
     return this.atomic(() => {
       const p = this.get(project);
       assert(p.version === version, 'Review the current version before trusting');
+      if (p.authority) this.verifySources(p, this.policy(p.id));
       this.db.prepare('UPDATE policy_projects SET trusted_version=version WHERE id=?').run(p.id);
       return this.get(p.id);
     });
@@ -326,6 +330,32 @@ export class Registry {
     return p;
   }
 
+  private reviewRoot(project: string, version: number) {
+    const p = this.local(this.get(project));
+    assert(p.version === version && p.checkout, 'Review the current coordinator checkout.');
+    return p.checkout;
+  }
+
+  sourceCandidates(project: string, version: number) {
+    return sourceCandidates(this.reviewRoot(project, version));
+  }
+
+  reviewSource(project: string, version: number, path: string, digest: string) {
+    return reviewSources(this.reviewRoot(project, version), [{ path, digest }]);
+  }
+
+  private verifySources(p: Project, recipe: Recipe) {
+    if (!recipe.sourceAllowlist?.length) return;
+    assert(p.checkout, 'Review the coordinator checkout.');
+    reviewSources(p.checkout, recipe.sourceAllowlist);
+  }
+
+  trustedSources(projectId: string) {
+    const p = this.get(projectId);
+    assert(p.id === projectId, 'Source permission requires the project ID');
+    return p.trusted ? (this.policy(p.id, p.version).sourceAllowlist ?? []) : [];
+  }
+
   protected source(p: Project, manifest: SnapshotManifest): Inventory {
     assert(manifest.projectId === p.id, 'Snapshot belongs to another project');
     const cached = this.db
@@ -350,18 +380,20 @@ export class Registry {
   check(project: string, manifest?: SnapshotManifest): Finding[] {
     const p = this.get(project);
     const inventory = manifest
-      ? this.source(p, validateManifest(manifest))
+      ? this.source(p, validateManifest(manifest, this.trustedSources(p.id)))
       : p.checkout
-        ? inspectCheckout(p.checkout)
+        ? inspectCheckout(p.checkout, this.policy(p.id).sourceAllowlist)
         : undefined;
     assert(inventory, 'Rules check needs a snapshot or a local checkout');
     return findings(this.policy(p.id), inventory);
   }
 
-  propose(project: string, value: Recipe): Proposal {
+  propose(project: string, value: Recipe, version?: number): Proposal {
     const recipe = validateRecipe(value);
     return this.atomic(() => {
       const p = this.local(this.get(project));
+      assert(version === undefined || p.version === version, 'Review the current revision.');
+      this.verifySources(p, recipe);
       const proposal: Proposal = {
         id: randomUUID(),
         projectId: p.id,
@@ -392,6 +424,7 @@ export class Registry {
     const proposal = JSON.parse(String(row.proposal)) as Proposal;
     assert(proposal.baseVersion === p.version && !proposal.approved, 'Stale proposal');
     const recipe = validateRecipe(proposal.recipe);
+    this.verifySources(p, recipe);
     assert(
       compare(this.policy(p.id), recipe).every((c) => c.matches),
       'Policy examples failed',
@@ -411,7 +444,7 @@ export class Registry {
       .prepare('UPDATE policy_projects SET version=?,trusted_version=?,inventory=? WHERE id=?')
       .run(
         item.version,
-        recipe.suites.some((s) => s.script) ? null : item.version,
+        recipe.suites.some((s) => s.script) || recipe.sourceAllowlist?.length ? null : item.version,
         inventory ? JSON.stringify(inventory) : null,
         item.id,
       );

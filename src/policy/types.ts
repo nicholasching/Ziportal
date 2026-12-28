@@ -1,5 +1,5 @@
 import type { Environment, Resources, Target } from '../queue/types.js';
-import type { SnapshotManifest } from '../storage/types.js';
+import type { SnapshotManifest, SourcePin } from '../storage/types.js';
 
 export type Milestone = 'routine' | 'stage' | 'release' | 'full';
 export type ReadBlob = (projectId: string, snapshotId: string, digest: string) => Buffer;
@@ -54,6 +54,8 @@ export interface Example {
 }
 
 export interface Recipe {
+  /** Exact exceptions to the ambiguous source filename filter, scoped to this project's revision. */
+  sourceAllowlist?: SourcePin[];
   suites: Suite[];
   rules: Rule[];
   fallback: string[];

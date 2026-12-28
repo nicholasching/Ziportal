@@ -93,6 +93,7 @@ export class ManagedStores {
   constructor(
     private readonly db: DatabaseSync,
     private readonly store: SnapshotStore,
+    private readonly installedMetadata: SnapshotStore['manifest'],
   ) {}
 
   private row(projectId: string, destination: string) {
@@ -168,7 +169,7 @@ export class ManagedStores {
     ) {
       throw new Error('Cannot verify the original snapshot directory. Files preserved.');
     }
-    const manifest = this.store.manifest(projectId, current.snapshotId);
+    const manifest = this.installedMetadata(projectId, current.snapshotId);
     const modules = verifyTree(destination, manifest, current.directoryId);
     checkRecoveredDependencies(destination, modules, current);
     // Recheck external state after hashing a potentially large dependency tree.
@@ -311,7 +312,7 @@ export class ManagedStores {
   }
 
   private copy(lock: Lock, version: Version, directory: string): Copy {
-    const manifest = this.store.manifest(lock.projectId, version.snapshotId);
+    const manifest = this.installedMetadata(lock.projectId, version.snapshotId);
     const modules = verifyTree(directory, manifest, version.directoryId);
     return { version, directory, manifest, modules };
   }
@@ -416,6 +417,7 @@ export class ManagedStores {
       if (active) verifyTree(destination, active.manifest, active.version.directoryId);
       else if (!empty(destination)) throw new Error('Content appeared in the destination during preparation');
       verifyTree(ready.directory, ready.manifest, ready.version.directoryId);
+      this.store.manifest(projectId, requestedId);
 
       const archive = 'slot-' + randomUUID();
       // A repaired dependency tree must not displace the last usable rollback copy.

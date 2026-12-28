@@ -1,5 +1,6 @@
 import {
   ArrowUpRight,
+  Check,
   GitBranch,
   GitCommitHorizontal,
   Laptop,
@@ -10,6 +11,7 @@ import {
 import type { ViewState, Action } from '../desktop/contract.js';
 import type { Workspace } from '../app/device-status.js';
 import type { GitStatus } from '../app/git-status.js';
+import { compareCheckouts, type Lane } from './checkout-comparison.js';
 import './project-status.css';
 
 type Repo = Extract<GitStatus, { state: 'git' }>;
@@ -41,39 +43,49 @@ export function RepoLabel({ git }: { git?: GitStatus }) {
   ) : null;
 }
 
-// The fork is a comparison of the last known tracking ref and local HEAD.
-// A node represents one commit up to the drawing limit. Counts remain exact.
-function Comparison({ git }: { git: Repo }) {
-  const { ahead, behind, upstream, branch } = git;
-  if (!upstream || ahead === undefined || behind === undefined) return null;
-  if (!ahead && !behind) return null;
+// Use a single set of lanes for the device rows. The joint only appears
+// when recent commits prove a shared base. An isolated dash indicates unknown ancestry.
+function CheckoutGraph({ lanes }: { lanes: (Lane | undefined)[] }) {
+  const height = lanes.length * 80;
+  const center = (i: number) => (i + 0.5) * 80;
+  const connected = lanes.flatMap((lane, i) => (lane?.commits !== undefined ? [center(i)] : []));
+  const joint = connected.length ? (connected[0] + connected[connected.length - 1]) / 2 : 0;
+  const shared = !lanes.some((lane) => lane?.commits);
+  const reference = lanes.findIndex(Boolean);
+  const paths = lanes.flatMap((lane, i) => {
+    if (!lane) return [];
+    const y = center(i);
+    const direction = Math.sign(y - joint);
+    // A shared tip gets one continuous blue connector. Only split the
+    // lines into separate colors when the checkouts have distinct commits.
+    const d =
+      lane.commits === undefined
+        ? `M43 ${y} H90`
+        : shared
+          ? `M30 ${joint} V${y - direction * 15} Q30 ${y} 45 ${y} H90`
+          : `M9 ${joint} C30 ${joint} 20 ${y} 44 ${y} H90`;
+    const tone = lane.commits === undefined ? 'unknown' : shared || i === reference ? 'reference' : 'peer';
+    return [{ i, d, tone, cy: (y / height) * 100 + '%', dots: Math.min(lane.commits ?? 0, 4) }];
+  });
   return (
-    <div className="comparison" title="Compared with locally stored Git refs">
-      <svg viewBox="0 0 140 54" aria-hidden="true">
-        <path d="M8 27H24" className="joint" />
-        <circle cx={8} cy={27} r={4} className="joint" />
-        {[ahead, behind].map((count, index) => {
-          const y = index ? 42 : 12;
-          const total = Math.min(count, 6);
-          return (
-            <g key={index} className={index ? 'upstream-ref' : 'local-ref'}>
-              <path d={`M24 27 C39 27,33 ${y},54 ${y} H130`} className={!count ? 'ref-empty' : ''} />
-              {Array.from({ length: total }, (_, n) => (
-                <circle key={n} cx={130 - (total - n - 1) * 14} cy={y} r={4} />
-              ))}
-            </g>
-          );
-        })}
+    <svg className="checkout-graph" role="img" aria-label="Git checkout comparison across devices">
+      <svg viewBox={`0 0 100 ${height}`} preserveAspectRatio="none" width="100%" height="100%">
+        {paths.map(({ i, d, tone }) => (
+          <path key={i} className={tone} d={d} />
+        ))}
       </svg>
-      <div className="ref-names">
-        <span title={branch}>{branch}</span>
-        <span title={upstream}>{upstream}</span>
-      </div>
-      <div className="ref-count">
-        <span>{ahead} ahead</span>
-        <span>{behind} behind</span>
-      </div>
-    </div>
+      {connected.length > 0 && (
+        <circle className="joint" cx={shared ? '30%' : '9%'} cy={(joint / height) * 100 + '%'} r={4.5} />
+      )}
+      {paths.map(({ i, tone, cy, dots }) => (
+        <g key={i} className={tone}>
+          {Array.from({ length: dots }, (_, j) => (
+            <circle key={j} cx={76 - j * 11 + '%'} cy={cy} r={3.5} />
+          ))}
+          <circle className="checkout-tip" cx="90%" cy={cy} r={5} />
+        </g>
+      ))}
+    </svg>
   );
 }
 
@@ -81,10 +93,19 @@ function Tracking({ git }: { git: Repo }) {
   if (!git.upstream) return git.detached ? null : <span>No upstream</span>;
   if (git.ahead === undefined || git.behind === undefined)
     return <span title={git.upstream}>Tracking ref unavailable</span>;
-  if (git.ahead || git.behind) return null;
+  if (git.ahead || git.behind)
+    return (
+      <span title={'Compared with ' + git.upstream + ' · Local tracking ref'} className="git-tracking">
+        <span>{git.upstream}</span>
+        {!!git.ahead && <span aria-label={git.ahead + ' ahead'}>↑{git.ahead}</span>}
+        {!!git.behind && <span aria-label={git.behind + ' behind'}>↓{git.behind}</span>}
+      </span>
+    );
   return (
     <span className="in-sync" title={'In sync with ' + git.upstream + ' · Local tracking ref'}>
-      In sync<span className="sr-only"> with {git.upstream}</span>
+      <Check aria-hidden="true" />
+      <span className="sr-only">In sync with </span>
+      <span>{git.upstream}</span>
     </span>
   );
 }
@@ -134,7 +155,6 @@ function Source({ git, showRemote, open }: { git: Repo; showRemote: boolean; ope
           </span>
         )}
       </div>
-      <Comparison git={git} />
     </div>
   );
 }
@@ -175,6 +195,14 @@ export function ProjectStatus({ s, run }: { s: ViewState; run: (action: Action) 
   const repositories = devices.flatMap(({ workspace }) =>
     workspace?.git.state === 'git' ? [workspace.git] : [],
   );
+  const linked = devices.flatMap((device, index) => {
+    const git = device.workspace?.git;
+    return device.online && git?.state === 'git' && git.commit ? [{ git, index }] : [];
+  });
+  const compared = compareCheckouts(linked.map((r) => r.git));
+  const lanes = Array<Lane | undefined>(devices.length).fill(undefined);
+  compared.forEach((lane, i) => (lanes[linked[i].index] = lane));
+  const reference = linked.length ? devices[linked[0].index] : undefined;
   const sharedRemote = repositories.every((repo) => repo.remote === repositories[0].remote);
   const published = (p.authority ? s.workspace : s.host?.workspace)?.published;
   const canLink = !p.authority && !p.checkout && s.projectPaired && s.shared;
@@ -192,40 +220,52 @@ export function ProjectStatus({ s, run }: { s: ViewState; run: (action: Action) 
           </small>
         )}
       </div>
-      {devices.map((device, i) => {
-        const git = device.workspace?.git;
-        const Icon = device.local ? Laptop : Monitor;
-        return (
-          <div key={i} className="source-row">
-            <div className="row">
-              <Icon aria-hidden="true" />
-              <div className="grow">
-                <strong>{device.name}</strong>
-                {git && git.state !== 'git' && (
-                  <small>
-                    {
+      <div className={compared.length ? 'checkout-list compared' : 'checkout-list'}>
+        {compared.length > 0 && <CheckoutGraph lanes={lanes} />}
+        {devices.map((device, i) => {
+          const git = device.workspace?.git;
+          const Icon = device.local ? Laptop : Monitor;
+          const lane = lanes[i];
+          return (
+            <div key={i} className="source-row">
+              <div className="row">
+                <Icon aria-hidden="true" />
+                <div className="grow">
+                  <div className="checkout-name">
+                    <strong>{device.name}</strong>
+                    {lane?.label && (
+                      <span title={lane.label + ' compared with ' + reference?.name}>
+                        {lane.label}
+                        <span className="sr-only"> compared with {reference?.name}</span>
+                      </span>
+                    )}
+                  </div>
+                  {git && git.state !== 'git' && (
+                    <small>
                       {
-                        unmanaged: device.workspace?.snapshot ? 'Offline copy' : 'No linked checkout',
-                        'not-git': 'Folder without Git',
-                        loading: 'Reading Git status…',
-                        unavailable: 'Git status unavailable',
-                      }[git.state]
-                    }
-                  </small>
-                )}
+                        {
+                          unmanaged: device.workspace?.snapshot ? 'Offline copy' : 'No linked checkout',
+                          'not-git': 'Folder without Git',
+                          loading: 'Reading Git status…',
+                          unavailable: 'Git status unavailable',
+                        }[git.state]
+                      }
+                    </small>
+                  )}
+                </div>
+                <CopyState device={device} published={published} />
               </div>
-              <CopyState device={device} published={published} />
+              {git?.state === 'git' && (
+                <Source
+                  git={git}
+                  showRemote={!sharedRemote || git === repositories[0]}
+                  open={device.local ? () => run({ kind: 'open-github' }) : undefined}
+                />
+              )}
             </div>
-            {git?.state === 'git' && (
-              <Source
-                git={git}
-                showRemote={!sharedRemote || git === repositories[0]}
-                open={device.local ? () => run({ kind: 'open-github' }) : undefined}
-              />
-            )}
-          </div>
-        );
-      })}
+          );
+        })}
+      </div>
       {canLink && (
         <div className="source-row row">
           <small className="grow">

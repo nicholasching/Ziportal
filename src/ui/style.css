@@ -1152,6 +1152,14 @@ button.link-row:hover:not(:disabled) {
   background: currentColor;
   transition: height 0.18s ease-out;
 }
+.retired {
+  color: var(--muted);
+}
+.queue-action {
+  margin-top: 10px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
 .sample.good {
   color: light-dark(#48ad82, #3db982);
 }

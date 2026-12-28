@@ -27,6 +27,8 @@ export type DisplayJob = Pick<
   | 'id'
   | 'planId'
   | 'status'
+  | 'supersededBy'
+  | 'policyVersion'
   | 'queueHead'
   | 'target'
   | 'checkId'
@@ -66,8 +68,9 @@ export type Action =
   | { kind: 'review-source'; version: number; path: string; digest: string }
   | { kind: 'manage'; page: Page | 'preview-setup' }
   | { kind: 'publish'; name: string; planId?: string }
-  | { kind: 'check'; full?: boolean; milestone?: Milestone; inspected?: string }
-  | { kind: 'inspect-plan'; milestone: Milestone }
+  | { kind: 'check'; full?: boolean; milestone?: Milestone; inspected?: string; replan?: string }
+  | { kind: 'inspect-plan'; milestone: Milestone; replan?: string }
+  | { kind: 'cancel-job'; id: string }
   | {
       kind: 'preview-configure';
       trustScope?: string;

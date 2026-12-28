@@ -1,6 +1,12 @@
 # Development status
 
-Ziportal 0.1.21 is a local development build. The generic application, CLI and sample project work together. Packaging and hardware validation are separate. [The setup guide](../README.md) starts with a disposable project.
+Ziportal 0.1.22 is a local development build. The generic application, CLI and sample project work together. Packaging and hardware validation are separate. [The setup guide](../README.md) starts with a disposable project.
+
+## Changes in 0.1.22
+
+- Snapshots distinguishes a shared line of development from diverged branches, compares longer histories through merges and spells out upstream commit counts.
+- Policy upgrades retire obsolete queued checks and preserve attempts and results. Activity shows the superseding version and offers a fresh plan on the coordinator.
+- Plan inspection reports overlapping queued and running checks. Agents can [preview and cancel waiting checks](queue.md#policy-changes-and-cancellation) by job, plan or project. Starting a new run never cancels another run.
 
 ## Changes in 0.1.21
 

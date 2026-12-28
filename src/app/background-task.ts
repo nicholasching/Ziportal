@@ -11,11 +11,16 @@ try {
   const portal = new Portal(home);
   try {
     if (task.kind === 'plan') {
-      const value = portal.plan(
-        task.project,
-        { milestone: task.milestone, reserve: task.reserve },
-        { inspected: task.inspected, workers: task.workers },
-      );
+      const value = task.replan
+        ? portal.replan(task.project, task.replan, task.reserve, {
+            inspected: task.inspected,
+            workers: task.workers,
+          })
+        : portal.plan(
+            task.project,
+            { milestone: task.milestone, reserve: task.reserve },
+            { inspected: task.inspected, workers: task.workers },
+          );
       parentPort!.postMessage({ value });
     } else {
       const runtime = portal.scriptRuntime();

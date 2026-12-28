@@ -146,7 +146,14 @@ export class Delivery {
       }
       if (!['waiting', 'ready', 'deferred'].includes(n.status)) continue;
       const members = n.jobIds.map(lookup);
-      if (members.some((j) => j?.policyVersion && j.policyVersion !== currentVersion)) {
+      if (
+        members.some(
+          (j) =>
+            j?.status === 'cancelled' ||
+            j?.status === 'superseded' ||
+            (j?.policyVersion && j.policyVersion !== currentVersion),
+        )
+      ) {
         this.change(project, n.id, [n.status], 'stale');
         continue;
       }

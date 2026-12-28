@@ -404,7 +404,7 @@ export class PreviewWindows implements PreviewAdapter {
         // Older coordinators do not implement status exchange. Keep their existing request flow working.
         const report = await client
           .request(id, 'device.status', {
-            report: directory.local(id, shared ? 'source' : 'fixture'),
+            report: directory.local(id, shared ? 'source' : 'fixture', device),
           })
           .catch(() => undefined);
         if (this.closing || generation !== this.generation || this.portal.credentials()?.workerId !== device)

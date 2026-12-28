@@ -32,7 +32,7 @@ import {
 
 const program = new Command()
   .name('ziportal')
-  .version('0.1.21')
+  .version('0.1.22')
   .description('Coordinate local and paired devices, trusted checks, previews and offline snapshots.')
   .option('-p, --project <id-or-name>', 'enrolled project, inferred from the current checkout')
   .option('--home <path>', 'private application data directory')
@@ -170,6 +170,31 @@ function resolveJob(projectId: string, id: string) {
   return request ? request.jobId : id;
 }
 
+program
+  .command('cancel [job]')
+  .description('Cancel waiting checks on the coordinator. Running checks finish normally.')
+  .option('--plan <id>', 'only waiting checks exclusive to this dispatched plan')
+  .option('--all-pending', 'all waiting checks in this project, across plans and agents')
+  .option('--dry-run', 'list affected checks without cancelling them')
+  .action((jobId, o) => {
+    if ([jobId, o.plan, o.allPending].filter((value) => value !== undefined).length !== 1)
+      throw new Error('Specify exactly one of JOB_ID, --plan PLAN_ID or --all-pending.');
+    const scope = o.allPending
+      ? { allPending: true as const }
+      : o.plan !== undefined
+        ? { planId: o.plan }
+        : { jobId };
+    print(portal.cancelPending(current().id, scope, !!o.dryRun));
+  });
+program
+  .command('replan <plan>')
+  .description('Inspect a replacement plan for the current checkout and policy')
+  .option('--run', 'reserve and dispatch the replacement')
+  .action(async (id, o) => {
+    const p = current();
+    print(portal.replan(p.id, id, !!o.run, { origin: origin(), workers: await liveWorkers(portal, p.id) }));
+  });
+
 program.command('inspect <job>').action(async (id) => {
   const p = current();
   const jobId = p.authority ? id : resolveJob(p.id, id);
@@ -204,6 +229,10 @@ program
         if (p.authority) portal.delivery.consume(p.id, job.id, origin());
         if (result.status === 'failed') process.exitCode = 1;
         return print(result);
+      }
+      if (job?.status === 'superseded' || job?.status === 'cancelled') {
+        process.exitCode = 2;
+        return print({ id: job.id, status: job.status, supersededBy: job.supersededBy, planId: job.planId });
       }
       if (Date.now() >= deadline || job?.status === 'exhausted') {
         process.exitCode = 2;

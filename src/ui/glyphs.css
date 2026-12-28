@@ -32,6 +32,12 @@
 .glyph .idle {
   fill: var(--inactive);
 }
+.glyph .cancelled,
+.glyph .superseded,
+.steps.cancelled .current,
+.steps.superseded .current {
+  fill: light-dark(#77777e, #96969b);
+}
 .glyph .prior {
   fill: var(--neutral);
 }
@@ -90,6 +96,14 @@
 .steps .past,
 .steps .current {
   fill: var(--yes);
+}
+.steps.superseded .route,
+.steps.cancelled .route {
+  stroke: var(--neutral);
+}
+.steps.superseded .past,
+.steps.cancelled .past {
+  fill: var(--neutral);
 }
 .steps .future,
 .steps.pending .current,

@@ -153,6 +153,10 @@ ziportal result JOB_ID --wait 30
 ziportal gate PLAN_ID
 ```
 
+Before dispatch, check `plan.overlaps` for matching work under the same policy and lineage. Compare the intended scope with `ziportal list` and `ziportal gate PLAN_ID`. Follow a matching in-flight plan when it satisfies the same request and freshness requirements. When replacing your own obsolete run, first inspect the new plan with the intended level, targets and extra suites. Preview the old queue with `ziportal cancel --plan OLD_PLAN_ID --dry-run`. If those checks are no longer needed, use `ziportal cancel --plan OLD_PLAN_ID`, then dispatch the new plan. Running and shared jobs keep going. A new snapshot never implicitly replaces an earlier one. See [queue controls](queue.md#policy-changes-and-cancellation) for individual jobs and project-wide cancellation.
+
+A cancelled or superseded check is terminal. Inspect `ziportal replan PLAN_ID` to select work against the current source and policy. Confirm the new scope and authorization before adding `--run`.
+
 Compare the dispatched snapshot with the reviewed one and each result's actual worker and platform with the request. Only `verified: true` on that plan establishes its gate. If the source changed, inspect a new plan. Pending work can mean a sleeping, snoozed, untrusted or incompatible worker. Inspect failure details locally. Keep outstanding gaps visible even after a wider run passes.
 
 For everyday checkpoints, omit `--milestone full` on both commands. A matching minimum can raise Routine to Stage or Full. On the coordinator desktop, open the menu beside **Run checks** on **Overview** or **Activity** and choose **Preview plan** to inspect the same decision. Use `--extra SUITE_ID` to add an approved suite. Request Release explicitly with `--milestone release` when authorized. Report what ran, which evidence was reused and what remains unverified.

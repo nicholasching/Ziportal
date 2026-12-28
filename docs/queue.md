@@ -12,6 +12,24 @@ One coordinator owns the SQLite queue. A companion pulls work over an outbound c
 - The built-in checks are `fixture.pass` and `fixture.fail`. Both are deterministic and run without invoking another program. Remote project checks require a coordinator grant on the original invitation. Every project check also requires an exact local approval for its project, check ID and policy version. The worker checks trust again before calling the runner. The queue protocol has no shell command field. The `clean` flag distinguishes checks requiring fresh dependency preparation from routine work.
 - Originating host and thread metadata remain on the coordinator. A worker receives the assignment without conversation metadata. A project-scoped application extension can expose job status and results to its paired clients.
 
+## Policy changes and cancellation
+
+When the coordinator approves a new policy, it retires checks still queued under older revisions in that project. The first upgrade to 0.1.22 also repairs previously stranded jobs. Activity shows **Retired** with an X on the final dot and the superseding revision. The API reports `superseded` and `supersededBy`. Standalone connectivity fixtures stay queued. A running attempt can finish and its history is preserved. An old check returned to the queue retires before another worker can take it.
+
+A newer snapshot under the same policy leaves earlier work alone. On the coordinator, inspect `ziportal plan` before dispatch. The optional `plan.overlaps` groups matching suite and target pairs by active plan for the same project, lineage and revision. Compare snapshot IDs, counts and the exact scope. A match alone cannot establish that one run covers the other. Full and Release requests can intentionally repeat work.
+
+| Coordinator command | Scope |
+| --- | --- |
+| `ziportal cancel JOB_ID` | One pending job, including all plans sharing it |
+| `ziportal cancel --plan PLAN_ID` | Waiting jobs exclusive to one dispatched plan. The response lists skipped shared job IDs in `shared`. |
+| `ziportal cancel --all-pending` | Every waiting job in the selected project, including standalone checks and other agents’ work |
+
+Add `--dry-run` to any of these commands to preview the selection. Use full IDs from `ziportal list`. The actual command checks the queue again inside a transaction. If a worker has claimed a job, it keeps running. Plan and project cancellation skip claimed jobs. Single-job cancellation rejects a job that is no longer waiting. A successful response includes the affected count and jobs. The desktop also offers **Activity → expand a waiting check → Cancel queued check → Confirm cancellation**.
+
+Cancelled and retired checks leave the queue immediately. They have no test result, count toward neither passes nor failures and block verification of the affected plan. A later passing plan cannot repair that gate. Earlier desktop versions can show these terminal states as exhausted.
+
+Choose **Replan** on an affected coordinator check or inspect `ziportal replan PLAN_ID` before dispatching with `ziportal replan PLAN_ID --run`. This captures the current tracked checkout under the current policy. It carries forward the requested level, lineage, explicit extra checks and recorded target overrides. Older plans may lack target overrides. Inspect targets and missing prerequisites. For different options, untracked files or notification preferences, inspect and dispatch a new `ziportal plan` with those options instead. Verify the returned snapshot and gate.
+
 ## Pending checks on this device
 
 Open the menu bar or system tray pop-up and look under **Automated tests**. **Idle** means this device is running zero checks across all projects. **1 check running** means a local worker has taken a check. The pending count is separate. An idle device can still have queued work or show activity on another device in the selected project.

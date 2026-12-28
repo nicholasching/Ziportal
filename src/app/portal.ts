@@ -19,6 +19,9 @@ import {
   type WorkerInfo,
   type WorkerOptions,
 } from '../queue/index.js';
+import { overlaps as planOverlaps } from './overlaps.js';
+import { bindQueuePolicy } from './queue-policy.js';
+import { targetKey } from '../policy/recipe.js';
 import { executionSlot } from '../queue/device.js';
 import { requirements } from '../policy/execution.js';
 import { Policy, type Bindings, type PlanOptions, type Project } from '../policy/index.js';
@@ -59,12 +62,14 @@ export class Portal {
     this.storage = new SnapshotStore(db, this.state.home, (id) => this.policy.trustedSources(id));
     this.previews = new PreviewRegistry(db, this.state.home);
     this.policy = new Policy(db, Date.now, this.storage.readBlob.bind(this.storage));
+    bindQueuePolicy(db);
     this.delivery = new Delivery(this.state);
     this.bridge = new Bridge(this);
     db.exec(`CREATE TABLE IF NOT EXISTS zp_plan_jobs (
       project TEXT NOT NULL, plan TEXT NOT NULL, job TEXT NOT NULL,
       recorded INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(project, plan, job)
     );
+    CREATE INDEX IF NOT EXISTS zp_plan_jobs_by_job ON zp_plan_jobs(project,job);
     CREATE INDEX IF NOT EXISTS zp_plan_pending ON zp_plan_jobs(project) WHERE recorded=0`);
   }
 
@@ -266,6 +271,80 @@ export class Portal {
     });
   }
 
+  cancelJob(project: string, jobId: string) {
+    return this.cancelPending(project, { jobId }).jobs[0];
+  }
+
+  cancelPending(
+    project: string,
+    scope: { jobId: string } | { planId: string } | { allPending: true },
+    dryRun = false,
+  ) {
+    const p = this.project(project);
+    if (!p.authority) throw new Error('Cancel queued checks on the coordinator.');
+    const db = this.state.db;
+    // Snapshot candidates and update under the same writer lock as claim.
+    // A worker that wins the race keeps its lease.
+    return atomic(db, () => {
+      const plan = 'planId' in scope ? this.policy.getPlan(p.id, scope.planId) : undefined;
+      if (plan && !plan.reserved) throw new Error('Choose a dispatched verification plan.');
+      const jobId = 'jobId' in scope ? scope.jobId : undefined;
+      if (!plan && !jobId && !('allPending' in scope && scope.allPending))
+        throw new Error('Choose a job, a plan or all pending checks.');
+      const pending = this.queue.pending(p.id, jobId);
+      if (jobId && !pending.length) throw new Error('Only a queued check in this project can be cancelled.');
+      // Keep shared routine jobs for the other plans that still need them.
+      const membership = db.prepare('SELECT plan FROM zp_plan_jobs WHERE project=? AND job=?');
+      const shared: string[] = [];
+      const jobs: Job[] = [];
+      const release = db.prepare(`
+        UPDATE policy_plans SET request=NULL WHERE project_id=? AND id IN
+          (SELECT plan FROM zp_plan_jobs WHERE project=? AND job=?)
+      `);
+      for (const job of pending) {
+        const { id } = job;
+        if (plan) {
+          const owners = membership.all(p.id, id);
+          if (!owners.some((row) => row.plan === plan.id)) continue;
+          if (owners.length > 1) {
+            shared.push(id);
+            continue;
+          }
+        }
+        if (dryRun) jobs.push(job);
+        else {
+          jobs.push(this.queue.cancel(p.id, id));
+          // A repeated routine request must never reopen a cancelled gate.
+          release.run(p.id, p.id, id);
+        }
+      }
+      if (!dryRun && jobs.length) this.reconcile(p.id, 0);
+      return { projectId: p.id, ...scope, dryRun, count: jobs.length, jobs, shared };
+    });
+  }
+
+  replan(project: string, planId: string, reserve = false, options: Dispatch = {}) {
+    const p = this.project(project);
+    if (!p.authority) throw new Error('Replan on the coordinator.');
+    const previous = this.policy.getPlan(p.id, planId);
+    if (!previous.reserved) throw new Error('Choose a dispatched verification plan.');
+    return this.plan(
+      p.id,
+      {
+        milestone: previous.requestedMilestone ?? previous.milestone,
+        lineage: previous.lineage,
+        targets: previous.requestedTargets,
+        extra: previous.extra ?? [
+          ...new Set(
+            previous.checks.filter((c) => c.reason.includes('Explicitly requested.')).map((c) => c.checkId),
+          ),
+        ],
+        reserve,
+      },
+      options,
+    );
+  }
+
   plan(project: string, config: PlanOptions = {}, options: Dispatch = {}) {
     const p = this.project(project);
     const origin = this.origin(options);
@@ -288,6 +367,10 @@ export class Portal {
           throw new Error('Source, policy or verification requirements changed. Preview the plan again.');
       }
       const jobs: Job[] = [];
+      if (!config.reserve) {
+        const active = planOverlaps(this.state.db, plan, origin);
+        if (active.length) plan.overlaps = active;
+      }
       if (config.reserve) {
         this.state.set('last-plan.' + p.id, plan.id);
         for (const check of plan.checks.filter((c) => c.dispatch)) {
@@ -382,11 +465,41 @@ export class Portal {
   gateStatus(projectId: string, planId: string, jobs: Job[]) {
     const gate = this.policy.gate(projectId, planId);
     const lookup = this.lookup(projectId, jobs);
-    const exhausted = this.state.db
+    const linked = this.state.db
       .prepare('SELECT job FROM zp_plan_jobs WHERE project=? AND plan=?')
       .all(projectId, planId)
       .map((row) => lookup(String(row.job)))
-      .filter((job): job is Job => job?.status === 'exhausted');
+      .filter((job): job is Job => !!job);
+    const exhausted = linked.filter((job) => job.status === 'exhausted');
+    const retired = linked.filter((job) => job.status === 'cancelled' || job.status === 'superseded');
+    if (retired.length) {
+      const retained = (check: Plan['checks'][number]) =>
+        !retired.some(
+          (job) => job.checkId === check.checkId && targetKey(job.target) === targetKey(check.target),
+        );
+      gate.pending = gate.pending.filter(retained);
+      gate.passed = gate.passed.filter(retained);
+      gate.failed = gate.failed.filter(retained);
+      if (retired.some((job) => job.status === 'cancelled'))
+        gate.blocked.push('A queued check was cancelled. Replan to verify.');
+      const superseded = retired.find((job) => job.status === 'superseded');
+      if (superseded)
+        gate.blocked.push('Checks superseded by policy v' + superseded.supersededBy + '. Replan to verify.');
+      gate.verified = false;
+    }
+    // Completions that arrive after an upgrade stay in history. They have no
+    // current evidence and should no longer appear as waiting in the old gate.
+    if (linked.length && linked[0].policyVersion !== this.project(projectId).version) {
+      gate.pending = gate.pending.filter(
+        (check) =>
+          !linked.some(
+            (job) =>
+              (job.status === 'passed' || job.status === 'failed') &&
+              job.checkId === check.checkId &&
+              targetKey(job.target) === targetKey(check.target),
+          ),
+      );
+    }
     if (exhausted.length) {
       gate.blocked.push(
         'Retry limit reached for ' +

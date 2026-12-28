@@ -392,6 +392,35 @@ try {
   assert.equal(portal.queue.list(id).length, 1);
   await screenshot('promotion');
   await button(dialog(), 'Close').click();
+  // Pin the test to an absent worker so the queue can be inspected deterministically.
+  const queued = portal.plan(id, {
+    reserve: true,
+    milestone: 'full',
+    targets: [{ platform: 'any', desktop: true, workerId: 'away' }],
+  });
+  const next = portal.policy.propose(id, portal.policy.policy(id));
+  portal.policy.trust(id, portal.policy.approve(id, next.id).version);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  const retired = page.locator('button.job').filter({ hasText: 'Retired' });
+  await retired.first().waitFor();
+  assert.equal(await retired.count(), queued.jobs.length);
+  await retired.first().click();
+  await button(page, 'Replan').waitFor();
+  await screenshot('retired');
+  await button(page, 'Replan').click();
+  await dialog().waitFor();
+  assert.equal(portal.queue.list(id).length, 1 + queued.jobs.length);
+  await button(dialog(), 'Run Full').click();
+  const pending = page.locator('button.job').filter({ hasText: 'Pending' });
+  await pending.first().click();
+  await button(page, 'Cancel queued check').click();
+  await button(page, 'Confirm cancellation').click();
+  await page.locator('button.job').filter({ hasText: 'Cancelled' }).first().waitFor();
+  await button(page.locator('nav'), 'Overview').click();
+  await page.locator('svg.steps.superseded').first().waitFor();
+  assert.equal(await page.locator('svg.steps.superseded .current').first().getAttribute('cx'), '83');
+  await screenshot('retired-overview');
+  await button(page.locator('nav'), 'Activity').click();
   await reviewChanges(id);
   assert.deepEqual(errors, []);
   console.log(

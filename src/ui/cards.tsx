@@ -70,6 +70,8 @@ export function jobCaption(j: DisplayJob, s: ViewState) {
         ? 'Waiting for a device'
         : 'Waiting for ' + target;
   if (j.status === 'running') return 'Running · ' + target;
+  if (j.status === 'superseded') return 'Retired · Superseded by policy v' + j.supersededBy;
+  if (j.status === 'cancelled') return 'Cancelled · ' + target;
   if (j.status === 'exhausted') return 'Retry limit reached · ' + target;
   const result = j.status === 'failed' ? 'Failed' : j.attemptCount > 1 ? 'Passed on retry' : 'Passed';
   return result + ' · ' + target + ' · ' + lapse;

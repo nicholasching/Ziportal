@@ -98,6 +98,18 @@ export function initialize(db: DatabaseSync): void {
     ) STRICT;
     CREATE INDEX IF NOT EXISTS queue_event_projects ON queue_events(project_id);
   `);
+  // Keep the original CHECK constraint and foreign keys intact on upgrade. Older
+  // coordinators see the terminal exhausted state and cannot reclaim retired jobs.
+  const needsRetirement = () =>
+    !db.prepare("SELECT 1 FROM pragma_table_info('queue_jobs') WHERE name='retirement'").get();
+  if (needsRetirement())
+    atomic(db, () => {
+      if (needsRetirement())
+        db.exec(`
+        ALTER TABLE queue_jobs ADD COLUMN retirement TEXT CHECK(retirement IN ('cancelled','superseded'));
+        ALTER TABLE queue_jobs ADD COLUMN superseded_by INTEGER;
+      `);
+    });
   // Existing homes may be opened by the desktop and a CLI process at the same time.
   const needsPhase = () =>
     !db.prepare("SELECT 1 FROM pragma_table_info('queue_jobs') WHERE name='phase'").get();

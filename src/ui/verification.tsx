@@ -78,6 +78,14 @@ function Inspection({ plan }: { plan: Plan }) {
         {plan.manualReview && <span>Visual review required</span>}
       </div>
       <div className="inspection-list" tabIndex={0} aria-label="Planned checks" role="region">
+        {plan.overlaps?.map((o) => (
+          <p key={o.planId}>
+            {levels[o.milestone]} · {o.planId.slice(0, 8)} ·{' '}
+            {o.sameSnapshot ? 'Same snapshot' : 'Different snapshot'}
+            <br />
+            Matching checks · {o.queued} queued · {o.running} running
+          </p>
+        ))}
         {plan.blocked.map((reason) => (
           <p className="bad" key={reason}>
             {reason}
@@ -128,9 +136,11 @@ function Inspection({ plan }: { plan: Plan }) {
 }
 
 export function Verification({
+  replan,
   s,
   run,
 }: {
+  replan?: string;
   s: ViewState;
   run: (action: Action) => Promise<Reply | undefined>;
 }) {
@@ -164,7 +174,9 @@ export function Verification({
     setMenu(false);
     try {
       const reply = await run(
-        preview ? { kind: 'inspect-plan', milestone: level } : { kind: 'check', milestone: level, inspected },
+        preview
+          ? { kind: 'inspect-plan', milestone: level, replan }
+          : { kind: 'check', milestone: level, inspected, replan },
       );
       if (reply?.inspection) {
         setInspection(reply.inspection);
@@ -179,7 +191,7 @@ export function Verification({
   };
   return (
     <div
-      className="verification"
+      className={replan ? 'replan' : 'verification'}
       ref={root}
       onKeyDown={(e) => {
         if (menu && e.key === 'Escape') {
@@ -188,39 +200,50 @@ export function Verification({
         }
       }}
     >
-      <button onClick={() => request(false)} disabled={busy} title={scope(s.rules, level)}>
-        <Play />
-        {level === 'routine' ? 'Run checks' : 'Run ' + levels[level]}
-      </button>
-      <button
-        aria-label="Verification level"
-        aria-expanded={menu}
-        ref={trigger}
-        disabled={busy}
-        onClick={() => setMenu(!menu)}
-      >
-        <ChevronDown />
-      </button>
-      {menu && (
-        <div className="level-menu" role="group" aria-label="Choose verification level">
-          {ordered.map((value) => (
-            <button key={value} aria-pressed={level === value} onClick={() => choose(value)}>
-              <span className="grow">
-                {levels[value]}
-                <small>{scope(s.rules, value)}</small>
-              </span>
-              {level === value && <Check />}
-            </button>
-          ))}
-          <button className="text" onClick={() => request(true)}>
-            <ListChecks />
-            Preview plan
+      {replan ? (
+        <button disabled={busy} onClick={() => request(true)}>
+          Replan
+        </button>
+      ) : (
+        <>
+          <button onClick={() => request(false)} disabled={busy} title={scope(s.rules, level)}>
+            <Play />
+            {level === 'routine' ? 'Run checks' : 'Run ' + levels[level]}
           </button>
-        </div>
+          <button
+            aria-label="Verification level"
+            aria-expanded={menu}
+            ref={trigger}
+            disabled={busy}
+            onClick={() => setMenu(!menu)}
+          >
+            <ChevronDown />
+          </button>
+          {menu && (
+            <div className="level-menu" role="group" aria-label="Choose verification level">
+              {ordered.map((value) => (
+                <button key={value} aria-pressed={level === value} onClick={() => choose(value)}>
+                  <span className="grow">
+                    {levels[value]}
+                    <small>{scope(s.rules, value)}</small>
+                  </span>
+                  {level === value && <Check />}
+                </button>
+              ))}
+              <button className="text" onClick={() => request(true)}>
+                <ListChecks />
+                Preview plan
+              </button>
+            </div>
+          )}
+        </>
       )}
       <dialog className="inspection" ref={dialog} aria-label="Verification plan">
         {inspection && (
           <div className="form">
+            {replan && (
+              <small>Replanned from the current checkout. The original run stays in Activity.</small>
+            )}
             <Inspection plan={inspection} />
             <div className="buttons">
               <button autoFocus onClick={() => dialog.current?.close()}>

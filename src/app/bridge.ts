@@ -64,7 +64,10 @@ const deny = (): never => {
 };
 type Inspection = { job: Job; attempts: Attempt[] };
 
-function publicJob({ origin, dedupeKey, ...job }: Job): Job {
+function publicJob({ origin, dedupeKey, ...job }: Job, retirements: boolean): Job {
+  // Legacy companions only know the original terminal states.
+  if (!retirements && (job.status === 'cancelled' || job.status === 'superseded'))
+    return { ...job, status: 'exhausted' };
   return job;
 }
 
@@ -145,7 +148,7 @@ export class Bridge {
       // The authenticated pairing owns exactly one display name across all its projects.
       if (device.invitationId && report?.name && report.name !== device.name)
         queue.renameWorker(workerId, report.name);
-      return this.devices.local(projectId, shared ? 'source' : 'fixture');
+      return this.devices.local(projectId, shared ? 'source' : 'fixture', workerId);
     }
     if (path === 'catalog')
       return conditional(req, args.ifNoneMatch, {
@@ -176,11 +179,15 @@ export class Bridge {
       return conditional(
         req,
         args.ifNoneMatch,
-        this.displayJobs(projectId, queue.list(projectId, 200), workers).map(publicJob),
+        this.displayJobs(projectId, queue.list(projectId, 200), workers).map((job) =>
+          publicJob(job, args.retirements === true),
+        ),
       );
     if (path === 'inspect') {
       const job = queue.inspect(projectId, String(args.jobId));
-      return job && { job: publicJob(job), attempts: queue.attempts(projectId, job.id) };
+      return (
+        job && { job: publicJob(job, args.retirements === true), attempts: queue.attempts(projectId, job.id) }
+      );
     }
     if (path === 'result') return queue.result(projectId, String(args.jobId));
     if (path === 'submit') {
@@ -354,9 +361,7 @@ export class Bridge {
       const body =
         path === 'catalog'
           ? { review: true, previewInfo: true, ifNoneMatch: match }
-          : match
-            ? { ifNoneMatch: match }
-            : undefined;
+          : { retirements: true, ifNoneMatch: match };
       const reply = await this.request<T | Unchanged>(client, project, path, body, retry);
       if (!reply || typeof reply !== 'object') return deny();
       if ('unchanged' in reply) {
@@ -771,7 +776,10 @@ export class Bridge {
       return job && { job, attempts: this.portal.queue.attempts(projectId, jobId) };
     }
     const client = this.portal.remote();
-    const data = await this.request<Inspection | null>(client, projectId, 'inspect', { jobId });
+    const data = await this.request<Inspection | null>(client, projectId, 'inspect', {
+      jobId,
+      retirements: true,
+    });
     if (
       data &&
       (data.job.projectId !== projectId ||

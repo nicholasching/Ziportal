@@ -392,6 +392,8 @@ button.lane:hover:not(:disabled) {
   right: calc(100% - var(--from) + 9px);
   max-width: calc(var(--from) - 9px);
 }
+.lane.cancelled,
+.lane.superseded,
 .lane.expired,
 .lane.revoked,
 .lane.interrupted,

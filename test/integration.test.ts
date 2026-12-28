@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -363,4 +364,229 @@ test('a reserved plan survives restart without jobs and an exhausted plan offers
   const next = restart();
   assert.equal(next.state.get('last-plan.' + id), verified.plan.id);
   assert.equal(next.gate(id, verified.plan.id).verified, true);
+});
+
+test('upgrading a policy retires only queued checks and replans the current source without rewriting history', async (t) => {
+  const { host, id, recipe, source, restart } = scenario(t);
+  recipe.suites[0].resources!.memoryMb = 2048;
+  const advance = () => {
+    const p = host.policy.approve(id, host.policy.propose(id, recipe).id);
+    host.policy.trust(id, p.version);
+  };
+  advance();
+  const old = host.plan(id, { reserve: true, milestone: 'full', targets: [{ platform: 'windows' }] });
+  const job = old.jobs[0];
+  const independent = host.queue.submit({
+    projectId: 'different',
+    checkId: 'fixture.pass',
+    target: { platform: 'any' },
+    snapshotId: 'other',
+    policyVersion: 1,
+  });
+  recipe.suites[0].resources!.memoryMb = 1280;
+  advance();
+  const app = restart();
+  const retired = app.queue.inspect(id, job.id)!;
+  assert.equal(retired.status, 'superseded');
+  assert.equal(retired.supersededBy, 4);
+  assert.equal(retired.resources.memoryMb, 2048);
+  assert.equal(retired.policyVersion, 3);
+  assert.equal(app.queue.inspect('different', independent.id)?.status, 'pending');
+  assert.equal(app.queue.result(id, job.id), null);
+  const gate = app.gate(id, old.plan.id);
+  assert.equal(gate.verified, false);
+  assert.equal(gate.pending.length, 0);
+  assert.equal(gate.passed.length, 0);
+  assert.equal(app.delivery.list(id)[0].status, 'stale');
+  assert.throws(() => app.cancelJob(id, job.id), /queued/);
+  assert.throws(
+    () =>
+      app.queue.submit({
+        projectId: id,
+        snapshotId: job.snapshotId,
+        target: job.target,
+        checkId: 'atlas.notes',
+        policyVersion: 3,
+      }),
+    /Policy changed/,
+  );
+  const preview = app.replan(id, old.plan.id);
+  assert.equal(preview.jobs.length, 0);
+  assert.equal(preview.plan.milestone, 'full');
+  assert.equal(preview.plan.checks[0].resources?.memoryMb, 1280);
+  writeFileSync(join(source, 'renderer', 'notes.js'), '// new source');
+  assert.throws(() => app.replan(id, old.plan.id, true, { inspected: preview.plan.id }), /changed/);
+  const replacement = app.replan(id, old.plan.id, true);
+  assert.equal(replacement.jobs.length, 1);
+  assert.equal(replacement.jobs[0].target.platform, 'windows');
+  assert.equal(replacement.jobs[0].resources.memoryMb, 1280);
+  assert.notEqual(replacement.plan.snapshotId, old.plan.snapshotId);
+  assert.equal(replacement.plan.version, 4);
+  const trace = timeline([retired], [], Date.now());
+  assert.equal(trace.active, false);
+  assert.equal(trace.errors, 0);
+  assert.equal(trace.waiting, 0);
+});
+
+test('an old running attempt may finish, while an interruption cannot recreate obsolete work', async (t) => {
+  const { host, id, recipe } = scenario(t);
+  const client = host.local();
+  const caps = {
+    ...host.scriptRuntime().environment,
+    capacity: { cpu: 8, memoryMb: 8192 },
+    trusted: [{ projectId: id, policyVersion: 2, checkId: 'atlas.notes' }],
+  };
+  const first = host.plan(id, { reserve: true, milestone: 'full' }).jobs[0];
+  const second = host.plan(id, { reserve: true, milestone: 'full' }).jobs[0];
+  const a = await client.claim(caps),
+    b = await client.claim(caps);
+  assert.ok(a && b);
+  assert.throws(() => host.cancelJob(id, first.id), /queued/);
+  host.policy.approve(id, host.policy.propose(id, recipe).id);
+  assert.equal(host.queue.inspect(id, first.id)?.status, 'running');
+  await client.complete(a, { status: 'passed', summary: 'OK' });
+  await client.interrupt(b);
+  assert.equal(host.queue.result(id, first.id)?.status, 'passed');
+  assert.equal(host.gate(id, first.planId!).pending.length, 0);
+  assert.equal(host.gate(id, first.planId!).verified, false);
+  assert.equal(host.queue.inspect(id, second.id)?.status, 'superseded');
+  assert.equal(host.queue.attempts(id, second.id)[0].status, 'interrupted');
+  assert.equal(await client.claim(caps), null);
+});
+
+test('a cancelled routine releases deduplication and never takes credit for a later pass', async (t) => {
+  const { host, id } = scenario(t);
+  const first = host.plan(id, { reserve: true });
+  const job = first.jobs[0];
+  assert.throws(() => host.queue.cancel('unrelated', job.id), /queued/);
+  assert.equal(host.cancelJob(id, job.id).status, 'cancelled');
+  assert.equal(host.delivery.list(id)[0].status, 'stale');
+  assert.equal(host.gate(id, first.plan.id).pending.length, 0);
+  const next = host.replan(id, first.plan.id, true);
+  assert.notEqual(next.jobs[0].id, job.id);
+  assert.notEqual(next.plan.id, first.plan.id);
+  assert.equal(await host.worker(host.local(), resources).tick(), 'accepted');
+  assert.equal(host.gate(id, next.plan.id).verified, true);
+  const original = host.gate(id, first.plan.id);
+  assert.equal(original.verified, false);
+  assert.equal(original.passed.length, 0);
+  assert.match(original.blocked.join(' '), /cancelled/);
+});
+
+test('first upgrade repairs stale jobs beyond the Activity window and keeps current queued work', (t) => {
+  const { host, id, recipe, restart } = scenario(t);
+  const stale = host.plan(id, { reserve: true }).jobs[0];
+  host.state.db.exec(
+    'DROP TRIGGER zp_policy_upgrade; DROP TRIGGER zp_policy_retry; DROP TRIGGER zp_policy_dispatch; ALTER TABLE queue_jobs DROP COLUMN superseded_by; ALTER TABLE queue_jobs DROP COLUMN retirement',
+  );
+  const current = host.policy.approve(id, host.policy.propose(id, recipe).id);
+  for (let i = 0; i < 205; i++)
+    host.queue.submit({
+      projectId: id,
+      checkId: 'fixture.pass',
+      target: { platform: 'any' },
+      snapshotId: stale.snapshotId,
+      policyVersion: current.version,
+    });
+  const app = restart();
+  assert.equal(app.queue.inspect(id, stale.id)?.status, 'superseded');
+  assert.equal(app.queue.list(id).filter((j) => j.status === 'pending').length, 205);
+});
+
+test('inspection distinguishes the same work on changed snapshots without disturbing active plans', (t) => {
+  const { host, id, source } = scenario(t);
+  const origin = { hostId: host.state.hostId, threadId: randomUUID() };
+  const first = host.plan(id, { reserve: true, milestone: 'full' }, { origin });
+  const inspect = () => host.plan(id, { milestone: 'full' }, { origin }).plan.overlaps?.[0];
+  assert.deepEqual(inspect(), {
+    planId: first.plan.id,
+    snapshotId: first.plan.snapshotId,
+    milestone: 'full',
+    sameSnapshot: true,
+    sameThread: true,
+    queued: 1,
+    running: 0,
+  });
+  assert.equal(host.plan(id, { milestone: 'full', lineage: 'other' }, { origin }).plan.overlaps, undefined);
+  assert.equal(host.plan(id, { milestone: 'full' }).plan.overlaps?.[0].sameThread, false);
+  writeFileSync(join(source, 'renderer', 'notes.js'), '// later edit');
+  assert.equal(inspect()?.sameSnapshot, false);
+  assert.equal(host.queue.list(id).length, 1);
+  assert.equal(host.queue.inspect(id, first.jobs[0].id)?.status, 'pending');
+});
+
+test('agents can preview and cancel a plan queue without stopping claimed work or unrelated plans', async (t) => {
+  const { host, id } = scenario(t);
+  const first = host.plan(id, {
+    reserve: true,
+    milestone: 'full',
+    targets: [{ platform: 'any' }, { platform: 'windows' }, { platform: 'linux' }],
+  });
+  const next = host.plan(id, { reserve: true, milestone: 'full' });
+  const planId = first.plan.id;
+  const cancel = (...args: string[]) =>
+    spawnSync(
+      process.execPath,
+      [resolve('dist/src/cli.js'), '--home', host.state.home, '-p', id, 'cancel', ...args],
+      { encoding: 'utf8' },
+    );
+  for (const args of [
+    [],
+    ['--plan', 'unknown'],
+    ['--plan', planId, '--all-pending'],
+    [first.jobs[0].id, '--all-pending'],
+  ]) {
+    assert.equal(cancel(...args).status, 1);
+  }
+  const preview = cancel('--plan', planId, '--dry-run');
+  assert.equal(preview.status, 0, preview.stderr);
+  assert.equal(JSON.parse(preview.stdout).count, 3);
+  assert.equal(host.queue.pending(id).length, 4);
+  const client = host.local();
+  const a = await client.claim({
+    ...host.scriptRuntime().environment,
+    capacity: { cpu: 8, memoryMb: 8192 },
+    trusted: [{ projectId: id, policyVersion: 2, checkId: 'atlas.notes' }],
+  });
+  assert.ok(a && first.jobs.some((j) => j.id === a.jobId));
+  const result = cancel('--plan', planId);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).count, 2);
+  assert.equal(host.cancelPending(id, { planId }).count, 0);
+  for (const job of first.jobs)
+    assert.equal(host.queue.inspect(id, job.id)?.status, job.id === a.jobId ? 'running' : 'cancelled');
+  assert.equal(host.queue.inspect(id, next.jobs[0].id)?.status, 'pending');
+  await client.complete(a, { status: 'passed', summary: 'OK' });
+  const gate = host.gate(id, planId);
+  assert.equal(gate.passed.length, 1);
+  assert.equal(gate.pending.length, 0);
+  assert.equal(gate.verified, false);
+  assert.match(gate.blocked.join(' '), /cancelled/);
+  assert.equal(host.plan(id, { milestone: 'full' }).plan.overlaps?.length, 1);
+  assert.equal(cancel(next.jobs[0].id).status, 0);
+  assert.equal(host.plan(id, { milestone: 'full' }).plan.overlaps, undefined);
+});
+
+test('plan cancellation skips shared checks and explicit project cancellation stays within the project', (t) => {
+  const { host, id } = scenario(t);
+  const a = host.plan(id, { reserve: true });
+  const b = host.plan(id, { reserve: true, milestone: 'full' });
+  const shared = a.jobs[0].id;
+  host.state.db
+    .prepare('INSERT INTO zp_plan_jobs(project,plan,job) VALUES (?,?,?)')
+    .run(id, b.plan.id, shared);
+  assert.deepEqual(host.cancelPending(id, { planId: a.plan.id }).shared, [shared]);
+  assert.equal(host.queue.inspect(id, shared)?.status, 'pending');
+  const fixture = host.submit(id, 'fixture.pass', { platform: 'any' });
+  const other = host.queue.submit({
+    projectId: 'other',
+    checkId: 'fixture.pass',
+    snapshotId: 'snapshot',
+    target: { platform: 'any' },
+  });
+  assert.equal(host.cancelPending(id, { allPending: true }, true).count, 3);
+  assert.equal(host.cancelPending(id, { allPending: true }).count, 3);
+  assert.equal(host.queue.inspect(id, fixture.id)?.status, 'cancelled');
+  assert.equal(host.queue.inspect('other', other.id)?.status, 'pending');
+  assert.equal(host.queue.pending(id).length, 0);
 });

@@ -2,7 +2,7 @@
 
 Ziportal queues development checks for your own machines, opens a live preview on a chosen desktop and keeps an optional source copy usable offline. A Mac or PC can coordinate work and run checks at the same time. The CLI, menu bar and system tray share the same local state.
 
-**Development preview · 0.1.21** · [What has been tested](docs/progress.md) · [Desktop builds](docs/packaging.md) · [Try the sample project](examples/README.md)
+**Development preview · 0.1.22** · [What has been tested](docs/progress.md) · [Desktop builds](docs/packaging.md) · [Try the sample project](examples/README.md)
 
 [Set up Codex](#set-up-codex) · [Copy the project prompt](#one-time-project-prompt) · [Choose a verification level](#choose-a-verification-level) · [Set up live preview](#set-up-live-preview) · [Maintain tests and previews](#everyday-development)
 
@@ -36,6 +36,8 @@ For your own project, use **Add project** and select the actual checkout. Review
 In **Settings → Latest checks**, choose **Status line** for four stages on every check, or **Hybrid** to include elapsed-time bars and retry branches. This choice applies to all projects on the current device. Hover over a symbol to see [what it means](docs/design-references.md#reading-the-cards).
 
 Open the menu bar or system tray pop-up to see whether [this device is running checks](docs/queue.md#pending-checks-on-this-device), how many are pending and what might be holding them up.
+
+**Replacing a run.** Inspect a plan to see overlapping queued and running checks. Starting a newer plan leaves the earlier one intact. On the coordinator, expand a waiting check in **Activity** to cancel it. Approving a newer policy automatically marks obsolete waiting checks **Retired** with the replacement revision. Select **Replan** to review a fresh check of the current checkout. [Queue behavior and cancellation scopes](docs/queue.md#policy-changes-and-cancellation)
 
 ## Choose a verification level
 
@@ -90,7 +92,7 @@ To change [how a computer appears to peers](docs/queue.md#device-names), open **
 
 On **Overview**, choose a source, profile and destination. The preview button changes to **Stop preview** when the chosen window is running, including after a manual launch on the other computer. Remote control requires two updated desktops, source access, trust and permission on the receiving device.
 
-Open **Snapshots → Source and snapshots** to see each device's branch, local edits and tracking status. When at least two connected devices report linked commits, one graph below the list shows whether they share a commit or how far apart they are. Click the GitHub name on a local checkout to open its repository. The [device status guide](docs/storage.md#compare-checkouts-and-snapshots) explains how to link an existing checkout and read the graph.
+Open **Snapshots → Source and snapshots** to see each device's branch, local edits and tracking status. When at least two connected devices report linked commits, one graph below the list shows whether they share a commit, follow the same history or have diverged. Each device row separately shows its position relative to its locally known upstream. Click the GitHub name on a local checkout to open its repository. The [device status guide](docs/storage.md#compare-checkouts-and-snapshots) explains how to link an existing checkout and read the graph.
 
 ![Two Atlas devices on divergent commits, each in sync with its own tracking branch](docs/images/paired-snapshots.png)
 
@@ -132,6 +134,9 @@ The running desktop companion may collect the job before the one-shot worker. Ru
 | Preview Stage or Release without dispatch | `ziportal plan --milestone stage` or `ziportal plan --milestone release` |
 | Dispatch a checkpoint and return immediately | `ziportal plan --run` |
 | Request a fresh full run | `ziportal plan --run --milestone full` |
+| Preview cancellation of an older plan’s waiting checks | `ziportal cancel --plan PLAN_ID --dry-run` |
+| Cancel a queued job or one plan’s exclusive waiting checks | `ziportal cancel JOB_ID` or `ziportal cancel --plan PLAN_ID` |
+| Inspect a replacement on current source, then dispatch | `ziportal replan PLAN_ID` then `ziportal replan PLAN_ID --run` |
 | Check the gate for that exact plan | `ziportal gate PLAN_ID` |
 | Require a Windows desktop companion for a fixture | `ziportal submit fixture.pass --target windows --desktop` |
 | Inspect attempt history or read a result | `ziportal inspect JOB_ID` or `ziportal result JOB_ID --wait 10` |
@@ -148,7 +153,7 @@ The running desktop companion may collect the job before the one-shot worker. Ru
 | Remove local approval for revision 2 | `ziportal project distrust sample --revision 2` |
 | List tracked projects or stop tracking one | `ziportal project list` or `ziportal project remove sample` |
 
-Run these commands from the enrolled checkout or add `-p sample`. A result exits with status 0 for a pass, 1 for a failed check or error and 2 for pending or exhausted work. A gate exits with status 2 until verification is complete. The guarantee is **one accepted result per job**. Expired attempts can execute again. Use retry-safe checks.
+Run these commands from the enrolled checkout or add `-p sample`. A result exits with status 0 for a pass, 1 for a failed check or error and 2 for pending, exhausted, cancelled or retired work. A gate exits with status 2 until verification is complete. The guarantee is **one accepted result per job**. Expired attempts can execute again. Use retry-safe checks.
 
 ## Pair a companion
 

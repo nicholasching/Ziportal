@@ -8,7 +8,7 @@ import type { Platform, WorkerInfo } from '../queue/index.js';
 import { hostEnvironment } from '../queue/index.js';
 import { hasCode, keyOf } from '../storage/files.js';
 import type { PreviewProfile, StoreStatus } from '../storage/types.js';
-import { peekGitStatus, sanitizeGitStatus, type GitStatus } from './git-status.js';
+import { peekComparison, peekGitStatus, sanitizeGitStatus, type GitStatus } from './git-status.js';
 
 export interface LivePreview {
   sessionId: string;
@@ -91,7 +91,7 @@ export class DeviceDirectory {
     return { workspace, store, unavailable };
   }
 
-  local(projectId: string, scope: 'local' | 'source' | 'fixture'): DeviceStatus {
+  local(projectId: string, scope: 'local' | 'source' | 'fixture', peerId?: string): DeviceStatus {
     const { platform, arch } = hostEnvironment();
     const report: DeviceStatus = { platform, arch, accepts: false, active: [] };
     // Older companions' pairing labels are already known by that coordinator.
@@ -102,6 +102,11 @@ export class DeviceDirectory {
     const p = this.portal.project(projectId);
     if (scope === 'source' && !p.trusted) return report;
     report.workspace = this.localWorkspace(p).workspace;
+    if (peerId && scope === 'source') {
+      const git = report.workspace.git;
+      const comparison = peekComparison(p.checkout, git, this.read(projectId, peerId)?.workspace?.git);
+      if (git.state === 'git' && comparison) report.workspace.git = { ...git, comparison };
+    }
     report.accepts = !p.authority && p.trusted && this.portal.state.get('remote-preview.' + p.id) === true;
     if (!p.authority && report.accepts) {
       for (const enabled of previewSettings(this.portal, p.id)) {
@@ -155,6 +160,14 @@ export class DeviceDirectory {
         published: digest(published),
         recovery: recovery === true,
       };
+      const repo = info.workspace.git;
+      if (repo.state === 'git') {
+        const p = this.portal.project(project);
+        const local = peekGitStatus(p.checkout);
+        const comparison = p.trusted && peekComparison(p.checkout, local, repo);
+        if (comparison && local.state === 'git' && local.recent)
+          repo.comparison = { against: local.recent[0], ahead: comparison.behind, behind: comparison.ahead };
+      }
       info.accepts = input.accepts === true;
       const ids = new Set(this.portal.bridge.sessions(project).map((s) => s.id));
       const parseNative = (native?: NativeReport): NativeReport | undefined => {

@@ -8,9 +8,13 @@ Use **Snapshots → Source and snapshots** to compare devices. The verified ID c
 
 When two or more connected devices report linked commits, one graph appears below all the device rows. With two devices, each line gives that checkout's position relative to the other. For example, **2 ahead · 1 behind** means this checkout has two commits the other lacks and is missing one commit from the other. With three or more checkouts, each peer is compared with the first linked device, marked **Reference**.
 
-Each colored line ends in a dot for that device's current commit. The graph shows up to six dots per line for commits since the shared ancestor. Use the numbers for the full count. A dashed line means the available history cannot establish a common ancestor. **Matching short ID** means an older desktop reported only a short commit ID, so Ziportal cannot confirm a match.
+For two different commits, a short line beside the earlier checkout continues into the newer checkout’s commits when both devices follow the same history. A fork means both sides have unique commits. The graph shows up to six dots per line. Read the labels for exact counts. **Shared history unavailable** means neither device could establish the relationship from its available history. **Matching short ID** means an older desktop reported only a short commit ID, so Ziportal cannot confirm a match.
 
-**Same commit** can appear alongside different edits. Ziportal reports staged, modified, untracked and conflicted paths as counts. A partially staged file can contribute to two counts. The check mark or arrows beside the upstream compare each branch to its own last locally known tracking ref. Both checkouts can be in sync with their upstreams and still differ from each other.
+![The Mac checkout is 20 commits ahead on the same history](images/checkout-linear.png)
+
+![Two checkouts with independent commits after a shared ancestor](images/checkout-diverged.png)
+
+**Same commit** can appear alongside different edits. Ziportal reports staged, modified, untracked and conflicted paths as counts. A partially staged file can contribute to two counts. The check mark or text such as **20 commits ahead of origin/main** compares that branch with its last locally known tracking ref. Both checkouts can be in sync with their upstreams and still differ from each other.
 
 ![Two devices at the same commit with one locally modified file](images/same-checkout.png)
 
@@ -20,7 +24,7 @@ The managed copy excludes Git metadata. To inspect a separate clone on a source-
 
 With source access and trust, the desktops exchange these counts, branch and upstream labels, a recognized remote identity, snapshot IDs and active preview information in the background for each shared project, even when you select another one. File names, local paths, raw remote URLs and Git credentials stay out of status reports. The coordinator and each paired device exchange their own summaries directly. A fixture-only pairing shares system identity and fixture results without workspace status.
 
-For the comparison, source-enabled trusted peers also exchange opaque fingerprints for the current commit and up to 16 linear predecessors. The walk stops at merges and shallow boundaries. Commit messages, authors and file contents stay out of the graph.
+For the comparison, source-enabled trusted peers also exchange opaque fingerprints for the current commit and up to 16 linear predecessors. When those fingerprints do not overlap, either checkout with both commits can verify their identities and use Git to count the commits unique to each side, including across merges. That device returns the counts for the two tips to its paired peer. Ambiguous identifiers, shallow history or missing commits can prevent that comparison. Commit messages, authors and file contents stay out of the graph.
 
 ## Source allowlist
 

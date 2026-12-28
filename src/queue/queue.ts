@@ -37,7 +37,8 @@ function job(row: Row): Job {
     id: row.id,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
-    status: row.status,
+    status: row.retirement ?? row.status,
+    ...(row.superseded_by != null && { supersededBy: Number(row.superseded_by) }),
     attemptCount: row.attempt_count,
     maxAttempts: row.max_attempts,
   };
@@ -201,6 +202,31 @@ export class Queue {
       `,
         )
         .get(randomUUID(), projectId, JSON.stringify(normalized), key, now, now, this.#maxAttempts)!;
+      return job(row);
+    });
+  }
+
+  /** Read the current queue without recovering leases during a cancellation preview. */
+  pending(projectId: string, jobId?: string): Job[] {
+    return this.#db
+      .prepare(
+        "SELECT * FROM queue_jobs WHERE project_id=? AND status='pending' AND (? IS NULL OR id=?) ORDER BY rowid",
+      )
+      .all(identifier(projectId), jobId ?? null, jobId ?? null)
+      .map(job);
+  }
+
+  cancel(projectId: string, jobId: string): Job {
+    return atomic(this.#db, () => {
+      const row = this.#db
+        .prepare(
+          `
+        UPDATE queue_jobs SET status='exhausted', retirement='cancelled', dedupe=NULL, updated_at=?
+        WHERE project_id=? AND id=? AND status='pending' RETURNING *
+      `,
+        )
+        .get(this.#now(), identifier(projectId), identifier(jobId));
+      if (!row) throw new Error('Only a queued check in this project can be cancelled.');
       return job(row);
     });
   }

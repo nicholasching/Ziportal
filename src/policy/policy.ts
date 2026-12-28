@@ -206,6 +206,8 @@ export class Policy extends Registry {
         createdAt: this.clock(),
         milestone,
         lineage,
+        ...(config.targets && { requestedTargets: config.targets }),
+        ...(options.extra.length && { extra: options.extra }),
         reserved,
         manualReview: visual,
         checks: [],

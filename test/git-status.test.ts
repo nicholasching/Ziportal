@@ -13,7 +13,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { compareCheckouts } from '../src/ui/checkout-comparison.js';
-import { gitStatus, peekGitStatus, requireGitCheckout, sanitizeGitStatus } from '../src/app/git-status.js';
+import {
+  compareGitTips,
+  gitStatus,
+  peekGitStatus,
+  requireGitCheckout,
+  sanitizeGitStatus,
+} from '../src/app/git-status.js';
 
 function checkout(t: TestContext) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'zp-git-status-')));
@@ -301,12 +307,12 @@ test('checkout graph compares recent tips across devices independently of branch
   assert.deepEqual(compareCheckouts([local, peer, { commit: '12345678' }]), [
     { commits: 2 },
     { commits: 1, label: '1 ahead · 2 behind' },
-    { label: 'Different commits' },
+    { label: 'Shared history unavailable' },
   ]);
   assert.deepEqual(compareCheckouts([local, { commit: local.commit }]), [{}, { label: 'Matching short ID' }]);
 });
 
-test('checkout graph stops at merge commits and omits unsupported distances', async (t) => {
+test('checkout comparison verifies merged ancestry when either checkout knows both tips', async (t) => {
   const { path, git, commit, root } = checkout(t);
   commit('base', 'initial');
   git('checkout', '-qb', 'other');
@@ -319,7 +325,23 @@ test('checkout graph stops at merge commits and omits unsupported distances', as
   const [merged, parent] = await Promise.all([gitStatus(path), gitStatus(earlier)]);
   assert.ok(merged.state === 'git' && parent.state === 'git');
   assert.equal(merged.recent?.length, 1);
-  assert.deepEqual(compareCheckouts([parent, merged]), [{}, { label: 'Different commits' }]);
+  assert.deepEqual(compareCheckouts([parent, merged]), [{}, { label: 'Shared history unavailable' }]);
+  const comparison = await compareGitTips(path, merged, parent);
+  assert.deepEqual(comparison, { against: parent.recent![0], ahead: 2, behind: 0 });
+  const report = sanitizeGitStatus({ ...merged, comparison });
+  assert.ok(report.state === 'git');
+  assert.deepEqual(compareCheckouts([parent, report]), [{ commits: 0 }, { commits: 2, label: '2 ahead' }]);
+  assert.deepEqual(compareCheckouts([report, parent]), [{ commits: 2 }, { commits: 0, label: '2 behind' }]);
+  assert.deepEqual(compareCheckouts([report, { ...parent, recent: ['a'.repeat(24)] }]), [
+    {},
+    { label: 'Shared history unavailable' },
+  ]);
+  assert.equal(await compareGitTips(path, merged, { ...parent, recent: ['a'.repeat(24)] }), undefined);
+  assert.deepEqual(sanitizeGitStatus({ ...merged, comparison: { ...comparison, ahead: -1 } }), merged);
+  assert.deepEqual(
+    sanitizeGitStatus({ ...merged, comparison: { ...comparison, against: 'hidden' } }),
+    merged,
+  );
 });
 
 test('recent checkout metadata is bounded and excludes malformed or repeated identifiers', async (t) => {

@@ -82,7 +82,7 @@ export function timeline(jobs: DisplayJob[], attempts: Attempt[], now: number) {
       ...interval(a.startedAt, a.endedAt),
       status: a.status === 'completed' ? j.status : a.status,
     }));
-    if (j.status === 'pending' || !history.length) {
+    if (j.status === 'pending' || j.status === 'superseded' || j.status === 'cancelled' || !history.length) {
       // A plan enters the queue in one transaction. Individual inserts can be a few
       // milliseconds apart. Retries and independently submitted checks keep their own times.
       const since = history.at(-1)?.endedAt ?? j.createdAt;

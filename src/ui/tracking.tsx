@@ -11,6 +11,7 @@ import {
   ChevronRight,
   CircleCheck,
   CirclePause,
+  CircleMinus,
   CircleX,
   Clock3,
   Copy,
@@ -31,6 +32,8 @@ const styles: Record<Status, [string, string, LucideIcon]> = {
   failed: ['Failed', 'bad', CircleX],
   passed: ['Passed', 'good', CircleCheck],
   exhausted: ['Interrupted', 'bad', CirclePause],
+  superseded: ['Retired', 'retired', CircleX],
+  cancelled: ['Cancelled', 'retired', CircleMinus],
 };
 const platform = { windows: 'Windows', macos: 'macOS', linux: 'Linux', any: 'Any device' };
 const clock = (ms: number) =>
@@ -133,6 +136,7 @@ function JobDetails({ job }: { job: DisplayJob }) {
     { label: 'Job', value: job.id },
     { label: 'Snapshot', value: job.snapshotId },
     { label: 'Plan', value: job.planId },
+    ...(job.policyVersion ? [{ label: 'Policy', value: 'v' + job.policyVersion }] : []),
     ...(job.milestone ? [{ label: 'Level', value: levels[job.milestone] }] : []),
   ];
   return (
@@ -193,7 +197,8 @@ function useInspection(job: DisplayJob | undefined, s: ViewState) {
   );
 }
 
-function Details({ info, s, retry }: { info: Inspection; s: ViewState; retry?: () => void }) {
+function Details({ info, s, run, retry }: Screen & { info: Inspection; retry?: () => void }) {
+  const [confirmCancel, setConfirmCancel] = useState(false);
   const { job, result, attempts, error } = info;
   return (
     <div className="job-detail">
@@ -202,9 +207,11 @@ function Details({ info, s, retry }: { info: Inspection; s: ViewState; retry?: (
           {result?.summary ??
             (job.status === 'pending'
               ? reason(s, job)
-              : job.status === 'exhausted'
-                ? 'Retry limit reached'
-                : styles[job.status][0])}
+              : job.status === 'superseded'
+                ? 'Superseded by policy v' + job.supersededBy
+                : job.status === 'exhausted'
+                  ? 'Retry limit reached'
+                  : styles[job.status][0])}
         </strong>
         <CopyId label="job" value={job.id} />
       </div>
@@ -249,10 +256,46 @@ function Details({ info, s, retry }: { info: Inspection; s: ViewState; retry?: (
                 <time>{clock(result.completedAt)}</time>
               </li>
             )}
+            {(job.status === 'superseded' || job.status === 'cancelled') && (
+              <li>
+                <CircleMinus />
+                <span>{job.status === 'superseded' ? 'Retired' : 'Cancelled'}</span>
+                <time>{clock(job.updatedAt)}</time>
+              </li>
+            )}
           </ol>
         </>
       )}
       {result?.diagnostics && <pre>{result.diagnostics}</pre>}
+      {s.project?.authority && job.status === 'pending' && (
+        <div className="row wide queue-action">
+          {confirmCancel ? (
+            <>
+              <span>
+                {job.planId ? 'Cancelling blocks verification of this plan.' : 'Cancel this queued check?'}
+              </span>
+              <button onClick={() => setConfirmCancel(false)}>Keep queued</button>
+              <button className="bad" onClick={() => run({ kind: 'cancel-job', id: job.id })}>
+                Confirm cancellation
+              </button>
+            </>
+          ) : (
+            <button className="text" onClick={() => setConfirmCancel(true)}>
+              Cancel queued check
+            </button>
+          )}
+        </div>
+      )}
+      {(job.status === 'cancelled' || job.status === 'superseded') && job.planId && (
+        <div className="row wide queue-action">
+          <small>
+            {s.project?.authority
+              ? 'Review a new plan for the current checkout.'
+              : 'Replan on the coordinator to verify the current checkout.'}
+          </small>
+          {s.project?.authority && <Verification s={s} run={run} replan={job.planId} />}
+        </div>
+      )}
       <JobDetails job={job} />
     </div>
   );
@@ -324,7 +367,7 @@ function CheckList({ s, run, compact = false }: Screen & { compact?: boolean }) 
   const summary = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return;
+      if (e.defaultPrevented || document.querySelector('dialog[open]')) return;
       if (!compact && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
         e.preventDefault();
         field.current?.focus();
@@ -363,7 +406,7 @@ function CheckList({ s, run, compact = false }: Screen & { compact?: boolean }) 
   const { data, pending, retry } = useInspection(selection, s);
   const switching = pending && data?.job.id !== selected;
   const details = (info: Inspection) => (
-    <Details key={info.job.id} info={info} s={s} retry={pending ? undefined : retry} />
+    <Details run={run} key={info.job.id} info={info} s={s} retry={pending ? undefined : retry} />
   );
   if (compact)
     return (
@@ -475,16 +518,19 @@ function CheckList({ s, run, compact = false }: Screen & { compact?: boolean }) 
                   <strong>{j.checkId}</strong>
                   <small>
                     {assignedTo(j, s)} · {short(j.snapshotId)}
+                    {j.status === 'superseded' && ' · Superseded by policy v' + j.supersededBy}
                   </small>
                 </span>
                 <span className="time">
-                  {done(j)
-                    ? duration(j.updatedAt - j.createdAt)
-                    : j.status === 'pending' && !j.attemptCount && j.target.platform !== 'any'
-                      ? 'Waiting for ' + platform[j.target.platform]
-                      : j.phase
-                        ? j.phase.name + ' · ' + duration(Math.max(0, Date.now() - j.phase.startedAt))
-                        : duration(Date.now() - j.createdAt) + ' elapsed'}
+                  {j.status === 'superseded' || j.status === 'cancelled'
+                    ? clock(j.updatedAt)
+                    : done(j)
+                      ? duration(j.updatedAt - j.createdAt)
+                      : j.status === 'pending' && !j.attemptCount && j.target.platform !== 'any'
+                        ? 'Waiting for ' + platform[j.target.platform]
+                        : j.phase
+                          ? j.phase.name + ' · ' + duration(Math.max(0, Date.now() - j.phase.startedAt))
+                          : duration(Date.now() - j.createdAt) + ' elapsed'}
                 </span>
                 <span className={'badge ' + tone}>{name}</span>
                 <ChevronRight />

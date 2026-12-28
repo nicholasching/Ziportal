@@ -349,15 +349,15 @@ try {
   );
   await host.keyboard.press('Escape');
   const status = host.getByLabel('Source and snapshots');
-  await status.getByLabel('2 ahead', { exact: true }).waitFor();
-  await status.getByLabel('1 behind', { exact: true }).waitFor();
+  await status.getByText('2 commits ahead', { exact: false }).waitFor();
+  await status.getByText('1 commit behind', { exact: false }).waitFor();
   await status.getByRole('button', { name: 'github.com/example/atlas' }).waitFor();
   assert.equal(await status.locator('.git-line .git-origin').count(), 1);
   assert.equal(await status.locator('.checkout-graph').count(), 0);
   await peer.keyboard.press('Escape');
   await poll(
     peer,
-    () => peer.getByLabel('Source and snapshots').getByLabel('2 ahead', { exact: true }).isVisible(),
+    () => peer.getByLabel('Source and snapshots').getByText('2 commits ahead', { exact: false }).isVisible(),
     'shared Git status',
   );
   await peer.keyboard.press('Escape');
@@ -433,6 +433,36 @@ try {
   );
   await screenshot(host, 'paired-snapshots');
   await status.screenshot({ path: join(shots, 'checkout-different.png'), animations: 'disabled' });
+  assert.equal(await graph.getAttribute('data-history'), 'branched');
+  // Only one checkout knows both tips. Include a merge and exceed the linear history limit.
+  git('update-ref', 'refs/remotes/origin/main', upstream);
+  git('checkout', '-qb', 'ahead', 'origin/main');
+  git('branch', '--set-upstream-to=origin/main');
+  git('merge', '--no-edit', 'notes');
+  for (let i = 0; i < 17; i++) git('commit', '--allow-empty', '-qm', 'Later work');
+  await poll(host, () => comparison(host, '20 ahead'), 'exact local history across a merge');
+  await poll(peer, () => comparison(peer, '20 behind'), 'comparison shared back to older checkout');
+  assert.equal(await graph.getAttribute('data-history'), 'linear');
+  await status.getByText('20 commits ahead of origin/main', { exact: true }).waitFor();
+  for (const [page, older] of [
+    [host, 'peer'],
+    [peer, 'reference'],
+  ]) {
+    const history = page.locator('.checkout-graph');
+    assert.equal(await history.locator('.' + older + ' circle').count(), 0);
+    assert.equal(await history.locator('.checkout-tip').count(), 1);
+    const before = await history.locator('.earlier .checkout-name').boundingBox();
+    const after = await history.locator('.checkout-lane:not(.earlier) .checkout-name').boundingBox();
+    assert.ok(before.x + 40 < after.x, 'the earlier checkout label sits closer to the bend');
+  }
+  await status.screenshot({ path: join(shots, 'checkout-linear-reverse.png'), animations: 'disabled' });
+  await peer.emulateMedia({ colorScheme: 'dark' });
+  await peer
+    .getByLabel('Source and snapshots')
+    .screenshot({ path: join(shots, 'checkout-linear.png'), animations: 'disabled' });
+  await peer.emulateMedia({ colorScheme: 'light' });
+  git('checkout', '-q', 'notes');
+  git('update-ref', 'refs/remotes/origin/main', git('rev-parse', 'HEAD'));
   // A shared tip survives separate working edits. These edits remain local.
   git('-C', laptop, 'checkout', '-q', 'notes');
   appendFileSync(join(laptop, 'dev.js'), '\n// Unsaved test change\n');

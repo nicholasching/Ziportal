@@ -292,6 +292,8 @@ export class Controller {
             id,
             status,
             checkId,
+            policyVersion,
+            supersededBy,
             queueHead,
             planId,
             milestone,
@@ -307,6 +309,8 @@ export class Controller {
             id,
             status,
             checkId,
+            policyVersion,
+            supersededBy,
             queueHead,
             planId,
             milestone,
@@ -554,6 +558,10 @@ export class Controller {
         data.message = 'Device access revoked';
         break;
       }
+      case 'cancel-job':
+        portal.cancelJob(project().id, action.id);
+        data.message = 'Queued check cancelled';
+        break;
       case 'inspect-plan':
       case 'check': {
         const { plan, jobs } = await background(state.home, {
@@ -561,6 +569,7 @@ export class Controller {
           workers: await liveWorkers(portal, project().id),
           project: project().id,
           milestone: action.milestone ?? (action.kind === 'check' && action.full ? 'full' : 'routine'),
+          replan: action.replan,
           reserve: action.kind === 'check',
           inspected: action.kind === 'check' ? action.inspected : undefined,
         });

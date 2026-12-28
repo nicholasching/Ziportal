@@ -5,7 +5,7 @@ import { completed } from './timeline.js';
 export function latestChecks(history: readonly DisplayJob[], selected = '', cardIndex = 0) {
   const recent = history.toSorted((a, b) => b.updatedAt - a.updatedAt);
   const running = recent.filter((job) => job.status === 'running');
-  const results = recent.filter(completed);
+  const results = recent.filter((j) => completed(j) && j.status !== 'cancelled' && j.status !== 'superseded');
   // The coordinator can skip unavailable targets. Without its hint, use submission order.
   const waiting = history.filter((job) => job.status === 'pending').reverse();
   const next = waiting.find((job) => job.queueHead) ?? waiting[0];
@@ -26,9 +26,12 @@ export function latestChecks(history: readonly DisplayJob[], selected = '', card
   include(fresh[0]);
   include(next);
   running.forEach(include);
+  // Give a recent retirement one slot without burying the live queue in a batch of cancellations.
+  include(recent.slice(0, 4).find((job) => job.status === 'cancelled' || job.status === 'superseded'));
   fresh.forEach(include);
   waiting.forEach(include);
   results.forEach(include);
+  recent.forEach(include);
 
   const visible = [...cards].filter((job) => job !== pinned);
   // Group the live runners first. Keep an expanded card in its original slot through transitions.

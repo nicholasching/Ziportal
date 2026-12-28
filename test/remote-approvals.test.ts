@@ -278,6 +278,8 @@ test('failed coordinator trust rolls back an Admin approval and leaves the origi
   const proposal = host.policy.propose(id, recipe);
   host.bridge.setRemoteApprovals(id, workerId, true);
   await peer.bridge.refresh();
+  const job = host.plan(id, { reserve: true, milestone: 'full' }).jobs[0];
+  assert.equal((await peer.bridge.jobs(id))[0].status, 'pending');
   host.state.db.exec(`CREATE TEMP TRIGGER reject_trust BEFORE UPDATE OF trusted_version ON policy_projects
     WHEN NEW.version=2 AND NEW.trusted_version=2 BEGIN SELECT RAISE(ABORT,'Simulated failure'); END`);
   await assert.rejects(peer.bridge.approveRemote(id, proposal.id, 1), /Approval failed/);
@@ -285,9 +287,16 @@ test('failed coordinator trust rolls back an Admin approval and leaves the origi
   assert.equal(host.project(id).trusted, true);
   assert.deepEqual(host.policy.proposals(id), [proposal]);
   assert.equal(peer.project(id).version, 1);
+  assert.equal(host.queue.inspect(id, job.id)?.status, 'pending');
   host.state.db.exec('DROP TRIGGER reject_trust');
   await peer.bridge.approveRemote(id, proposal.id, 1);
   assert.equal(host.project(id).version, 2);
   assert.equal(host.project(id).trusted, true);
   assert.equal(peer.project(id).trusted, false);
+  assert.equal(host.queue.inspect(id, job.id)?.status, 'superseded');
+  assert.equal((await peer.bridge.jobs(id))[0].supersededBy, 2);
+  assert.equal((await peer.bridge.inspect(id, job.id))?.job.status, 'superseded');
+  assert.throws(() => peer.cancelJob(id, job.id), /coordinator/);
+  const legacy = await peer.remote().request<{ status: string }[]>(id, 'jobs');
+  assert.equal(legacy[0].status, 'exhausted');
 });

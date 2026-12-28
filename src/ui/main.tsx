@@ -591,7 +591,7 @@ function Panel({ s, run, children }: Screen & { children?: ReactNode }) {
             <span>
               {failures
                 ? failures + ' issue' + (failures === 1 ? '' : 's')
-                : s.jobs.length - count + ' completed'}
+                : s.jobs.filter((j) => j.status === 'passed').length + ' completed'}
             </span>
             <ChevronRight />
           </button>

@@ -58,7 +58,8 @@ export interface Submission {
   requirements?: Requirements;
 }
 
-export type JobStatus = 'pending' | 'running' | 'passed' | 'failed' | 'exhausted';
+export type JobStatus =
+  'pending' | 'running' | 'passed' | 'failed' | 'exhausted' | 'cancelled' | 'superseded';
 
 export interface Job extends Submission {
   /** Display metadata derived from the coordinator plan, never from a submission. */
@@ -68,6 +69,7 @@ export interface Job extends Submission {
   id: string;
   resources: Resources;
   status: JobStatus;
+  supersededBy?: number;
   createdAt: number;
   updatedAt: number;
   attemptCount: number;

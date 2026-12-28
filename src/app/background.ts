@@ -10,6 +10,7 @@ export type BackgroundTask =
       milestone: Milestone;
       reserve: boolean;
       inspected?: string;
+      replan?: string;
       workers?: import('../queue/types.js').WorkerInfo[];
     }
   | { kind: 'run'; assignment: Assignment; workerId: string; fingerprint: string };

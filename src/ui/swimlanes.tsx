@@ -3,6 +3,7 @@ import {
   Check,
   ChevronDown,
   Clock3,
+  CircleMinus,
   CornerDownRight,
   GitFork,
   Layers3,
@@ -32,6 +33,8 @@ import './swimlanes.css';
 const platform = { windows: 'Windows', macos: 'macOS', linux: 'Linux', any: 'Any device' };
 const labels = {
   pending: 'Waiting',
+  superseded: 'Retired',
+  cancelled: 'Cancelled',
   running: 'Running',
   passed: 'Passed',
   failed: 'Failed',
@@ -100,16 +103,21 @@ export function RunCard({ s, focus, inspect }: Props) {
   const limited = s.jobs.length === 200 && jobs[0].id === s.jobs.at(-1)?.id;
   const snapshot = latest.snapshotId.slice(0, 8);
   const running = jobs.length - complete - waiting;
+  const passed = jobs.filter((j) => j.status === 'passed').length;
+  const superseded = jobs.filter((j) => j.status === 'superseded').length;
+  const cancelled = jobs.filter((j) => j.status === 'cancelled').length;
   const summary = [
     running && running + ' running',
     waiting && waiting + ' waiting',
-    complete - errors && complete - errors + ' passed',
+    passed && passed + ' passed',
+    superseded && superseded + ' retired',
+    cancelled && cancelled + ' cancelled',
     errors && count(errors, 'issue'),
   ]
     .filter(Boolean)
     .join(' · ');
   const id = 'swimlanes-' + latest.id;
-  const passed = complete - errors;
+
   return (
     <section className={'run-card card ' + (open ? 'expanded' : '')}>
       <button className="run-head" onClick={() => setOpen(!open)} aria-expanded={open} aria-controls={id}>
@@ -311,15 +319,20 @@ function LaneChart({
         const waiting = row.status === 'pending';
         const description =
           labels[row.status] + ' · ' + device(row) + ' · ' + row.job.checkId + ' · ' + duration(row.duration);
-        const Icon = waiting
-          ? Clock3
-          : row.status === 'running'
-            ? LoaderCircle
-            : row.status === 'passed'
-              ? Check
-              : row.status === 'failed'
-                ? X
-                : TriangleAlert;
+        const Icon =
+          row.status === 'superseded'
+            ? X
+            : row.status === 'cancelled'
+              ? CircleMinus
+              : waiting
+                ? Clock3
+                : row.status === 'running'
+                  ? LoaderCircle
+                  : row.status === 'passed'
+                    ? Check
+                    : row.status === 'failed'
+                      ? X
+                      : TriangleAlert;
         const Device = waiting ? Clock3 : row.attempt?.environment.desktop ? Monitor : Laptop;
         const width = row.end - row.start;
         const nested = row.index > 1;

@@ -53,6 +53,9 @@ function CheckoutGraph({ devices }: { devices: Device[] }) {
   const y = (i: number) => 15 + 30 * i;
   const origin = joint.length ? y((joint[0] + joint[joint.length - 1]) / 2) : 0;
   const same = lanes.every((lane) => lane.commits === 0);
+  // For an ancestor and descendant, draw one continuous history through
+  // the earlier tip. Only independent commits on both sides get a fork.
+  const earlier = pair && joint.length === 2 && !same ? lanes.findIndex((lane) => lane.commits === 0) : -1;
   const summary = same ? 'Same commit' : pair && !joint.length ? lanes[1].label : undefined;
   // Replay the drawing only when the tips or their known history change between polls.
   const drawing = JSON.stringify(repos.map((repo, i) => [repo.commit, lanes[i].commits]));
@@ -65,11 +68,12 @@ function CheckoutGraph({ devices }: { devices: Device[] }) {
     <div
       className="checkout-graph"
       style={{ gridTemplateRows: `repeat(${lanes.length}, var(--lane-height))` }}
+      data-history={same ? 'same' : earlier >= 0 ? 'linear' : !joint.length ? 'unknown' : 'branched'}
       role="group"
       aria-label="Git checkout comparison across devices"
     >
       <svg key={drawing} viewBox={`0 0 145 ${height}`} aria-hidden="true" preserveAspectRatio="none">
-        {joint.length > 0 && (
+        {joint.length > 0 && earlier < 0 && (
           <g className="joint">
             <path pathLength={1} d={`M8 ${origin} H24`} />
             <circle cx={8} cy={origin} r={4.3} />
@@ -78,19 +82,31 @@ function CheckoutGraph({ devices }: { devices: Device[] }) {
         {lanes.map((lane, i) => {
           const row = y(i);
           const known = lane.commits !== undefined;
-          const count = Math.min(lane.commits || 1, 6);
-          const curve = known ? `M24 ${origin} C41 ${origin}, 34 ${row}, 57 ${row} H136` : `M57 ${row} H136`;
+          const count = earlier === i ? 0 : Math.min(lane.commits || 1, 6);
+          const curve =
+            earlier === i
+              ? `M8 ${row} H40`
+              : earlier >= 0
+                ? `M40 ${y(earlier)} C67 ${y(earlier)}, 52 ${row}, 80 ${row} H136`
+                : known
+                  ? `M24 ${origin} C41 ${origin}, 34 ${row}, 57 ${row} H136`
+                  : `M108 ${row} H136`;
+          const step = earlier >= 0 ? 11 : 14;
           return (
             <g key={i} className={known ? (i ? 'peer' : 'reference') : 'unknown'}>
-              <path pathLength={known ? 1 : undefined} d={curve} />
+              <path
+                pathLength={1}
+                d={curve}
+                style={earlier === i ? { animationDelay: '0ms', animationDuration: '100ms' } : undefined}
+              />
               {Array.from({ length: count }, (_, n) => (
                 <circle
                   className={n ? undefined : 'checkout-tip'}
                   key={n}
-                  cx={136 - 14 * n}
+                  cx={136 - step * n}
                   cy={row}
-                  r={4.3}
-                  style={{ animationDelay: `${410 - 42 * n}ms` }}
+                  r={n ? 2.8 : 4.3}
+                  style={{ animationDelay: `${410 - 32 * n}ms` }}
                 />
               ))}
             </g>
@@ -98,7 +114,7 @@ function CheckoutGraph({ devices }: { devices: Device[] }) {
         })}
       </svg>
       {linked.map(({ name }, i) => (
-        <div className="checkout-lane" key={i}>
+        <div className={earlier === i ? 'checkout-lane earlier' : 'checkout-lane'} key={i}>
           <span className="checkout-name" title={name}>
             {name}
           </span>
@@ -130,14 +146,20 @@ function Tracking({ git }: { git: Repo }) {
   if (!git.upstream) return git.detached ? null : <span>No upstream</span>;
   if (git.ahead === undefined || git.behind === undefined)
     return <span title={git.upstream}>Tracking ref unavailable</span>;
-  if (git.ahead || git.behind)
+  if (git.ahead || git.behind) {
+    const delta = (n: number, side: string) => n + ' commit' + (n === 1 ? '' : 's') + ' ' + side;
     return (
       <span title={'Compared with ' + git.upstream + ' · Local tracking ref'} className="git-tracking">
-        <span>{git.upstream}</span>
-        {!!git.ahead && <span aria-label={git.ahead + ' ahead'}>↑{git.ahead}</span>}
-        {!!git.behind && <span aria-label={git.behind + ' behind'}>↓{git.behind}</span>}
+        <span>
+          {[git.ahead && delta(git.ahead, 'ahead'), git.behind && delta(git.behind, 'behind')]
+            .filter(Boolean)
+            .join(' · ')}{' '}
+          {git.behind ? '' : 'of '}
+          {git.upstream}
+        </span>
       </span>
     );
+  }
   return (
     <span className="in-sync" title={'In sync with ' + git.upstream + ' · Local tracking ref'}>
       <Check aria-hidden="true" />

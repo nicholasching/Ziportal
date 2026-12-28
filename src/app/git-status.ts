@@ -5,6 +5,8 @@ import { delimiter, dirname, isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
 import { within } from '../storage/files.js';
 
+type Comparison = { against: string; ahead: number; behind: number };
+
 export type GitStatus =
   | { state: 'unmanaged' | 'not-git' | 'unavailable' | 'loading' }
   | {
@@ -14,6 +16,8 @@ export type GitStatus =
       commit?: string;
       /** Opaque fingerprints from HEAD back through an unbroken linear history. */
       recent?: string[];
+      /** Difference from one paired checkout, independent of our upstream. */
+      comparison?: Comparison;
       staged: number;
       modified: number;
       untracked: number;
@@ -112,6 +116,17 @@ export function sanitizeGitStatus(value: unknown): GitStatus {
     new Set(recent).size === recent.length
   )
     status.recent = [...recent];
+  const diff = v.comparison as Partial<Comparison> | undefined;
+  if (
+    status.recent &&
+    typeof diff?.against === 'string' &&
+    /^[a-f0-9]{24}$/.test(diff.against) &&
+    diff.against !== status.recent[0] &&
+    count(diff.ahead) &&
+    count(diff.behind) &&
+    diff.ahead + diff.behind > 0
+  )
+    status.comparison = { against: diff.against, ahead: diff.ahead, behind: diff.behind };
   if (!v.detached && safeRef(v.branch)) {
     status.branch = v.branch;
     if (safeRef(v.upstream)) {
@@ -125,14 +140,15 @@ export function sanitizeGitStatus(value: unknown): GitStatus {
   return status;
 }
 
+const tag = (oid: string) =>
+  createHash('sha256')
+    .update('ziportal.git.v1:' + oid)
+    .digest('hex')
+    .slice(0, 24);
+
 // Walk from the exact observed tip, even if HEAD moves while we read it. Stop at
 // merges and shallow boundaries rather than inferring a distance through them.
 async function recentCommits(head: string, git: (...args: string[]) => Promise<string[]>) {
-  const tag = (oid: string) =>
-    createHash('sha256')
-      .update('ziportal.git.v1:' + oid)
-      .digest('hex')
-      .slice(0, 24);
   const recent = [tag(head)];
   const [log] = await git('rev-list', '--parents', '--max-count=' + historyLimit, head, '--').catch(() => [
     '',
@@ -161,9 +177,7 @@ async function checkoutRoot(path: string) {
   }
 }
 
-async function inspect(checkout: string): Promise<GitStatus> {
-  const root = await checkoutRoot(checkout);
-  if (!root) return { state: 'not-git' };
+function gitReader(checkout: string, root: string) {
   // Never inherit another checkout's Git variables or run Git from the project directory.
   const { PATH, SystemRoot, WINDIR, ProgramFiles, LOCALAPPDATA } = process.env;
   const bins = (PATH ?? '')
@@ -213,6 +227,13 @@ async function inspect(checkout: string): Promise<GitStatus> {
     );
     return stdout.split('\0');
   };
+  return git;
+}
+
+async function inspect(checkout: string): Promise<GitStatus> {
+  const root = await checkoutRoot(checkout);
+  if (!root) return { state: 'not-git' };
+  const git = gitReader(checkout, root);
   const config = await git(
     'config',
     '--null',
@@ -334,4 +355,62 @@ export async function requireGitCheckout(checkout: string) {
 export function peekGitStatus(checkout?: string): GitStatus {
   if (!checkout) return { state: 'unmanaged' };
   return reading(checkout).status ?? { state: 'loading' };
+}
+
+// A trusted peer can lack our newer tip. Either side that has both commits can
+// provide the exact counts. Resolve only sanitized short IDs and verify both
+// fingerprints before using full object IDs in Git revision expressions.
+type Repo = Extract<GitStatus, { state: 'git' }>;
+export async function compareGitTips(
+  checkout: string,
+  local: Repo,
+  peer: Repo,
+): Promise<Comparison | undefined> {
+  const root = await checkoutRoot(checkout);
+  if (!root) return;
+  const git = gitReader(checkout, root);
+  const resolveTip = async (repo: Repo) => {
+    if (!repo.commit || !/^[a-f0-9]{8}$/.test(repo.commit)) return;
+    const [out] = await git('rev-parse', '--verify', '--end-of-options', repo.commit + '^{commit}');
+    const oid = out.trim();
+    if (objectId.test(oid) && oid.startsWith(repo.commit) && tag(oid) === repo.recent?.[0]) return oid;
+  };
+  const [left, right, shallow] = await Promise.all([
+    resolveTip(local),
+    resolveTip(peer),
+    git('rev-parse', '--is-shallow-repository'),
+  ]);
+  if (!left || !right || left === right || shallow[0].trim() !== 'false') return;
+  const [base] = await git('merge-base', left, right);
+  if (!objectId.test(base.trim())) return;
+  const [out] = await git('rev-list', '--left-right', '--count', left + '...' + right, '--');
+  const [ahead, behind] = out.trim().split(/\s+/).map(Number);
+  if (count(ahead) && count(behind)) return { against: tag(right), ahead, behind };
+}
+
+const comparisons = new Map<string, { expires: number; result?: Comparison }>();
+export function peekComparison(checkout: string | undefined, local: GitStatus, peer?: GitStatus) {
+  if (
+    !checkout ||
+    local.state !== 'git' ||
+    peer?.state !== 'git' ||
+    !local.recent ||
+    !peer.recent ||
+    local.recent.some((id) => peer.recent!.includes(id))
+  )
+    return;
+  const key = JSON.stringify([checkout, local.recent[0], peer.recent[0]]);
+  const hit = comparisons.get(key);
+  if (hit && hit.expires > Date.now()) return hit.result;
+  comparisons.delete(key);
+  if (comparisons.size >= 64) comparisons.delete(comparisons.keys().next().value!);
+  const entry: { expires: number; result?: Comparison } = { expires: Infinity };
+  comparisons.set(key, entry);
+  void compareGitTips(checkout, local, peer)
+    .catch(() => undefined)
+    .then((result) => {
+      entry.result = result;
+      // A fetch can make a missing peer commit available without moving HEAD.
+      entry.expires = Date.now() + (result ? 300_000 : 30_000);
+    });
 }

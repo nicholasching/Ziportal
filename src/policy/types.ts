@@ -181,6 +181,16 @@ export interface PlannedCheck {
 }
 
 export interface Plan {
+  /** Transient inspection data. Never treated as verification evidence. */
+  overlaps?: Array<{
+    planId: string;
+    snapshotId: string;
+    milestone: Milestone;
+    sameSnapshot: boolean;
+    sameThread: boolean;
+    queued: number;
+    running: number;
+  }>;
   id: string;
   projectId: string;
   snapshotId: string;
@@ -188,6 +198,8 @@ export interface Plan {
   milestone: Milestone;
   /** Present only when matching rules raised the requested level. */
   requestedMilestone?: Milestone;
+  requestedTargets?: Target[];
+  extra?: string[];
   promotedBy?: string[];
   reused?: Array<{ checkId: string; target: Target; baseline: string }>;
   lineage: string;

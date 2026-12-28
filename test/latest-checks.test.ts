@@ -100,3 +100,13 @@ test('an expanded card keeps its position through status changes and resumes ran
   assert.deepEqual(latestChecks(history), [newer[0], batch[4], newer[1], newer[2]]);
   assert.deepEqual(latestChecks(newer, selected, 2), newer);
 });
+
+test('a recent retirement stays visible alongside the newest result, runner and next job', () => {
+  const history = [
+    job('running', 'running', 145, 80),
+    job('waiting', 'pending', 70),
+    job('retired', 'superseded', 140),
+    ...Array.from({ length: 5 }, (_, i) => job('done-' + i, 'passed', 120 - i, 80)),
+  ];
+  assert.deepEqual(ids(latestChecks(history)), ['running', 'done-0', 'waiting', 'retired']);
+});

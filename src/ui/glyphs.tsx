@@ -4,7 +4,7 @@ import { completed, formatDuration } from './timeline.js';
 import './glyphs.css';
 
 const delay = (index: number, step = 12) => ({ '--delay': index * step + 'ms' }) as CSSProperties;
-export type Dot = 'passed' | 'running' | 'pending' | 'failed' | 'exhausted' | 'synced' | 'idle';
+export type Dot = DisplayJob['status'] | 'synced' | 'idle';
 
 export function Mosaic({ items, label }: { items: Dot[]; label: string }) {
   const cells = items.slice(-30);
@@ -65,7 +65,9 @@ export function Steps({
   showTitle?: boolean;
 }) {
   // These dots trace the job lifecycle, not the progress of an opaque npm command.
-  const index = { pending: 1, running: 2, exhausted: 2, passed: 3, failed: 3 }[status];
+  const index = { pending: 1, cancelled: 3, superseded: 3, running: 2, exhausted: 2, passed: 3, failed: 3 }[
+    status
+  ];
   const error = status === 'failed' || status === 'exhausted';
   const active = status === 'pending' || status === 'running';
   const terminal = start + step * index;
@@ -88,7 +90,13 @@ export function Steps({
         <path
           className="symbol"
           transform={'translate(' + terminal + ' 13)'}
-          d={error ? 'M-3-3L3 3M-3 3L3-3' : 'M-4 0L-1 3L4-3'}
+          d={
+            status === 'cancelled'
+              ? 'M-4 0H4'
+              : error || status === 'superseded'
+                ? 'M-3-3L3 3M-3 3L3-3'
+                : 'M-4 0L-1 3L4-3'
+          }
         />
       )}
     </svg>
@@ -176,7 +184,13 @@ export function JobGlyph({ job, jobs, view }: { job: DisplayJob; jobs: DisplayJo
     <Steps
       showTitle
       status={job.status}
-      label={`Job ${job.status} · This run\nSubmitted → Queued → Running → Result`}
+      label={
+        job.status === 'superseded'
+          ? 'Retired · Superseded by policy v' + job.supersededBy
+          : job.status === 'cancelled'
+            ? 'Cancelled'
+            : `Job ${job.status} · This run\nSubmitted → Queued → Running → Result`
+      }
     />
   );
 }

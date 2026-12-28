@@ -10,6 +10,36 @@ Open **Test rules** to review a proposal or accept a revision. The desktop shows
 
 To withdraw approval, use **Test rules → Trusted on this device → Remove trust** or `ziportal project distrust <project> --revision <number>`. This closes the project's previews, disables incoming preview requests for that project, and stops new script execution and syncs on that device. A script that has already started can finish. The pairing, local folders, other devices and other projects keep their settings. Built-in connection checks remain available. Review the current recipe and use `ziportal project trust <project> --revision <number>` to authorize it again. Incoming preview requests remain off until enabled separately.
 
+## Prepare a proposal with the CLI
+
+Use the [one-time project prompt](../README.md#one-time-project-prompt) or follow these steps in the coordinator checkout. Inspect the working tree, including new files and both paths of renames. Review the [capture rules](storage.md) before running the last two commands.
+
+```sh
+ziportal project current
+ziportal rules show
+ziportal rules inventory
+ziportal rules proposals
+ziportal rules check
+ziportal plan
+```
+
+Check the actual selections even if findings are empty. A broad fixture rule can match every path without testing the application. Both check and plan capture source. In Git, the default includes tracked working changes. Review all nonignored new files before opting into `--include-untracked` on inspection and dispatch. `rules check` has no such option.
+
+Base the candidate on `rules show`. Save the complete [recipe](../src/policy/types.ts) as private JSON outside the checkout. [Atlas](../examples/atlas-policy.json) demonstrates the format. Its paths, script fingerprint and optional sync smoke test are specific to that example.
+
+- Use stable suite IDs. Select existing npm script names and copy their exact body hashes from `rules inventory`. Review indirect scripts, fixtures, dependency setup and [runner limitations](runner.md). Put mandatory file paths in `requires`.
+- Use relative paths in each rule. Keep a conservative fallback and existing milestone requirements. To require both platforms, set `"targets": [{"platform":"macos"},{"platform":"windows"}]`. A suite's `platforms` limits where it is applicable. An unconstrained job can pass on one machine.
+- Include examples for affected, unaffected, mixed, moved, configuration and unknown paths. Each example supplies a name, paths and expected suite IDs. Check target applicability in the actual plan too.
+
+Reuse an equivalent unapproved proposal whose `baseVersion` equals the current revision. Otherwise replace the placeholder below with the file path. The command stores a proposal in private coordinator state.
+
+```sh
+ziportal rules propose PRIVATE_RECIPE.json
+ziportal rules proposals
+```
+
+Review every comparison's `before`, `after`, `expected` and `matches`. Highlight command changes and reduced coverage. If the active revision changes, compare against it again. The owner reviews the recipe in **Test rules → Review recipe changes** and selects **Approve revision**. Trust the new scripted revision separately on each intended device, including the coordinator. Then [verify a checkpoint](codex.md#verify-a-checkpoint). Passing examples alone cannot verify the application.
+
 ## From a fixture to an approved script
 
 The service example below assumes a coordinator `Policy` instance, a registered checkout with a reviewed `npm run test` command, and an immutable manifest from `SnapshotStore.capture`. All paths in policies are relative to the source root. The script body hash must match the exact UTF-8 string from `package.json`. Review the body and source locally before approving these operations.

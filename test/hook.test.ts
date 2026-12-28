@@ -1,6 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -32,6 +41,54 @@ test('installer help, unknown arguments and malformed hooks cannot modify existi
   assert.match(invoke('--skill'), /Installed/);
   assert.equal(readFileSync(path, 'utf8'), 'invalid JSON');
   assert.throws(() => invoke('--skill'), /preserved/);
+});
+
+test('skill updates preserve local edits in a backup and never rewrite trusted hooks', (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'zp-update-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const invoke = (...args: string[]) =>
+    execFileSync(process.execPath, ['scripts/install-codex.mjs', ...args], {
+      env: { ...process.env, CODEX_HOME: home },
+      stdio: 'pipe',
+      encoding: 'utf8',
+    });
+  const update = '--update-skill';
+  const directory = join(home, 'skills', 'ziportal');
+  const skill = join(directory, 'SKILL.md');
+  const hook = join(directory, 'scripts', 'session-start.mjs');
+  const config = join(home, 'hooks.json');
+  const extra = join(directory, 'local.txt');
+  assert.throws(() => invoke(update), /existing Ziportal/);
+  assert.equal(existsSync(directory), false);
+  invoke('--skill', '--hook');
+  const original = readFileSync(config);
+  const latest = readFileSync(skill);
+  const edited = '---\r\nname: ziportal\r\ndescription: Local version\r\n---\r\nKeep this edit.';
+  writeFileSync(skill, edited);
+  writeFileSync(hook, '// locally reviewed hook');
+  writeFileSync(extra, 'local file');
+  for (const arg of ['--hook', '--skill', '--unknown']) {
+    assert.throws(() => invoke(update, arg), /Usage/);
+    assert.equal(readFileSync(skill, 'utf8'), edited);
+  }
+  assert.match(invoke(update), /Updated/);
+  assert.match(invoke(update), /already current/);
+  assert.deepEqual(readFileSync(skill), latest);
+  assert.deepEqual(readFileSync(config), original);
+  assert.equal(readFileSync(hook, 'utf8'), '// locally reviewed hook');
+  assert.equal(readFileSync(extra, 'utf8'), 'local file');
+  const backups = readdirSync(directory).filter((name) => name.endsWith('.bak'));
+  assert.equal(backups.length, 1);
+  assert.equal(readFileSync(join(directory, backups[0]), 'utf8'), edited);
+  writeFileSync(skill, 'unrelated file');
+  assert.throws(() => invoke(update), /preserved/);
+  assert.equal(readFileSync(skill, 'utf8'), 'unrelated file');
+  if (process.platform !== 'win32') {
+    rmSync(skill);
+    symlinkSync(join(directory, backups[0]), skill);
+    assert.throws(() => invoke(update), /regular SKILL.md/);
+    assert.equal(readFileSync(skill, 'utf8'), edited);
+  }
 });
 
 test('opted-in startup hook emits only a count and enrolled ID and is silent elsewhere', (t) => {

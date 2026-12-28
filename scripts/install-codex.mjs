@@ -1,7 +1,16 @@
 // Explicit, user-level opt-in. Copy the reviewed skill so a future pull cannot change a trusted hook.
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { existsSync, mkdirSync, cpSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  cpSync,
+  lstatSync,
+  readFileSync,
+  writeFileSync,
+  renameSync,
+  rmSync,
+} from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 
@@ -9,12 +18,48 @@ const home = resolve(process.env.CODEX_HOME || join(homedir(), '.codex'));
 const target = join(home, 'skills', 'ziportal');
 const source = fileURLToPath(new URL('../integrations/codex/ziportal', import.meta.url));
 const args = new Set(process.argv.slice(2));
-const usage = 'Usage: node scripts/install-codex.mjs --skill [--hook]';
+const usage = 'Usage: node scripts/install-codex.mjs (--skill [--hook] | --update-skill)';
 if (args.has('--help') || args.has('-h')) {
   console.log(usage);
   console.log('  --skill  Copy the Ziportal skill for this user.');
   console.log('  --hook   Register a read-only startup and resume hook for enrolled projects.');
+  console.log('  --update-skill  Back up and replace only the installed SKILL.md. Leave hooks unchanged.');
   console.log('Review and trust the hook in Codex Settings > Hooks after installation.');
+  process.exit(0);
+}
+if (args.has('--update-skill') && process.argv.length === 3) {
+  const file = join(target, 'SKILL.md');
+  if (
+    !lstatSync(target, { throwIfNoEntry: false })?.isDirectory() ||
+    !lstatSync(file, { throwIfNoEntry: false })?.isFile()
+  ) {
+    throw Error('Expected an existing Ziportal skill directory and regular SKILL.md. Check --help.');
+  }
+  const previous = readFileSync(file);
+  const next = readFileSync(join(source, 'SKILL.md'));
+  for (const content of [previous, next]) {
+    if (!/^---\r?\nname: ziportal\r?\n/.test(content.toString('utf8'))) {
+      throw Error('Unexpected Ziportal skill. Existing files preserved.');
+    }
+  }
+  if (previous.equals(next)) {
+    console.log('Ziportal skill already current.');
+    process.exit(0);
+  }
+  const backup = file + '.' + randomUUID() + '.bak';
+  const tmp = file + '.' + randomUUID() + '.tmp';
+  writeFileSync(backup, previous, { flag: 'wx', mode: 0o600 });
+  console.log('Saved previous instructions at', backup);
+  try {
+    writeFileSync(tmp, next, { flag: 'wx', mode: 0o600 });
+    if (!lstatSync(file).isFile() || !readFileSync(file).equals(previous)) {
+      throw Error('Skill changed during update. Existing files preserved.');
+    }
+    renameSync(tmp, file);
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+  console.log('Updated Ziportal skill instructions. Hooks unchanged.');
   process.exit(0);
 }
 if (!args.has('--skill') || [...args].some((arg) => !['--skill', '--hook'].includes(arg))) {

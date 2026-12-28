@@ -1,10 +1,17 @@
 # Optional Codex support
 
-Scheduling, selection, preview and result retrieval all work without Codex. Install this integration only on devices where agents submit work. A worker has no reason to receive a chat ID, agent credentials or the startup hook.
+Start with the [setup checklist and project prompt](../README.md#set-up-codex). Scheduling, selection, preview and result retrieval all work without Codex. Install the integration wherever you develop with Codex. A device that only runs assigned jobs needs no agent credentials, skill or hook.
+
+| Component | When it acts | What it does |
+| --- | --- | --- |
+| User skill | During relevant work in a Codex session | Checks enrollment, compares changes with test coverage and prepares proposals on the coordinator |
+| Optional startup hook | At startup or resume in a trusted, linked checkout with open reviews | Supplies a project ID, review count and fixed reminder |
+| Coordinator | When inspecting or dispatching a plan | Selects approved checks for a source snapshot and tracks the evidence |
+| Owner | Before activating a proposal or letting a device run a new scripted revision | Reviews changes, approves the revision and grants device-local trust |
 
 ## Install for one user
 
-Install the [local CLI archive](packaging.md#command-line-archive) first. Review the [skill](../integrations/codex/ziportal/SKILL.md), [read-only hook](../integrations/codex/ziportal/scripts/session-start.mjs) and [installer](../scripts/install-codex.mjs). From the repository run
+Install the [local CLI archive](packaging.md#command-line-archive) first. The desktop, CLI and skill have separate installers. Make sure Codex can run the CLI and uses the same Ziportal data directory as the desktop. Review the [skill](../integrations/codex/ziportal/SKILL.md), [read-only hook](../integrations/codex/ziportal/scripts/session-start.mjs) and [installer](../scripts/install-codex.mjs). Run this from a reviewed Ziportal source checkout on each development device.
 
 ```sh
 node scripts/install-codex.mjs --skill --hook
@@ -14,7 +21,78 @@ Omit `--hook` for the skill alone. The installer uses `CODEX_HOME` or `~/.codex`
 
 For startup or resume, the hook resolves the working directory against trusted local checkout bindings. An exact, unique project match with outstanding reviews can inject the validated project ID, review count and a fixed instruction to run `ziportal rules check`. Missing databases, unregistered directories, nested unrelated Git checkouts, ambiguous matches and projects with no reviews produce no output. The hook reads a local database and executes no project code. Verification still checks the policy when the hook is absent.
 
-On Windows, run the installer with the Node executable you intend to keep. Its absolute path becomes part of the reviewed command. Check `ziportal.cmd --version` and `ziportal.cmd project list` from a new shell. A paired project can receive work without a local Git checkout. To associate a Windows development checkout with that project, use **Snapshots → Link checkout**, then review the active recipe under **Test rules**. Planning and script approval still belong on the coordinator. The managed snapshot folder is separate.
+Run the installer with the Node executable you intend to keep. Its absolute path becomes part of the reviewed hook command. In PowerShell, use `ziportal.cmd` in place of `ziportal` in the examples below. If a project uses an older Node version, a separate Node installation can serve the CLI and hook. Check the desktop worker's reported Node and npm versions independently.
+
+## Update an existing skill
+
+Review the new instructions and any local edits in `$CODEX_HOME/skills/ziportal/SKILL.md` (default `~/.codex/skills/ziportal/SKILL.md`). From the updated Ziportal source checkout run
+
+```sh
+node scripts/install-codex.mjs --update-skill
+```
+
+Run this separately for each Codex profile you use. The command saves the old instructions beside the file as `SKILL.md.<unique-id>.bak`, then replaces only `SKILL.md`. Identical files need no backup. It leaves the hook script, registration, CLI and project settings alone. To restore a backup, review it and copy its contents back into `SKILL.md`.
+
+Check that a fresh session can find `$ziportal` and describe when it maintains test rules. An agent that already read the old instructions can keep them in context. To use the update immediately in that chat, ask it to reread the installed `SKILL.md` before the next checkpoint. No active work needs to be stopped.
+
+## Check the project binding
+
+Run these from the development checkout.
+
+```sh
+ziportal --version
+ziportal project current
+ziportal rules show
+ziportal rules inventory
+```
+
+- **Coordinator** (`authority: true`). Confirm the checkout, revision and trust. Use the [one-time prompt](../README.md#one-time-project-prompt) here. This machine captures its working files and owns proposals, approvals, plans and gates.
+- **Linked companion** (`authority: false`). Compare local changes against the imported recipe. Inventory reflects this machine's scripts. Describe any needed repair and example paths for the coordinator. Get the changes into the coordinator checkout through the project's normal Git workflow before testing them there. A paired job runs the coordinator's snapshot in scratch space. Linking a local clone does not send its working changes.
+- **No matching checkout**. Check `ziportal project list`, the account, `ZIPORTAL_HOME` and the working directory. Use **Add project** on the coordinator. On a source-enabled companion, use **Snapshots → Link checkout** on the existing Git clone. Keep [managed copies](storage.md#compare-checkouts-and-snapshots) separate. A companion can run assignments without linking any clone. Changing a scripted project's checkout requires another trust review.
+
+If a project is missing on a paired device, try **Devices → Refresh projects**. Refresh only imports projects in the grant. To change the grant, create a new invitation with **Include other projects** for every additional project that should remain accessible. The same source permission applies to all selected projects. Wait for active work to finish before disconnecting and pairing again. Disconnect clears local trust for that pairing. Revoke an obsolete grant on the coordinator.
+
+## Everyday development
+
+An ordinary request such as “Move the parser into a shared package and update its tests” should trigger a coverage review. The agent checks old and new paths, consumers, test entry points and configuration even if no review is open. If existing checks still cover the change, there is nothing to submit. If a new shared path misses a consumer, the agent proposes the missing mapping with examples for that path, its consumers and an unrelated edit.
+
+For projects that want an explicit standing instruction, add this optional paragraph to the project's `AGENTS.md`.
+
+```markdown
+When making code, test or tooling changes, use the installed $ziportal skill
+if available. Check enrollment from this checkout. If enrolled, review test
+selection against the actual changes before verification or handoff, even
+without a warning. Propose necessary repairs on the coordinator or report
+them from a companion. Leave approval and trust to the owner. Always follow
+this repository's required verification steps. If Ziportal is unavailable
+or the checkout is unenrolled, continue with the normal workflow.
+```
+
+For a dedicated review, use the [optional audit prompt](../README.md#everyday-development). See [how to prepare and review a proposal](policy.md#prepare-a-proposal-with-the-cli) for the exact commands and file format.
+
+## Verify a checkpoint
+
+After approval, confirm the current scripted revision is trusted on the coordinator and each intended worker. Inspect the [capture scope](storage.md) before checking or planning. Both commands store a local snapshot. For the first run, inspect a fresh full plan on the coordinator.
+
+```sh
+ziportal project current
+ziportal devices
+ziportal rules check
+ziportal plan --milestone full
+```
+
+Check the snapshot, blockers, suite IDs, selection reasons and targets. If ready and authorized, dispatch with the same options. Substitute IDs from the **dispatch** response. Repeat the two job commands for each job.
+
+```sh
+ziportal plan --milestone full --run
+ziportal inspect JOB_ID
+ziportal result JOB_ID --wait 30
+ziportal gate PLAN_ID
+```
+
+Compare the dispatched snapshot with the reviewed one and each result's actual worker and platform with the request. Only `verified: true` on that plan establishes its gate. If the source changed, inspect a new plan. Pending work can mean a sleeping, snoozed, untrusted or incompatible worker. Inspect failure details locally. Keep outstanding gaps visible even after a wider run passes.
+
+For everyday checkpoints, omit `--milestone full` on both commands. Use `--extra SUITE_ID` to add an approved suite or `--milestone stage` or `--milestone release` for fresh milestone checks. Respect independent CI and release requirements.
 
 ## Delivery
 

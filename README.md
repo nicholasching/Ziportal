@@ -4,6 +4,8 @@ Ziportal queues development checks for your own machines, opens a live preview o
 
 **Development preview · 0.1.9** · [What has been tested](docs/progress.md) · [Desktop builds](docs/packaging.md) · [Try the sample project](examples/README.md)
 
+[Set up Codex on your devices](#set-up-codex) · [Copy the project setup prompt](#one-time-project-prompt) · [Maintain test coverage](#everyday-development)
+
 ![Ziportal in dark mode with synthetic waiting, failed, retried and passing checks](docs/images/manager-dark.png)
 
 ## Start locally
@@ -86,10 +88,66 @@ For a Mac and a Windows laptop, start with the [Windows installation and connect
 
 1. Put both devices on the same trusted private network. On the coordinator select the project, open **Devices** and choose **Use Tailscale**. Confirm the interface belongs to your tailnet. Keep loopback selected for a same-machine test.
 2. Decide which projects to share. A default grant allows built-in fixtures and reading project results. **Share source, checks and previews** also gives the paired device access to snapshots and the trusted task path. Create a single-use code and enter it with the coordinator address on the companion within five minutes.
-3. Review the current recipe under **Test rules** on the companion before granting local trust. Enable **Allow preview requests** on that device to receive remote window requests. Manual previews and automated testing have independent controls.
+3. Review the current recipe under **Test rules** on the companion before granting local trust. Enable **Allow remote previews** on that device to receive remote window requests. Manual previews and automated testing have independent controls.
 4. **Stop sharing** pauses the desktop listener. **Revoke** invalidates the device grant for every project on that pairing. Existing copies on the other device remain there.
 
 The desktop uses an outbound companion connection to an explicit loopback or tailnet address. Private HTTP requires the protected network. Never expose the listener to the public internet. See [connection and authorization](docs/queue.md#connection-and-authorization) for CLI setup and TLS options.
+
+## Set up Codex
+
+Install the [Ziportal skill](integrations/codex/ziportal/SKILL.md) **once per Codex user on each development machine**. Configure the tests **once per project on its coordinator**. A machine that only runs assigned jobs needs the desktop and the [worker toolchain](docs/runner.md), with no Codex setup.
+
+1. **Choose one coordinator.** [Start Ziportal](#start-locally) and use **Add project** on the working checkout. For another device, [pair it](#pair-a-companion) with **Share source, checks and previews** to run project scripts. To develop there too, use **Snapshots → Link checkout** on its existing Git clone. Keep the replaceable snapshot folder separate. Avoid registering the same project again on the companion.
+2. **Install the CLI and skill.** Follow the [Mac or Windows CLI instructions](docs/packaging.md#command-line-archive) using Node.js 24.13 or newer. Check `ziportal --version` (`ziportal.cmd --version` in PowerShell). Review the [installer](scripts/install-codex.mjs) and [optional hook](integrations/codex/ziportal/scripts/session-start.mjs). From the **Ziportal repository root** on each development machine, run
+
+   ```sh
+   node scripts/install-codex.mjs --skill --hook
+   ```
+
+3. **Check discovery.** Review the exact startup command under **Codex Settings → Hooks** and approve it if expected. Omit `--hook` during installation to use the skill alone. In a fresh Codex session in the **project checkout**, confirm that `$ziportal` is available and `ziportal project current` identifies the right project. The coordinator reports `authority: true`. A linked companion reports `false`.
+4. **Prepare and review the tests.** Give the prompt below to the coordinator's project agent. Review its proposal in **Test rules**, including the actual scripts, paths, examples and platforms. Choose **Approve revision** only when satisfied. Use **Trust revision** separately on the coordinator and each executing device. On the companion, use **Devices → Refresh projects** if the revision is missing.
+5. **Verify a real check.** Tell the agent when trust is complete. Confirm the dispatched plan ran a project suite on each intended platform and the [gate verified its snapshot](docs/codex.md#verify-a-checkpoint). A passing `fixture.pass` proves queue delivery only.
+
+Already installed? Review the changes, then run `node scripts/install-codex.mjs --update-skill` on each development machine. This backs up and updates only the installed instructions. See [updates, discovery and troubleshooting](docs/codex.md#update-an-existing-skill) for existing sessions.
+
+### One-time project prompt
+
+Paste this into the project's Codex chat on the coordinator. Adjust the platforms if you need only one.
+
+```text
+Use $ziportal to configure testing for this enrolled project. Confirm the
+coordinator and available devices. Read the repository instructions, scripts,
+test entry points, dependencies, lockfiles and CI. Review what a snapshot
+would include before capturing it. Keep private data and credentials out.
+
+Inspect the active rules, inventory, open reviews and pending proposals.
+Preserve existing coverage. Start with a real, low-risk npm check that can
+run in a clean workspace on macOS and Windows. Flag unsupported prerequisites.
+Propose a private recipe with pinned scripts, paths, inputs, platform targets,
+fallback, milestone requirements and examples for mixed and unknown changes.
+Reuse an equivalent proposal. Show the ID, selection changes and coverage gaps.
+Leave approval and trust to me. Wait for my confirmation before dispatch.
+
+After I confirm, recheck the revision, devices and full plan. If it covers
+the intended checks and platforms, dispatch it and verify the exact gate.
+Report the snapshot, plan, actual workers, job results and outstanding work.
+Keep the repository's required checks and release process in place.
+```
+
+### Everyday development
+
+Give the agent your normal feature or fix request. When the skill is active, it checks for enrollment, reviews how the changes affect test selection and proposes repairs before handoff, even with no startup warning. It leaves correct rules alone. You review proposals and trust new scripted revisions. The startup hook only reports existing reviews in trusted checkouts.
+
+For a standing reminder in a project's `AGENTS.md`, use the [optional repository instruction](docs/codex.md#everyday-development). Skill selection depends on the session. No background process edits your rules.
+
+Use this optional audit prompt after a migration or a missed regression. Routine maintenance needs no separate prompt.
+
+```text
+Use $ziportal to audit this project's current test selection against recent
+changes and CI. Look for missed coverage, stale script pins and redundant
+runs. Compare existing proposals, propose only necessary repairs with examples,
+and explain what would change. Leave activation and trust to me.
+```
 
 ## State and trust
 
@@ -119,6 +177,7 @@ The full suite includes the Node tests, restart demo, private preview, Atlas, ac
 | --- | --- |
 | [Implementation and validation](docs/progress.md) | Architecture, observed results and outstanding platform checks |
 | [Queue and companion](docs/queue.md) | Pairing, leases, resource limits and power policy |
+| [Codex integration](docs/codex.md) | User skill, checkout detection, proposals, verification and optional notifications |
 | [Test selection](docs/policy.md) | Script approval, examples, evidence and repair budgets |
 | [Execution](docs/runner.md) | Runtime discovery, environment and dependency reuse |
 | [Live preview](docs/preview-host.md) | Source sessions, renderer boundaries and profiles |

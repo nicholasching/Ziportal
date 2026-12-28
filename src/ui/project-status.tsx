@@ -11,7 +11,7 @@ import {
 import type { ViewState, Action } from '../desktop/contract.js';
 import type { Workspace } from '../app/device-status.js';
 import type { GitStatus } from '../app/git-status.js';
-import { compareCheckouts, type Lane } from './checkout-comparison.js';
+import { compareCheckouts } from './checkout-comparison.js';
 import './project-status.css';
 
 type Repo = Extract<GitStatus, { state: 'git' }>;
@@ -43,49 +43,88 @@ export function RepoLabel({ git }: { git?: GitStatus }) {
   ) : null;
 }
 
-// Use a single set of lanes for the device rows. The joint only appears
-// when recent commits prove a shared base. An isolated dash indicates unknown ancestry.
-function CheckoutGraph({ lanes }: { lanes: (Lane | undefined)[] }) {
-  const height = lanes.length * 80;
-  const center = (i: number) => (i + 0.5) * 80;
-  const connected = lanes.flatMap((lane, i) => (lane?.commits !== undefined ? [center(i)] : []));
-  const joint = connected.length ? (connected[0] + connected[connected.length - 1]) / 2 : 0;
-  const shared = !lanes.some((lane) => lane?.commits);
-  const reference = lanes.findIndex(Boolean);
-  const paths = lanes.flatMap((lane, i) => {
-    if (!lane) return [];
-    const y = center(i);
-    const direction = Math.sign(y - joint);
-    // A shared tip gets one continuous blue connector. Only split the
-    // lines into separate colors when the checkouts have distinct commits.
-    const d =
-      lane.commits === undefined
-        ? `M43 ${y} H90`
-        : shared
-          ? `M30 ${joint} V${y - direction * 15} Q30 ${y} 45 ${y} H90`
-          : `M9 ${joint} C30 ${joint} 20 ${y} 44 ${y} H90`;
-    const tone = lane.commits === undefined ? 'unknown' : shared || i === reference ? 'reference' : 'peer';
-    return [{ i, d, tone, cy: (y / height) * 100 + '%', dots: Math.min(lane.commits ?? 0, 4) }];
+// One inset for the linked devices. Compare actual checkout tips, independently of upstream refs.
+function CheckoutGraph({ devices }: { devices: Device[] }) {
+  const linked = devices.flatMap(({ name, online, workspace }) => {
+    const git = workspace?.git;
+    return online && git?.state === 'git' && git.commit ? [{ name, git }] : [];
   });
+  if (linked.length < 2) return null;
+  const repos = linked.map((d) => d.git);
+  const lanes = compareCheckouts(repos);
+  const pair = lanes.length === 2;
+  const joint = lanes.flatMap((lane, i) => (lane.commits === undefined ? [] : [i]));
+  const height = 30 * lanes.length;
+  const y = (i: number) => 15 + 30 * i;
+  const origin = joint.length ? y((joint[0] + joint[joint.length - 1]) / 2) : 0;
+  const same = lanes.every((lane) => lane.commits === 0);
+  const summary = same ? 'Same commit' : pair && !joint.length ? lanes[1].label : undefined;
+  const labels = lanes.map((lane, i) => {
+    if (i) return lane.label;
+    return pair ? compareCheckouts([repos[1], repos[0]])[1].label : 'Reference';
+  });
+
   return (
-    <svg className="checkout-graph" role="img" aria-label="Git checkout comparison across devices">
-      <svg viewBox={`0 0 100 ${height}`} preserveAspectRatio="none" width="100%" height="100%">
-        {paths.map(({ i, d, tone }) => (
-          <path key={i} className={tone} d={d} />
-        ))}
+    <div
+      className="checkout-graph"
+      style={{ gridTemplateRows: `repeat(${lanes.length}, var(--lane-height))` }}
+      role="group"
+      aria-label="Git checkout comparison across devices"
+    >
+      <svg viewBox={`0 0 145 ${height}`} aria-hidden="true" preserveAspectRatio="none">
+        {joint.length > 0 && (
+          <g className="joint">
+            <path d={`M8 ${origin} H24`} />
+            <circle cx={8} cy={origin} r={4.3} />
+          </g>
+        )}
+        {lanes.map((lane, i) => {
+          const row = y(i);
+          const known = lane.commits !== undefined;
+          const count = Math.min(lane.commits || 1, 6);
+          const curve = known ? `M24 ${origin} C41 ${origin}, 34 ${row}, 57 ${row} H136` : `M57 ${row} H136`;
+          return (
+            <g key={i} className={known ? (i ? 'peer' : 'reference') : 'unknown'}>
+              <path d={curve} />
+              {Array.from({ length: count }, (_, n) => (
+                <circle
+                  className={n ? undefined : 'checkout-tip'}
+                  key={n}
+                  cx={136 - 14 * n}
+                  cy={row}
+                  r={4.3}
+                />
+              ))}
+            </g>
+          );
+        })}
       </svg>
-      {connected.length > 0 && (
-        <circle className="joint" cx={shared ? '30%' : '9%'} cy={(joint / height) * 100 + '%'} r={4.5} />
-      )}
-      {paths.map(({ i, tone, cy, dots }) => (
-        <g key={i} className={tone}>
-          {Array.from({ length: dots }, (_, j) => (
-            <circle key={j} cx={76 - j * 11 + '%'} cy={cy} r={3.5} />
-          ))}
-          <circle className="checkout-tip" cx="90%" cy={cy} r={5} />
-        </g>
+      {linked.map(({ name }, i) => (
+        <div className="checkout-lane" key={i}>
+          <span className="checkout-name" title={name}>
+            {name}
+          </span>
+          {!summary && (
+            <span
+              className={lanes[i].commits === undefined ? 'unknown' : i ? 'peer' : 'reference'}
+              title={
+                i || pair
+                  ? labels[i] + ' compared with ' + linked[i ? 0 : 1].name
+                  : 'Other checkouts are compared with this device'
+              }
+            >
+              {labels[i]}
+            </span>
+          )}
+        </div>
       ))}
-    </svg>
+      {summary && (
+        <span className={same ? 'checkout-summary good' : 'checkout-summary'}>
+          {same && <Check size={14} aria-hidden="true" />}
+          {summary}
+        </span>
+      )}
+    </div>
   );
 }
 
@@ -195,14 +234,6 @@ export function ProjectStatus({ s, run }: { s: ViewState; run: (action: Action) 
   const repositories = devices.flatMap(({ workspace }) =>
     workspace?.git.state === 'git' ? [workspace.git] : [],
   );
-  const linked = devices.flatMap((device, index) => {
-    const git = device.workspace?.git;
-    return device.online && git?.state === 'git' && git.commit ? [{ git, index }] : [];
-  });
-  const compared = compareCheckouts(linked.map((r) => r.git));
-  const lanes = Array<Lane | undefined>(devices.length).fill(undefined);
-  compared.forEach((lane, i) => (lanes[linked[i].index] = lane));
-  const reference = linked.length ? devices[linked[0].index] : undefined;
   const sharedRemote = repositories.every((repo) => repo.remote === repositories[0].remote);
   const published = (p.authority ? s.workspace : s.host?.workspace)?.published;
   const canLink = !p.authority && !p.checkout && s.projectPaired && s.shared;
@@ -220,26 +251,16 @@ export function ProjectStatus({ s, run }: { s: ViewState; run: (action: Action) 
           </small>
         )}
       </div>
-      <div className={compared.length ? 'checkout-list compared' : 'checkout-list'}>
-        {compared.length > 0 && <CheckoutGraph lanes={lanes} />}
+      <div className="checkout-list">
         {devices.map((device, i) => {
           const git = device.workspace?.git;
           const Icon = device.local ? Laptop : Monitor;
-          const lane = lanes[i];
           return (
             <div key={i} className="source-row">
               <div className="row">
                 <Icon aria-hidden="true" />
                 <div className="grow">
-                  <div className="checkout-name">
-                    <strong>{device.name}</strong>
-                    {lane?.label && (
-                      <span title={lane.label + ' compared with ' + reference?.name}>
-                        {lane.label}
-                        <span className="sr-only"> compared with {reference?.name}</span>
-                      </span>
-                    )}
-                  </div>
+                  <strong>{device.name}</strong>
                   {git && git.state !== 'git' && (
                     <small>
                       {
@@ -266,6 +287,7 @@ export function ProjectStatus({ s, run }: { s: ViewState; run: (action: Action) 
           );
         })}
       </div>
+      <CheckoutGraph devices={devices} />
       {canLink && (
         <div className="source-row row">
           <small className="grow">

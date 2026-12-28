@@ -6,7 +6,9 @@ The coordinator captures a checkpoint independently of a live preview. A trusted
 
 Use **Snapshots → Source and snapshots** to compare devices. The verified ID comes from the latest verified publication. **Current** means the installed ID matches that publication. A source checkout can have uncommitted changes after publication. Its current branch and the published snapshot have separate identities.
 
-When two or more connected devices report linked commits, a single graph compares their checkouts. The first linked device is the reference, usually **This device**. Hollow endpoints mark devices. The line joins matching commits or splits at a known common ancestor. Small dots show up to four commits since that point. Each peer's numbers give its distance from the reference. A dashed segment means the recent history cannot establish a common ancestor. A matching short ID from an older desktop is weaker evidence than a match between full commit fingerprints.
+When two or more connected devices report linked commits, one graph appears below all the device rows. With two devices, each line gives that checkout's position relative to the other. For example, **2 ahead · 1 behind** means this checkout has two commits the other lacks and is missing one commit from the other. With three or more checkouts, each peer is compared with the first linked device, marked **Reference**.
+
+Each colored line ends in a dot for that device's current commit. The graph shows up to six dots per line for commits since the shared ancestor. Use the numbers for the full count. A dashed line means the available history cannot establish a common ancestor. **Matching short ID** means an older desktop reported only a short commit ID, so Ziportal cannot confirm a match.
 
 **Same commit** can appear alongside different edits. Ziportal reports staged, modified, untracked and conflicted paths as counts. A partially staged file can contribute to two counts. The check mark or arrows beside the upstream compare each branch to its own last locally known tracking ref. Both checkouts can be in sync with their upstreams and still differ from each other.
 

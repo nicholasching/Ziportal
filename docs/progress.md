@@ -1,6 +1,10 @@
 # Development status
 
-Ziportal 0.1.10 is a local development build. The generic application, CLI and sample project work together. Packaging and hardware validation are separate. [The setup guide](../README.md) starts with a disposable project.
+Ziportal 0.1.11 is a local development build. The generic application, CLI and sample project work together. Packaging and hardware validation are separate. [The setup guide](../README.md) starts with a disposable project.
+
+## Changes in 0.1.11
+
+**Snapshots** gives each device the full row and places one [checkout comparison](storage.md#compare-checkouts-and-snapshots) below the list. When two devices have different commits, each line shows its distance from the other. Matching devices share one **Same commit** label. Each row still shows local edits and upstream status.
 
 ## Changes in 0.1.10
 

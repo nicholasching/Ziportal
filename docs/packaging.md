@@ -58,6 +58,8 @@ A physical Windows x64 laptop upgraded to 0.1.9 and reconnected to the 0.1.8 Mac
 
 The 0.1.10 Mac arm64 and Windows x64 CLI packages each passed 23 checks covering Git, Codex installation, source review and transfer. The packaged Mac desktop also passed an isolated two-window workflow that added a source exception to a pending proposal, transferred only the reviewed file among the excluded candidates, synced a verified snapshot and compared two Git checkouts before and after a branch change.
 
+The 0.1.11 update retained both project pairings and trust settings on Mac arm64 and Windows x64. Both CLI packages passed the same 23 checks. The packaged Mac workflow verified that the comparison sits below the full-width device rows and shows matching and diverged checkouts.
+
 ## Command-line archive
 
 `npm run package:cli` stages the runtime using the lockfile, bundles its dependencies, verifies the target-specific binaries and installs the result into a disposable prefix in offline mode. It runs the restart demo against that installation. The archive requires Node and npm on the destination. It has no Electron dependency, post-install script or registry publication.
@@ -66,7 +68,7 @@ On an Apple silicon Mac with a user-owned npm prefix, install the local file fro
 
 ```sh
 npm run package:cli
-npm install --global --offline --ignore-scripts --no-fund --no-audit ./release/ziportal-0.1.10-cli-darwin-arm64.tgz
+npm install --global --offline --ignore-scripts --no-fund --no-audit ./release/ziportal-0.1.11-cli-darwin-arm64.tgz
 ziportal --version
 ```
 
@@ -75,7 +77,7 @@ For an Intel Mac use the corresponding x64 file. With a Node version manager the
 `npm run package:cli:windows` produces the Windows x64 CLI even on a Mac. A cross-build checks the archive's native dependencies but cannot execute the Windows program. In PowerShell on the target, use the following after verifying its checksum.
 
 ```powershell
-npm.cmd install --global --offline --ignore-scripts --no-fund --no-audit .\release\ziportal-0.1.10-cli-win32-x64.tgz
+npm.cmd install --global --offline --ignore-scripts --no-fund --no-audit .\release\ziportal-0.1.11-cli-win32-x64.tgz
 ziportal.cmd --version
 ```
 

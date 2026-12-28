@@ -358,23 +358,55 @@ try {
   await button(peer, 'Trust revision 2').click();
   await button(peer, 'Trust revision 2').waitFor({ state: 'detached' });
   await go(peer, 'Snapshots');
-  const comparison = (page, label) => page.locator('.checkout-name').getByText(label).isVisible();
+  const comparison = (page, label) =>
+    page.locator('.checkout-graph').getByText(label, { exact: true }).isVisible();
   await poll(host, () => comparison(host, '1 ahead · 2 behind'), 'peer compared to host');
   await poll(peer, () => comparison(peer, '2 ahead · 1 behind'), 'host compared to peer');
   assert.equal(await status.locator('.checkout-graph').count(), 1);
   assert.equal(await status.locator('.checkout-graph .checkout-tip').count(), 2);
   assert.equal(await status.locator('.git-line .git-origin').count(), 1);
   assert.equal(await status.locator('.checkout-graph .peer .checkout-tip').count(), 1);
+  const graph = status.locator('.checkout-graph');
+  const rows = status.locator('.checkout-list .source-row');
+  assert.deepEqual(await graph.locator('.checkout-name').allTextContents(), [
+    'This device',
+    'Test companion',
+  ]);
+  assert.equal(await graph.locator('.checkout-lane').last().getByText('1 ahead · 2 behind').count(), 1);
+  const last = await rows.last().boundingBox();
+  const inset = await graph.boundingBox();
+  assert.ok(inset.y >= last.y + last.height, 'comparison is below every device');
+  assert.ok(
+    Math.abs(inset.x - last.x) < 1 && Math.abs(inset.width - last.width) < 1,
+    'device rows and graph share both edges',
+  );
+  assert.ok(
+    Math.abs((await status.locator('.heading').first().boundingBox()).x - last.x) < 1,
+    'device labels are not indented by the graph',
+  );
+  const dots = await graph
+    .locator('.checkout-tip')
+    .evaluateAll((es) => es.map((e) => e.getBoundingClientRect().toJSON()));
+  assert.ok(
+    dots.every((d) => Math.abs(d.width - d.height) < 0.5),
+    'round comparison dots',
+  );
   await screenshot(host, 'paired-snapshots');
+  await status.screenshot({ path: join(shots, 'checkout-different.png'), animations: 'disabled' });
   // A shared tip survives separate working edits. These edits remain local.
   git('-C', laptop, 'checkout', '-q', 'notes');
   appendFileSync(join(laptop, 'dev.js'), '\n// Unsaved test change\n');
   await poll(host, () => comparison(host, 'Same commit'), 'same commit after change of branch');
   await status.getByText('1 modified', { exact: true }).waitFor();
-  assert.equal(await status.locator('.checkout-graph .reference .checkout-tip').count(), 2);
+  assert.equal(await status.locator('.checkout-graph .checkout-tip').count(), 2);
+  assert.equal(await status.locator('.checkout-list').getByText('Same commit').count(), 0);
   await poll(peer, () => comparison(peer, 'Same commit'), 'same tip on the companion');
   await peer.emulateMedia({ colorScheme: 'dark' });
   await screenshot(peer, 'same-checkout-dark');
+  await peer.getByLabel('Source and snapshots').screenshot({
+    path: join(shots, 'checkout-same.png'),
+    animations: 'disabled',
+  });
   await peer.emulateMedia({ colorScheme: 'light' });
   await go(host, 'Overview');
   await host.getByLabel('Source session').selectOption({ label: 'Main checkout' });

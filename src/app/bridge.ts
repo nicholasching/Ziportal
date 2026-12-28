@@ -22,17 +22,27 @@ import {
   MAX_SOURCE_BYTES,
   REVIEW_LIMIT,
 } from '../storage/manifest.js';
-import type { CatalogItem } from '../policy/index.js';
+import type { CatalogItem, Proposal } from '../policy/index.js';
 import { ProjectNameConflict } from '../policy/registry.js';
 import type { Portal } from './portal.js';
 import { checkoutCommands, matchingCommands } from './script-review.js';
 import { DeviceDirectory } from './device-status.js';
+import {
+  ApprovalService,
+  type ProposedRecipe,
+  type ReviewIndex,
+  type ReviewRequest,
+  reviewDigest,
+  reviewedProposal,
+  validIndex,
+} from './remote-approvals.js';
 import { atomic } from './state.js';
 
 interface Catalog {
   item: CatalogItem;
   shared: boolean;
   sessions: PreviewSession[];
+  review?: ReviewIndex;
 }
 
 interface LocalRequest {
@@ -75,12 +85,19 @@ function conditional(req: ExtensionRequest, match: unknown, value: View): View |
 /** Runs only after transport authentication and the project membership check. */
 export class Bridge {
   readonly devices: DeviceDirectory;
+  private approvals: ApprovalService;
+  // Keep proposals separate from local policy and never persist unapproved recipes or command text.
+  private reviews = new Map<
+    string,
+    { worker: string; version: number; index: ReviewIndex; proposals: Proposal[] }
+  >();
   preview?: (req: ExtensionRequest) => unknown;
   catalogIssue?: string;
   private retry?: { workerId: string; failures: number; nextAt: number; error: unknown };
 
   constructor(private portal: Portal) {
     this.devices = new DeviceDirectory(portal);
+    this.approvals = new ApprovalService(portal);
     portal.state.db.exec(`CREATE TABLE IF NOT EXISTS zp_requests (
       id TEXT PRIMARY KEY, project TEXT NOT NULL, data TEXT NOT NULL
     );
@@ -93,7 +110,10 @@ export class Bridge {
     )`);
   }
 
-  receive = (req: ExtensionRequest): unknown => {
+  receive = (req: ExtensionRequest): unknown =>
+    req.path === 'policy.approve' ? atomic(this.portal.state.db, () => this.route(req)) : this.route(req);
+
+  private route(req: ExtensionRequest): unknown {
     const { projectId, workerId, path, body } = req;
     const { state, policy, storage, queue, previews } = this.portal;
     const p = policy.get(projectId);
@@ -114,6 +134,8 @@ export class Bridge {
         item: policy.export(projectId),
         shared,
         sessions: shared ? previews.list(projectId).map(publicSession) : [],
+        // Older companions compute their validator from the original catalog fields.
+        review: shared && args.review === true ? this.approvals.index(p, workerId) : undefined,
       });
     if (path === 'jobs') return conditional(req, args.ifNoneMatch, queue.list(projectId, 200).map(publicJob));
     if (path === 'inspect') {
@@ -167,13 +189,16 @@ export class Bridge {
       });
     }
     if (!shared) return deny();
+    if (path === 'policy.proposal') return this.approvals.read(p, workerId, args);
+    if (path === 'policy.approve') return this.approvals.approve(p, workerId, args);
     if (path === 'review-commands') {
-      // A companion can inspect only the active revision, never a proposed or arbitrary script.
       if (p.version !== args.version || !p.checkout) return deny();
+      const proposal = args.proposalId === undefined ? undefined : this.approvals.read(p, workerId, args);
       return {
         projectId,
         version: p.version,
-        commands: checkoutCommands(p.checkout, policy.policy(projectId, p.version)),
+        proposalId: proposal?.id,
+        commands: checkoutCommands(p.checkout, proposal?.recipe ?? policy.policy(projectId, p.version)),
       };
     }
     if (path === 'published') return storage.latest(projectId, args.preview === true) ?? null;
@@ -186,7 +211,7 @@ export class Bridge {
     }
     if (path.startsWith('preview.') && this.preview) return this.preview(req);
     return deny();
-  };
+  }
 
   /** A credential denial is terminal for that worker ID. An explicit refresh or a new pairing can recover. */
   revoked(workerId: string) {
@@ -194,6 +219,7 @@ export class Bridge {
   }
 
   rejectCredentials(workerId: string) {
+    for (const [id, review] of this.reviews) if (review.worker === workerId) this.reviews.delete(id);
     atomic(this.portal.state.db, () => {
       if (this.portal.credentials()?.workerId === workerId) this.portal.state.set('deniedWorker', workerId);
     });
@@ -206,6 +232,7 @@ export class Bridge {
     atomic(state.db, () => {
       const current = this.portal.credentials();
       if (workerId && (current?.workerId !== workerId || !current.projectIds.includes(project))) return;
+      this.reviews.delete(project);
       if (current?.projectIds.includes(project)) {
         const projectIds = current.projectIds.filter((id) => id !== project);
         state.set('credentials', projectIds.length ? { ...current, projectIds } : undefined);
@@ -277,7 +304,12 @@ export class Bridge {
     for (let attempt = 0; attempt < 3; attempt++) {
       const cached = read();
       const match = tag(cached);
-      const body = match ? { ifNoneMatch: match } : undefined;
+      const body =
+        path === 'catalog'
+          ? { review: true, ifNoneMatch: match }
+          : match
+            ? { ifNoneMatch: match }
+            : undefined;
       const reply = await this.request<T | Unchanged>(client, project, path, body, retry);
       if (!reply || typeof reply !== 'object') return deny();
       if ('unchanged' in reply) {
@@ -310,7 +342,121 @@ export class Bridge {
     if (typeof shared !== 'boolean' || !Array.isArray(sessions) || sessions.some((s) => s?.projectId !== id))
       return;
     const project = policy.get(id);
-    if (project.id === id && !project.authority) return { item: policy.export(id), shared, sessions };
+    if (project.id === id && !project.authority)
+      return {
+        item: policy.export(id),
+        shared,
+        sessions,
+        review: this.cachedReview(id, project.version)?.index,
+      };
+  }
+
+  private cachedReview(id: string, version: number) {
+    const cached = this.reviews.get(id);
+    if (!cached || cached.version !== version) return;
+    const current = this.portal.credentials();
+    if (
+      current?.workerId === cached.worker &&
+      current.projectIds.includes(id) &&
+      !this.revoked(cached.worker) &&
+      this.portal.state.get('shared.' + id) === true
+    )
+      return cached;
+  }
+
+  private async refreshReview(client: WorkerClient, catalog: Catalog, retry: boolean) {
+    const { review, item } = catalog;
+    const { id: projectId, version } = item;
+    const previous = this.reviews.get(projectId);
+    if (!review) {
+      this.reviews.delete(projectId);
+      return;
+    }
+    if (previous?.index === review) return;
+    const reusable =
+      previous?.worker === client.workerId &&
+      previous.version === version &&
+      previous.index.grant === review.grant;
+    const proposals: Proposal[] = [];
+    for (const id of review.ids) {
+      const known = reusable && previous.proposals.find((p) => p.id === id);
+      if (known) proposals.push(known);
+      else {
+        const result = await this.request<ProposedRecipe>(
+          client,
+          projectId,
+          'policy.proposal',
+          {
+            version,
+            proposalId: id,
+            grant: review.grant,
+          },
+          retry,
+        );
+        proposals.push(reviewedProposal(result, { id, projectId, version }, item.recipe));
+      }
+    }
+    // Another refresh can import a newer catalog during the recipe fetches.
+    this.checkCurrent(client, retry, projectId);
+    if (
+      previous !== this.reviews.get(projectId) ||
+      this.portal.policy.get(projectId).version !== version ||
+      this.portal.state.get('shared.' + projectId) !== true
+    )
+      return;
+    this.reviews.set(projectId, { worker: client.workerId, version, index: review, proposals });
+  }
+
+  setRemoteApprovals(projectId: string, workerId: string, enabled: boolean) {
+    this.approvals.configure(projectId, workerId, enabled);
+  }
+
+  dropRemoteApprovals(workerId: string) {
+    this.approvals.drop(workerId);
+  }
+
+  remoteApprovals(projectId: string, workerId?: string) {
+    const p = this.portal.policy.get(projectId);
+    if (p.authority) return !!workerId && !!this.approvals.grant(p.id, workerId);
+    const review = this.cachedReview(p.id, p.version);
+    return !!review && (workerId === undefined || workerId === review.worker);
+  }
+
+  remoteProposals(projectId: string): Proposal[] {
+    const p = this.portal.policy.get(projectId);
+    return structuredClone(this.cachedReview(p.id, p.version)?.proposals ?? []);
+  }
+
+  private remoteReview(projectId: string, proposalId: string, version: number) {
+    const p = this.portal.policy.get(projectId);
+    const cached = this.cachedReview(projectId, version);
+    if (p.authority || p.id !== projectId || !cached) return deny();
+    const proposal = cached.proposals.find((item) => item.id === proposalId);
+    if (!proposal || p.version !== version) throw new Error('Review the current proposal.');
+    const args: ReviewRequest = { proposalId, version, grant: cached.index.grant };
+    return { proposal, args, worker: cached.worker };
+  }
+
+  async approveRemote(projectId: string, proposalId: string, version: number): Promise<void> {
+    const { proposal, args, worker } = this.remoteReview(projectId, proposalId, version);
+    const client = this.portal.remote();
+    if (worker !== client.workerId) return deny();
+    const receipt = await this.request<{ projectId: string; proposalId: string; version: number }>(
+      client,
+      projectId,
+      'policy.approve',
+      { ...args, digest: reviewDigest(worker, args.grant, proposal) },
+    );
+    if (
+      receipt?.projectId !== projectId ||
+      receipt.proposalId !== proposalId ||
+      receipt.version !== version + 1
+    )
+      return deny();
+    this.reviews.delete(projectId);
+    await this.refresh(projectId);
+    if (this.portal.policy.get(projectId).version < receipt.version)
+      throw new Error('Refresh projects to load the approved revision.');
   }
 
   async refresh(project?: string) {
@@ -319,7 +465,7 @@ export class Bridge {
     let conflict: ProjectNameConflict | undefined;
     for (const id of project ? [project] : client.projectIds) {
       try {
-        await this.poll<Catalog>(
+        const catalog = await this.poll<Catalog>(
           client,
           id,
           'catalog',
@@ -328,6 +474,7 @@ export class Bridge {
             if (
               data.item?.id !== id ||
               typeof data.shared !== 'boolean' ||
+              (data.review !== undefined && (!data.shared || !validIndex(data.review))) ||
               !Array.isArray(data.sessions) ||
               (!data.shared && data.sessions.length) ||
               data.sessions.some((s) => s?.projectId !== id)
@@ -339,6 +486,7 @@ export class Bridge {
           },
           retry,
         );
+        await this.refreshReview(client, catalog, retry);
       } catch (error) {
         if (!project && error instanceof ProjectNameConflict) {
           conflict ??= error;
@@ -421,21 +569,26 @@ export class Bridge {
       if (!proposal) throw new Error('Review the current proposal.');
       return checkoutCommands(p.checkout, proposal.recipe);
     }
-    if (p.authority || proposalId !== undefined || state.get('shared.' + projectId) !== true) return deny();
-    const data = await this.request<{ projectId: string; version: number; commands: unknown }>(
-      this.portal.remote(),
-      projectId,
-      'review-commands',
-      { version },
-    );
+    if (p.authority || state.get('shared.' + projectId) !== true) return deny();
+    const review = proposalId === undefined ? undefined : this.remoteReview(projectId, proposalId, version);
+    const client = this.portal.remote();
+    if (review && review.worker !== client.workerId) return deny();
+    const data = await this.request<{
+      projectId: string;
+      version: number;
+      proposalId?: string;
+      commands: unknown;
+    }>(client, projectId, 'review-commands', review?.args ?? { version });
     if (
       data?.projectId !== projectId ||
       data.version !== version ||
+      data.proposalId !== proposalId ||
+      (review && this.cachedReview(projectId, version)?.index.grant !== review.args.grant) ||
       policy.get(projectId).version !== version ||
       state.get('shared.' + projectId) !== true
     )
       return deny();
-    return matchingCommands(recipe, data.commands);
+    return matchingCommands(review?.proposal.recipe ?? recipe, data.commands);
   }
 
   async fetchPublished(projectId: string, preview: boolean) {

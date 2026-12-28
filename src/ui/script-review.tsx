@@ -14,10 +14,12 @@ export function ScriptReview({
   s,
   recipe,
   proposalId,
+  onReady,
 }: {
   s: ViewState;
   recipe: Recipe;
   proposalId?: string;
+  onReady?: (ready: boolean) => void;
 }) {
   const project = s.project!;
   const scripts = recipe.suites.filter((suite) => suite.script);
@@ -46,6 +48,12 @@ export function ScriptReview({
     };
   }, [canRead, project.id, project.version, proposalId, attempt]);
 
+  const ready =
+    !!commands && canRead && scripts.every((suite) => Object.hasOwn(commands, suite.scriptDigest!));
+  useEffect(() => {
+    onReady?.(ready);
+  }, [ready, onReady]);
+
   if (!scripts.length) return <p>This revision uses built-in checks only.</p>;
   const missing =
     !canRead || (commands && scripts.some((suite) => !Object.hasOwn(commands, suite.scriptDigest!)));
@@ -70,7 +78,10 @@ export function ScriptReview({
       {canRead && !commands && <small role="status">Checking package.json…</small>}
       {missing && (
         <div className="warning" role="status">
-          A command is unavailable or has changed. Compare its fingerprint with the source before approval.
+          A command is unavailable or has changed.{' '}
+          {proposalId && !project.authority
+            ? 'Check the coordinator checkout before approval.'
+            : 'Compare its fingerprint with the source before approval.'}
           {canRead && (
             <button className="text" onClick={() => setAttempt(attempt + 1)}>
               Check again

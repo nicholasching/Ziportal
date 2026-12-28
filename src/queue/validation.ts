@@ -3,6 +3,7 @@ import type {
   Capabilities,
   Lease,
   Outcome,
+  QueueWait,
   Resources,
   Snooze,
   Submission,
@@ -64,6 +65,38 @@ export function label(value: unknown, field: string): string {
 
 export function snoozeValue(value: Snooze): Snooze {
   return value === 'manual' || value === 'plugged' ? value : positive(value, 'snooze expiry');
+}
+
+export function queueWaits(value: unknown): QueueWait[] {
+  ensure(Array.isArray(value) && value.length <= 4, 'Invalid queue summary');
+  const kinds = new Set<string>();
+  return value.map((entry): QueueWait => {
+    const item = object(entry);
+    const { kind } = item;
+    ensure(typeof kind === 'string' && !kinds.has(kind), 'Invalid queue reason');
+    kinds.add(kind);
+    const count = positive(item.count, 'queue count');
+    ensure(count <= 2_147_483_647, 'Invalid queue count');
+    switch (kind) {
+      case 'memory':
+      case 'cpu': {
+        const needed = positive(item.needed, 'required capacity');
+        const available = positive(item.available, 'remaining capacity', 0);
+        ensure(available < needed, 'Invalid capacity shortfall');
+        return { kind, count, needed, available };
+      }
+      case 'exclusive':
+      case 'off':
+      case 'snoozed':
+      case 'battery':
+      case 'power':
+      case 'coordinator':
+      case 'paused':
+        return { kind, count };
+      default:
+        throw new ProtocolError('Invalid queue reason');
+    }
+  });
 }
 
 function target(value: Target): Target {

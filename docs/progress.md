@@ -1,6 +1,10 @@
 # Development status
 
-Ziportal 0.1.13 is a local development build. The generic application, CLI and sample project work together. Packaging and hardware validation are separate. [The setup guide](../README.md) starts with a disposable project.
+Ziportal 0.1.14 is a local development build. The generic application, CLI and sample project work together. Packaging and hardware validation are separate. [The setup guide](../README.md) starts with a disposable project.
+
+## Changes in 0.1.14
+
+The desktop shows [local queue counts and wait reasons](queue.md#pending-checks-on-this-device). [Runner and Admin roles](policy.md#device-roles) let a project owner delegate revision approval to specific source-enabled companions. An Admin’s approval includes trust on the coordinator. The approving device still needs its own local trust.
 
 ## Changes in 0.1.13
 

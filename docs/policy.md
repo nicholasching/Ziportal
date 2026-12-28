@@ -6,9 +6,29 @@ A new registration authorizes the harmless built-in fixture only. Its success pr
 
 The companion replays the selection examples before accepting a new catalog. A stale revision, a conflicting update with the same version, or failing examples leave the active catalog, trust and folder choices intact. Keep development checkouts separate from replaceable snapshot folders. A combined rebind cannot swap the old folder roles.
 
-Open **Test rules** to review a proposal or accept a revision. The desktop shows the npm script body when its current text matches the pinned fingerprint. Expand **Script fingerprint** for the full digest. Only devices with source access can request command text from the coordinator, and only for the active revision. Proposals stay on the coordinator. Ziportal keeps script bodies out of the shared catalog and notice history. Project source can still contain the entire package manifest. A script may invoke other files, so review the source as well.
+Open **Test rules** to review a proposal or accept a revision. The desktop shows the npm script body when its current text matches the pinned fingerprint. Expand **Script fingerprint** for the full digest. Devices with source access can request matching command text for the active revision. An Admin can also inspect pending proposals and their pinned commands for that project. Ziportal keeps script bodies out of the shared catalog and notice history. Project source can still contain the entire package manifest. A script may invoke other files, so review the source as well.
 
 To withdraw approval, use **Test rules → Trusted on this device → Remove trust** or `ziportal project distrust <project> --revision <number>`. This closes the project's previews, disables incoming preview requests for that project, and stops new script execution and syncs on that device. A script that has already started can finish. The pairing, local folders, other devices and other projects keep their settings. Built-in connection checks remain available. Review the current recipe and use `ziportal project trust <project> --revision <number>` to authorize it again. Incoming preview requests remain off until enabled separately.
+
+## Device roles
+
+An Admin may approve a proposal already stored on the coordinator. This permits project scripts to run under the coordinator account and exact allowlisted files to enter snapshots. Assign this role only to a trusted source-enabled device. The role applies to one pairing and one project. Neither a device rename nor a new pairing transfers permission.
+
+![An Admin linked to the selected project](images/device-roles.png)
+
+On the coordinator, select your project, open **Devices** and use the role menu beside a companion. The CLI accepts the paired device ID from the coordinator’s device list.
+
+```sh
+ziportal -p sample devices
+ziportal -p sample device-role <device-id> --set admin
+ziportal -p sample device-role <device-id> --set runner
+```
+
+On the companion, `ziportal -p sample device-role` shows its current role while connected. **Test rules** shows pending proposals to an Admin. Compare the examples and open **Review recipe changes**. Check script bodies and file paths against the intended source. For allowlisted files the review shows fingerprints and paths. Inspect the file itself on the coordinator if needed. Choose **Approve revision → Approve and trust** only after this review. The equivalent CLI commands are `ziportal -p sample rules proposals` followed by `ziportal -p sample rules approve <proposal-id>`.
+
+![An Admin confirming the revision and coordinator trust](images/paired-confirmation.png)
+
+The coordinator verifies the pairing, role, proposal, base revision, pinned commands, source exceptions and examples. It activates and trusts the exact stored revision atomically. A failed trust check rolls back approval. Demotion invalidates open remote approvals and leaves the current trusted revision alone. The companion imports the new revision untrusted. Select **Trust revision** locally to allow it to execute. Other companions must do their own review. Approving on the coordinator itself keeps the existing local trust step.
 
 ## Prepare a proposal with the CLI
 
@@ -40,7 +60,7 @@ ziportal rules propose PRIVATE_RECIPE.json
 ziportal rules proposals
 ```
 
-Review every comparison's `before`, `after`, `expected` and `matches`. Highlight command changes and reduced coverage. If the active revision changes, compare against it again. The owner reviews the recipe in **Test rules → Review recipe changes** and selects **Approve revision**. Trust the new scripted revision separately on each intended device, including the coordinator. Then [verify a checkpoint](codex.md#verify-a-checkpoint). Passing examples alone cannot verify the application.
+Review every comparison's `before`, `after`, `expected` and `matches`. Highlight command changes and reduced coverage. If the active revision changes, compare against it again. The owner reviews the recipe in **Test rules → Review recipe changes** and selects **Approve revision**. After local approval, trust the new scripted revision separately on each intended device. An Admin’s remote approval includes coordinator trust. Then [verify a checkpoint](codex.md#verify-a-checkpoint). Passing examples alone cannot verify the application.
 
 ## From a fixture to an approved script
 
@@ -66,7 +86,7 @@ const proposal = policy.propose(project.id, candidate);
 console.table(proposal.comparisons);
 ```
 
-Inspect the before/after comparison and proposed executable changes. A failed example or stale proposal cannot activate. The coordinator approves with `policy.approve(project.id, proposal.id)`. Each executing machine must separately trust the exact current revision with `policy.trust(project.id, version)`. The runner checks the script pin again in the isolated workspace. Adding a suite to an untrusted catalog never enables its execution automatically. The [runner guide](runner.md) explains dependency preparation and isolation.
+Inspect the before/after comparison and proposed executable changes. A failed example or stale proposal cannot activate. The coordinator approves with `policy.approve(project.id, proposal.id)`. For this local flow, each executing machine must separately trust the exact current revision with `policy.trust(project.id, version)`. The runner checks the script pin again in the isolated workspace. Adding a suite to an untrusted catalog never enables its execution automatically. The [runner guide](runner.md) explains dependency preparation and isolation.
 
 To opt into an application smoke test during [snapshot sync](storage.md), set the recipe's optional `smoke` field to a pinned automatic script suite ID such as `unit`. Ziportal runs the script on the prepared candidate before activation. A failed smoke test prevents activation. The probe receives no verification credit. Built-in fixtures, manual-only suites and unknown names are invalid smoke checks.
 

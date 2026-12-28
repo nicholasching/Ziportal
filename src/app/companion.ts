@@ -7,6 +7,7 @@ import { Codex, type Messenger } from '../adapters/codex.js';
 import type { Portal } from './portal.js';
 import {
   ProtocolError,
+  type QueueWait,
   type Worker,
   type WorkerClient,
   type WorkerInfo,
@@ -168,7 +169,12 @@ export async function liveWorkers(portal: Portal, projectId: string): Promise<Wo
   return rows;
 }
 
-type Loop = { controller: AbortController; worker: Worker; finished: Promise<void> };
+type Loop = {
+  controller: AbortController;
+  worker: Worker;
+  finished: Promise<void>;
+  waiting: () => QueueWait[];
+};
 
 /** Invalidate a long-lived client when another process disconnects or replaces its pairing. */
 export function pairedClient(portal: Portal): WorkerClient {
@@ -205,11 +211,17 @@ export function pairedClient(portal: Portal): WorkerClient {
     get projectIds() {
       return scopes();
     },
-    claim: async (capabilities, requested) => {
+    claim: async (capabilities, requested, onWaiting) => {
+      const projects = scopes().filter((id) => !requested || requested.includes(id));
+      let summary: QueueWait[] | undefined;
       const task = await authenticated(() =>
         client.claim(
           capabilities,
-          scopes().filter((id) => !requested || requested.includes(id)),
+          projects,
+          onWaiting &&
+            ((waits) => {
+              summary = waits;
+            }),
         ),
       );
       if (task && !scopes().includes(task.projectId)) {
@@ -218,6 +230,7 @@ export function pairedClient(portal: Portal): WorkerClient {
         return null;
       }
       check();
+      if (summary && projects.every((id) => scopes().includes(id))) onWaiting?.(summary);
       return task;
     },
     renew: async (task) =>
@@ -248,10 +261,19 @@ export class Companion {
 
   private run(key: string, client: WorkerClient) {
     const controller = new AbortController();
+    let report: { at: number; waits: QueueWait[]; projects: string } | undefined;
     const worker = this.portal.worker(client, {
       capabilities: { desktop: this.desktop },
       power: this.power,
-      onError: (err) => this.failures.set(key, err.message),
+      onWaiting: this.desktop
+        ? (waits) => {
+            report = { at: Date.now(), waits, projects: client.projectIds.join() };
+          }
+        : undefined,
+      onError: (err) => {
+        report = undefined;
+        this.failures.set(key, err.message);
+      },
       onConnected: () => {
         this.failures.delete(key);
       },
@@ -264,7 +286,13 @@ export class Companion {
       .finally(() => {
         this.loops.delete(key);
       });
-    this.loops.set(key, { controller, worker, finished: loop });
+    const waiting = () => {
+      // A sleeping or disconnected companion must never display a cached queue as live.
+      if (!report || !report.waits.length || controller.signal.aborted) return [];
+      const age = Date.now() - report.at;
+      return age >= 0 && age < 7000 && report.projects === client.projectIds.join() ? report.waits : [];
+    };
+    this.loops.set(key, { controller, worker, finished: loop, waiting });
   }
 
   get errors() {
@@ -272,6 +300,9 @@ export class Companion {
   }
   get activeCount() {
     return [...this.loops.values()].reduce((total, { worker }) => total + worker.activeCount, 0);
+  }
+  get waiting() {
+    return [...this.loops.values()].flatMap((loop) => loop.waiting());
   }
 
   // Keep the worker and its active attempts alive when the owner enrolls another checkout.
@@ -284,7 +315,7 @@ export class Companion {
       get projectIds() {
         return current().projectIds;
       },
-      claim: (report) => current().claim(report),
+      claim: (report, projects, onWaiting) => current().claim(report, projects, onWaiting),
       renew: (task) => current().renew(task),
       interrupt: (task) => current().interrupt(task),
       complete: (task, result) => current().complete(task, result),

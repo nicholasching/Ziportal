@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { exerciseHistory } from './desktop-data.mjs';
 import { Portal } from '../dist/src/app/portal.js';
+import { hostEnvironment, setWorkerSettings } from '../dist/src/queue/index.js';
 
 const root = mkdtempSync(join(tmpdir(), 'ziportal-ui-'));
 const home = join(root, 'home');
@@ -491,6 +492,73 @@ try {
   await manager.keyboard.press('Escape');
   await panel.getByLabel('Active project').selectOption(longProject.id);
   await capture(panel, 'panel-long');
+  // Capture calls to the native tray while both automation windows are hidden.
+  await application.evaluate(({ Tray }) => {
+    const calls = (globalThis.queueCalls = {});
+    for (const method of ['setTitle', 'setImage', 'setToolTip']) {
+      const original = Tray.prototype[method];
+      Tray.prototype[method] = function (...args) {
+        const result = original.apply(this, args);
+        if (method === 'setTitle') calls.title = this.getTitle();
+        if (method === 'setToolTip') calls.tip = args[0];
+        if (method === 'setImage') calls.size = args[0].getSize();
+        return result;
+      };
+    }
+  });
+  const readTray = () => application.evaluate(() => globalThis.queueCalls);
+  const refreshQueue = async (count) => {
+    const deadline = Date.now() + 13000;
+    do {
+      await panel.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await panel.waitForTimeout(160);
+      const calls = await readTray();
+      if (
+        count
+          ? calls.tip?.includes(count + ' pending') &&
+            (await panel.getByText(count + ' pending on this device').isVisible())
+          : calls.tip === 'Ziportal' && !(await panel.locator('.device-queue').count())
+      )
+        return calls;
+    } while (Date.now() < deadline);
+    throw new Error('Tray failed to refresh ' + JSON.stringify(await readTray()));
+  };
+  const fixture = new Portal(home);
+  try {
+    assert.equal(await panel.locator('.device-queue').count(), 0, 'other device is excluded');
+    setWorkerSettings(fixture.state.db, { memoryMb: 1024 });
+    const env = { ...hostEnvironment(), desktop: true, capacity: { cpu: 8, memoryMb: 4096 } };
+    for (const projectId of [p.id, longProject.id, longProject.id]) {
+      fixture.queue.submit({
+        projectId,
+        checkId: 'fixture.pass',
+        snapshotId: 'queue-demo',
+        target: { platform: env.platform },
+        resources: { cpu: 1, memoryMb: 2048 },
+      });
+    }
+    const held = await refreshQueue(3);
+    assert.match(held.tip, /Memory.*2 GiB.*available/);
+    if (process.platform === 'darwin') assert.equal(held.title, '3 RAM');
+    if (process.platform === 'win32') assert.equal(held.size.width, 32);
+    await panel.getByLabel('Active project').selectOption(p.id);
+    await theme('dark');
+    await capture(panel, 'tray-memory-dark');
+    await theme('light');
+    await capture(panel, 'tray-memory-light');
+    assert.match(await panel.locator('.queue-reasons').innerText(), /2 GiB/);
+    assert.equal(await panel.getByText('Ready for checks').count(), 0);
+    const spare = fixture.local([p.id, longProject.id], 'spare');
+    for (let i = 0; i < 3; i++) {
+      const task = await spare.claim(env);
+      assert.ok(task);
+      await spare.complete(task, { status: 'passed', summary: 'Completed on another device' });
+    }
+    const clear = await refreshQueue(0);
+    if (process.platform === 'darwin') assert.equal(clear.title, '');
+  } finally {
+    fixture.close();
+  }
   await manager.keyboard.press('Tab');
   assert.ok(await manager.evaluate(() => document.activeElement !== document.body));
   if (failures.length) console.error('Accessibility failures', JSON.stringify(failures));

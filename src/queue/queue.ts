@@ -15,6 +15,7 @@ import type {
   Outcome,
   QueueEvent,
   QueueOptions,
+  QueueWait,
   Resources,
   Result,
   Snooze,
@@ -75,6 +76,29 @@ function eligible(task: Job, workerId: string, report: Capabilities): boolean {
         check.policyVersion === task.policyVersion,
     )
   );
+}
+
+function pauseReason(unavailable: string) {
+  switch (unavailable) {
+    case 'Testing off':
+      return 'off';
+    case 'Snoozed':
+      return 'snoozed';
+    case 'Battery cutoff':
+      return 'battery';
+    case 'Unknown power state':
+      return 'power';
+    default:
+      return 'paused';
+  }
+}
+
+function recordWait(waits: QueueWait[], reason: QueueWait) {
+  const group = waits.find((w) => w.kind === reason.kind);
+  if (!group) return waits.push(reason);
+  group.count++;
+  // The smallest budget that could release at least one check in this group.
+  if ('needed' in group && 'needed' in reason) group.needed = Math.min(group.needed, reason.needed);
 }
 
 function snooze(row: Row, now: number, plugged?: boolean): Snooze | null {
@@ -481,7 +505,14 @@ export class Queue {
     return {
       workerId: auth.workerId,
       projectIds: [...auth.projects],
-      claim: async (report, projectIds) => this.#claim(auth, validate.capabilities(report), projectIds),
+      claim: async (report, projectIds, onWaiting) => {
+        const waits = onWaiting ? ([] as QueueWait[]) : undefined;
+        const task = this.#claim(auth, validate.capabilities(report), projectIds, waits);
+        // A worker pulls until the first empty claim. Only that poll has a complete
+        // view of remaining work and accounts for the resources it has just reserved.
+        if (!task && waits) onWaiting!(waits);
+        return task;
+      },
       renew: async (data) => this.#advance(auth, validate.lease(data), 'renew'),
       interrupt: async (data) => this.#advance(auth, validate.lease(data), 'interrupt'),
       complete: async (data, outcome) => this.#finish(auth, validate.lease(data), validate.outcome(outcome)),
@@ -502,7 +533,12 @@ export class Queue {
     };
   }
 
-  #claim(auth: WorkerAuth, report: Capabilities, requested?: string[]): Assignment | null {
+  #claim(
+    auth: WorkerAuth,
+    report: Capabilities,
+    requested?: string[],
+    waits?: QueueWait[],
+  ): Assignment | null {
     return atomic(this.#db, () => {
       const device = this.#authorize(auth);
       const now = this.#now();
@@ -528,12 +564,21 @@ export class Queue {
         )
         .all(workerId, JSON.stringify(allowed))
         .map((row) => String(row.project_id));
-      this.#presence.set(workerId, { capabilities: report, lastSeen: now, projects });
-      if (snooze(device, now, report.power?.plugged) !== null) return null;
-      if (device.snooze !== null) {
+      this.#presence.set(workerId, {
+        capabilities: report.unavailable ? { ...report, trusted: [] } : report,
+        lastSeen: now,
+        projects,
+      });
+      const snoozed = snooze(device, now, report.power?.plugged) !== null;
+      if (!snoozed && device.snooze !== null) {
         this.#db.prepare('UPDATE queue_devices SET snooze=NULL WHERE id=?').run(workerId);
       }
-      if (report.unavailable || !projects.length) return null;
+      const paused = report.unavailable
+        ? pauseReason(report.unavailable)
+        : snoozed
+          ? 'coordinator'
+          : undefined;
+      if ((paused && !waits) || !projects.length) return null;
       // Budget is per device, including active attempts belonging to other projects.
       const remaining = { ...report.capacity };
       const busy = new Set<string>(report.occupied);
@@ -549,7 +594,7 @@ export class Queue {
         }
         for (const key of cost.exclusive ?? []) busy.add(hash(key));
       }
-      if (remaining.cpu <= 0 || remaining.memoryMb <= 0) return null;
+      if (!waits && (remaining.cpu <= 0 || remaining.memoryMb <= 0)) return null;
       const pending = this.#db.prepare(`
         SELECT * FROM queue_jobs WHERE status='pending' AND project_id IN (SELECT value FROM json_each(?))
         ORDER BY rowid
@@ -557,16 +602,27 @@ export class Queue {
       let selected: Job | undefined;
       for (const row of pending.iterate(JSON.stringify(projects))) {
         const candidate = job(row);
-        const { cpu, memoryMb, exclusive } = candidate.resources;
-        if (
-          cpu > remaining.cpu ||
-          memoryMb > remaining.memoryMb ||
-          exclusive?.some((key) => busy.has(hash(key)))
-        )
-          continue;
         if (!eligible(candidate, workerId, report)) continue;
-        selected = candidate;
-        break;
+        const { cpu, memoryMb, exclusive } = candidate.resources;
+        if (paused) {
+          if (waits) recordWait(waits, { kind: paused, count: 1 });
+        } else if (memoryMb > remaining.memoryMb) {
+          if (waits)
+            recordWait(waits, {
+              kind: 'memory',
+              count: 1,
+              needed: memoryMb,
+              available: Math.max(0, remaining.memoryMb),
+            });
+        } else if (cpu > remaining.cpu) {
+          if (waits)
+            recordWait(waits, { kind: 'cpu', count: 1, needed: cpu, available: Math.max(0, remaining.cpu) });
+        } else if (exclusive?.some((key) => busy.has(hash(key)))) {
+          if (waits) recordWait(waits, { kind: 'exclusive', count: 1 });
+        } else {
+          selected = candidate;
+          break;
+        }
       }
       if (!selected) return null;
       const id = randomUUID();

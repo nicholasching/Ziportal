@@ -548,7 +548,7 @@ try {
   ]);
   assert.equal(await connection(host).innerText(), 'Connected to network');
   await screenshot(host, 'devices');
-  await host.locator('.device-tree').getByText('Travel laptop', { exact: true }).waitFor();
+  await host.locator('.device-tree').getByTitle('Travel laptop', { exact: true }).waitFor();
   await renameDevice(host, 'Studio Mac');
   await host.emulateMedia({ colorScheme: 'dark' });
   await host.locator('.device-settings').screenshot({
@@ -577,6 +577,77 @@ try {
     assert.deepEqual(await page.locator('.checkout-name').allTextContents(), ['This device', name]);
     await go(page, 'Devices');
   }
+  // Device roles start at Runner. Cancel must leave the pairing unchanged.
+  const rolePicker = host.getByLabel('Role for Travel laptop');
+  assert.equal(await rolePicker.inputValue(), 'runner');
+  await rolePicker.selectOption('admin');
+  const grantDialog = host.getByRole('dialog', { name: 'Make this device an Admin?' });
+  await button(grantDialog, 'Cancel').click();
+  assert.equal(await rolePicker.inputValue(), 'runner');
+  await rolePicker.selectOption('admin');
+  await button(grantDialog, 'Make Admin').click();
+  await poll(host, async () => (await rolePicker.inputValue()) === 'admin', 'grant Admin');
+  await host.keyboard.press('Escape');
+  await host.emulateMedia({ colorScheme: 'dark' });
+  await host
+    .locator('.device-tree')
+    .screenshot({ path: join(shots, 'device-roles.png'), animations: 'disabled' });
+  await host.emulateMedia({ colorScheme: 'light' });
+  await poll(
+    peer,
+    () =>
+      peer
+        .locator('.device-tree')
+        .getByText(/· Admin$/)
+        .isVisible(),
+    'companion role',
+  );
+  await go(host, 'Test rules');
+  await button(host, 'Propose changes').click();
+  const edit = host.getByLabel('Proposed recipe and test cases');
+  const proposal = JSON.parse(await edit.inputValue());
+  delete proposal.smoke;
+  await edit.fill(JSON.stringify(proposal));
+  await button(host, 'Compare decisions').click();
+  await button(host, 'Approve revision').waitFor();
+  await go(peer, 'Overview');
+  await poll(peer, () => button(peer, 'Review changes').isVisible(), 'pending proposal');
+  await button(peer, 'Review changes').click();
+  await script(peer.locator('.proposal')).waitFor();
+  assert.equal(await peer.getByText(moduleText, { exact: true }).count(), 0);
+  assert.equal(await button(peer, 'Edit allowlist').count(), 0);
+  await peer.emulateMedia({ colorScheme: 'dark' });
+  await screenshot(peer, 'paired-proposal');
+  await button(peer, 'Approve revision').click();
+  const confirm = peer.getByRole('dialog', { name: 'Approve revision 3?' });
+  await confirm.waitFor();
+  await screenshot(peer, 'paired-confirmation');
+  await button(confirm, 'Cancel').click();
+  await button(peer, 'Approve revision').click();
+  await button(confirm, 'Approve and trust').click();
+  await button(peer, 'Trust revision 3').waitFor();
+  await poll(
+    host,
+    () => host.getByText('Trusted on this device · Revision 3').isVisible(),
+    'remote approval grants coordinator trust',
+  );
+  await button(peer, 'Trust revision 3').click();
+  await peer.getByText('Trusted on this device · Revision 3').waitFor();
+  assert.equal(await button(host, 'Approve revision').count(), 0);
+  await peer.emulateMedia({ colorScheme: 'light' });
+  await go(host, 'Devices');
+  await go(peer, 'Devices');
+  await rolePicker.selectOption('runner');
+  await button(host.getByRole('dialog'), 'Change to Runner').click();
+  await poll(
+    peer,
+    () =>
+      peer
+        .locator('.device-tree')
+        .getByText(/· Runner$/)
+        .isVisible(),
+    'demotion updates companion',
+  );
   await button(host, 'Revoke').click();
   await host.emulateMedia({ colorScheme: 'dark' });
   await screenshot(host, 'confirm-dark');

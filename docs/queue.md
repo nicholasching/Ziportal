@@ -12,11 +12,23 @@ One coordinator owns the SQLite queue. A companion pulls work over an outbound c
 - The built-in checks are `fixture.pass` and `fixture.fail`. Both are deterministic and run without invoking another program. Remote project checks require a coordinator grant on the original invitation. Every project check also requires an exact local approval for its project, check ID and policy version. The worker checks trust again before calling the runner. The queue protocol has no shell command field. The `clean` flag distinguishes checks requiring fresh dependency preparation from routine work.
 - Originating host and thread metadata remain on the coordinator. A worker receives the assignment without conversation metadata. A project-scoped application extension can expose job status and results to its paired clients.
 
+## Pending checks on this device
+
+The desktop counts pending checks across all enrolled projects after matching project grants, device ID, operating system, architecture, desktop requirements, toolchain, runtimes and local trust. Running and completed checks leave the count. An **Any device** check can appear on multiple eligible machines until one takes it. The Activity link in the pop-up shows project-wide work, including checks on other devices.
+
+On macOS the count sits beside the menu bar icon. Windows shows a blue count, capped at **99+**. Both restore the normal icon when the count is zero. When no checks are running locally and work is held, the Mac adds a reason such as **RAM**, and the Windows badge turns amber. Hover for the exact count and leading cause. Open quick controls for grouped reasons. **Automated tests** also shows this information in Overview and Settings.
+
+![Three eligible checks held by the memory budget](images/tray-memory-dark.png)
+
+The desktop requests totals on its existing worker poll. The last empty claim in a batch reports why the remaining matching checks could not start. Each check contributes one reason. Testing settings and power holds take precedence, then memory, CPU and exclusive resources. The smallest requirement in each group is compared with the scheduler’s remaining budget after reservations and recovery limits. Check names, paths and exclusive resource names stay out of the tray. Connection errors clear the report and stale reports expire. Both ends need 0.1.14 or newer for remote counts. Older peers can still run checks.
+
 ## Connection and authorization
 
 The versioned JSON API uses POST requests beneath `/v1/`. The listener defaults to `127.0.0.1` and an ephemeral port. Use a literal Tailscale interface address for access from another device. Use a trusted HTTPS certificate with a matching tailnet hostname where available. Plain HTTP on a tailnet address requires explicit opt-in on both ends and relies on an existing private Tailscale connection. Check the interface and peer on each device. Address range checks alone cannot establish that traffic is routed through a VPN. Keep the listener private and restrict peer access.
 
 A coordinator invitation selects the exact project list, expires in five minutes by default and can be used once. By default a remote worker may claim only fixtures. The coordinator can authorize custom checks when granting project source access. Trust the paired device as a producer of results for the permitted checks. The resulting per-device bearer credential is secret. The coordinator stores its digest. Keep the companion database private. Revocation invalidates authorization for new claims, renewals, completions and project operations, and releases in-flight leases. It cannot erase copies already delivered to a device.
+
+The coordinator can promote an individual source-enabled pairing to [Admin](policy.md#device-roles) for one project. This lets the holder approve proposed rules and trust that revision on the coordinator. A fresh pairing always starts as Runner.
 
 The authenticated project extension receives a coordinator-verified worker ID and project ID. Handlers must use those values for authorization and treat the body as untrusted data. They must enforce any additional source-sharing or operation-specific permission. The transport caps requests at 2 MiB and responses at 8 MiB. Browser-origin requests, redirects to other servers, arbitrary listener interfaces and remote queue administration are unsupported.
 

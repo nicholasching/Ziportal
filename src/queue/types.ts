@@ -135,6 +135,11 @@ export interface Capacity {
   limiting?: string;
 }
 
+/** Why otherwise eligible checks could not be claimed in this poll. No job or resource names. */
+export type QueueWait =
+  | { kind: 'memory' | 'cpu'; count: number; needed: number; available: number }
+  | { kind: 'exclusive' | 'off' | 'snoozed' | 'coordinator' | 'battery' | 'power' | 'paused'; count: number };
+
 export interface HostSample {
   cpu: number;
   load: number;
@@ -195,7 +200,11 @@ export interface WorkerClient {
   readonly workerId: string;
   readonly projectIds: string[];
   /** A device may further restrict this pull to locally enabled projects, including none. */
-  claim(capabilities: Capabilities, projectIds?: string[]): Promise<Assignment | null>;
+  claim(
+    capabilities: Capabilities,
+    projectIds?: string[],
+    onWaiting?: (waiting: QueueWait[]) => void,
+  ): Promise<Assignment | null>;
   renew(lease: Lease): Promise<boolean>;
   interrupt(lease: Lease): Promise<boolean>;
   complete(lease: Lease, outcome: Outcome): Promise<Completion>;
@@ -213,6 +222,8 @@ export interface WorkerOptions {
   pollMs?: number;
   onError?: (err: Error) => void;
   onConnected?: () => void;
+  /** Desktop only. Report aggregate wait reasons at the end of each batch of claims. */
+  onWaiting?: (waiting: QueueWait[]) => void;
 }
 
 export interface ExtensionRequest {

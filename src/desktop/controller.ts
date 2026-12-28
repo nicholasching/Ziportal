@@ -11,6 +11,7 @@ import { PreviewRouting } from '../app/preview-routing.js';
 import { scriptDigest } from '../policy/index.js';
 import { PreviewWindows } from './preview.js';
 import { desktopPower } from './power.js';
+import { deviceQueue } from './device-queue.js';
 import { createSample } from './sample.js';
 import {
   autoCapacity,
@@ -169,6 +170,10 @@ export class Controller {
     return projects.find((p) => p.id === this.portal.state.get('selected')) ?? projects[0];
   }
 
+  get deviceQueue() {
+    return deviceQueue(this.companion.waiting, this.companion.activeCount);
+  }
+
   private previewDevices(devices: WorkerInfo[]) {
     return devices
       .filter(
@@ -225,6 +230,12 @@ export class Controller {
     const denied = !!credentials && portal.bridge.revoked(credentials.workerId);
     const projectPaired = !!p && !p.authority && !!credentials?.projectIds.includes(p.id);
     const shared = !!p && (p.authority || state.get('shared.' + p.id) === true);
+    const deviceRole =
+      p && projectPaired && this.online && !denied
+        ? shared && bridge.remoteApprovals(p.id)
+          ? 'admin'
+          : 'runner'
+        : undefined;
     const hostReport =
       projectPaired && p && credentials && this.online && !denied
         ? bridge.devices.read(p.id, credentials.workerId)
@@ -258,6 +269,7 @@ export class Controller {
       shared,
       active: p ? portal.previews.active(p.id).map(({ sessionId, profile }) => ({ sessionId, profile })) : [],
       runningHere: this.companion.activeCount,
+      deviceQueue: this.deviceQueue,
       store: local?.store,
       publication: p ? storage.latest(p.id, true) : undefined,
       jobs: jobs
@@ -289,10 +301,23 @@ export class Controller {
             maxAttempts,
           }),
         ),
-      devices,
+      devices: devices.map((device) => {
+        if (!p?.authority || device.revoked || !device.invitationId) return device;
+        const sourceAccess = state.get('source.' + device.invitationId) === true;
+        return {
+          ...device,
+          sourceAccess,
+          role: sourceAccess && bridge.remoteApprovals(p.id, device.id) ? 'admin' : 'runner',
+        };
+      }),
       rules: p ? policy.policy(p.id) : undefined,
       reviews: p ? policy.reviews(p.id) : [],
-      proposals: p ? policy.proposals(p.id).filter((r) => !r.approved && r.baseVersion === p.version) : [],
+      deviceRole,
+      proposals: p?.authority
+        ? policy.proposals(p.id).filter((r) => !r.approved && r.baseVersion === p.version)
+        : p && deviceRole === 'admin'
+          ? bridge.remoteProposals(p.id)
+          : [],
       paired: !!credentials,
       projectPaired,
       denied,
@@ -503,7 +528,7 @@ export class Controller {
       case 'revoke': {
         if (!queue.workers(id).some((w) => w.id === action.id && w.invitationId))
           throw new Error('Choose a paired device.');
-        queue.revoke(action.id);
+        portal.revokeDevice(action.id);
         this.routing.revoke(action.id);
         data.message = 'Device access revoked';
         break;
@@ -623,9 +648,20 @@ export class Controller {
         if (action.version !== project().version) throw new Error('Review the current revision.');
         policy.propose(id, action.recipe, action.version);
         break;
+      case 'device-role':
+        if (!project().authority || !['runner', 'admin'].includes(action.role))
+          throw new Error('Choose a device role on the coordinator.');
+        portal.bridge.setRemoteApprovals(id, action.id, action.role === 'admin');
+        data.message = action.role === 'admin' ? 'Admin access granted' : 'Device changed to Runner';
+        break;
       case 'approve':
-        policy.approve(id, action.id);
-        data.message = 'Reviewed policy activated';
+        if (action.version !== project().version) throw new Error('Review the current revision.');
+        if (project().authority) policy.approve(id, action.id);
+        else {
+          if (!this.online) throw new Error('Reconnect to the coordinator to approve changes.');
+          await portal.bridge.approveRemote(id, action.id, action.version);
+        }
+        data.message = 'Revision ' + (action.version + 1) + ' approved';
         break;
       case 'retire':
         policy.retire(id, action.id);

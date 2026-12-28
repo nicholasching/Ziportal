@@ -9,12 +9,22 @@ import type {
   Credentials,
   Lease,
   Outcome,
+  QueueWait,
   ServeOptions,
   ServerHandle,
   WorkerClient,
 } from './types.js';
 import { PROTOCOL_VERSION } from './types.js';
-import { deny, ensure, identifier, identifiers, lease, object, ProtocolError } from './validation.js';
+import {
+  deny,
+  ensure,
+  identifier,
+  identifiers,
+  lease,
+  object,
+  ProtocolError,
+  queueWaits,
+} from './validation.js';
 
 export { ProtocolError } from './validation.js';
 
@@ -116,8 +126,20 @@ function handler(queue: Queue, options: ServeOptions) {
     const input = await readJson(req, REQUEST_LIMIT);
     if (input.workerId !== client.workerId) deny();
     switch (op) {
-      case 'claim':
-        return client.claim(input.capabilities as Capabilities, input.projectIds as string[] | undefined);
+      case 'claim': {
+        let waiting: QueueWait[] | undefined;
+        const task = await client.claim(
+          input.capabilities as Capabilities,
+          input.projectIds as string[] | undefined,
+          input.reportWaiting === true
+            ? (summary) => {
+                waiting = summary;
+              }
+            : undefined,
+        );
+        // Earlier clients expect exactly an assignment or null.
+        return waiting ? { waiting } : task;
+      }
       case 'renew':
         return client.renew(input.lease as Lease);
       case 'interrupt':
@@ -237,15 +259,21 @@ export function remoteWorker(credentials: Credentials): WorkerClient {
   return {
     workerId,
     projectIds: [...projectIds],
-    claim: async (capabilities, requested = projectIds) => {
+    claim: async (capabilities, requested = projectIds, onWaiting) => {
       const allowed = identifiers(requested, 'projects').filter((id) => projectIds.includes(id));
       if (ignoredFilter && !allowed.includes(ignoredFilter)) throw incompatible();
-      const task = await post<Assignment | null>(
+      const task = await post<Assignment | { waiting: unknown } | null>(
         address,
         'claim',
-        { workerId, capabilities, projectIds: allowed },
+        { workerId, capabilities, projectIds: allowed, reportWaiting: onWaiting ? true : undefined },
         token,
       );
+      if (task && 'waiting' in task) {
+        ensure(onWaiting && !('jobId' in task), 'Unexpected queue summary');
+        onWaiting(queueWaits(task.waiting));
+        return null;
+      }
+      if (!task) onWaiting?.([]); // Older coordinator with no summary support.
       if (task && !allowed.includes(task.projectId)) {
         // Earlier v1 listeners ignore unknown fields. Return the unexpected lease once and
         // avoid repeatedly consuming attempts while the coordinator ignores a local opt-out.

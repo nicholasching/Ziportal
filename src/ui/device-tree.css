@@ -105,3 +105,16 @@
     }
   }
 }
+
+.device-node .role-picker {
+  flex: none;
+  width: 94px;
+  height: 30px;
+  min-height: 30px;
+  padding: 4px 8px;
+}
+.role-dialog .decision > svg {
+  color: var(--accent);
+  width: 22px;
+  height: 22px;
+}

@@ -97,6 +97,7 @@ export class Portal {
         'profile.',
         'session.',
         'remote-preview.',
+        'remote-approvals.',
         'last-plan.',
         'jobs.',
         'sessions.',
@@ -499,6 +500,13 @@ export class Portal {
       workerId: credentials.workerId,
       projects: this.policy.list().filter((p) => !p.authority && credentials.projectIds.includes(p.id)),
     };
+  }
+
+  revokeDevice(workerId: string) {
+    atomic(this.state.db, () => {
+      this.queue.revoke(workerId);
+      this.bridge.dropRemoteApprovals(workerId);
+    });
   }
 
   disconnect() {

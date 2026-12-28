@@ -301,7 +301,7 @@ export function SourceAllowlist({
   const pins = recipe.sourceAllowlist ?? [];
   const active = new Map(s.rules?.sourceAllowlist?.map((p) => [p.path, p.digest]));
   const removed = [...active.keys()].filter((path) => !pins.some((p) => p.path === path));
-  if (!project.authority && !pins.length) return null;
+  if (!project.authority && !pins.length && !removed.length) return null;
   return (
     <section className={embedded ? 'source-pins embedded' : 'source-pins card'}>
       <div className="row">
@@ -315,12 +315,17 @@ export function SourceAllowlist({
           </button>
         )}
       </div>
-      {!proposal && s.proposals.length > 0 && (
+      {project.authority && !proposal && s.proposals.length > 0 && (
         <small>
           To keep a pending proposal’s checks, choose <b>Edit allowlist</b> on that proposal.
         </small>
       )}
       {!!pins.length && <small>Snapshots can include these exact versions of normally excluded files.</small>}
+      {proposal && !project.authority && !!pins.length && (
+        <small>
+          Only paths and fingerprints are shared for review. Verify file contents on the coordinator.
+        </small>
+      )}
       {pins.map((pin) => (
         <div className="pin-entry" key={pin.path}>
           <div className="row">

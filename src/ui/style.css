@@ -603,6 +603,47 @@ input[type='checkbox'] {
 .link-row {
   font-size: 13px;
 }
+.test-status {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  row-gap: 9px;
+}
+.device-queue {
+  display: inline-block;
+  font-weight: 500;
+}
+.queue-reasons {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--wait-bg) 55%, var(--surface));
+  color: var(--wait);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+.queue-reasons li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.queue-reasons li + li {
+  margin-top: 6px;
+}
+.queue-reasons svg {
+  align-self: center;
+  width: 15px;
+  height: 15px;
+}
+.queue-reasons b {
+  flex: none;
+  min-width: 18px;
+  text-align: center;
+  border-radius: 6px;
+  background: var(--wait-bg);
+}
 .row > .grow {
   overflow-wrap: anywhere;
 }

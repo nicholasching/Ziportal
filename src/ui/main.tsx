@@ -12,6 +12,7 @@ import {
   ChevronRight,
   CircleCheck,
   CircleDashed,
+  Clock3,
   Code2,
   Copy,
   Cpu,
@@ -125,6 +126,7 @@ function Confirm({
   children,
   onConfirm,
   danger = false,
+  disabled = false,
 }: {
   label: string;
   accept?: string;
@@ -132,11 +134,16 @@ function Confirm({
   children: ReactNode;
   onConfirm: () => void;
   danger?: boolean;
+  disabled?: boolean;
 }) {
   const modal = useRef<HTMLDialogElement>(null);
   return (
     <>
-      <button className={danger ? 'danger' : ''} onClick={() => modal.current?.showModal()}>
+      <button
+        className={danger ? 'danger' : ''}
+        disabled={disabled}
+        onClick={() => modal.current?.showModal()}
+      >
         {label}
       </button>
       <dialog ref={modal} aria-label={title}>
@@ -156,6 +163,7 @@ function Confirm({
             </button>
             <button
               value="confirm"
+              disabled={disabled}
               className={danger ? 'destructive' : 'primary'}
               onClick={() => onConfirm()}
             >
@@ -255,6 +263,24 @@ function Preview({ s, run }: Screen) {
           </button>
         </section>
       )}
+      {p.trusted && s.proposals.length > 0 && (
+        <section className="access-review" aria-label="Proposed test rules">
+          <span className="access-icon">
+            <GitBranch aria-hidden="true" />
+          </span>
+          <div>
+            <strong>
+              {s.proposals.length === 1
+                ? 'New test rules proposed'
+                : s.proposals.length + ' proposals to review'}
+            </strong>
+            <small>Compare the changes with revision {p.version}.</small>
+          </div>
+          <button onClick={() => run({ kind: 'manage', page: 'rules' })}>
+            Review changes <ArrowRight aria-hidden="true" />
+          </button>
+        </section>
+      )}
       <PreviewControls s={s} run={run} />
     </>
   );
@@ -335,8 +361,10 @@ function PreviewControls({ s, run }: Screen) {
 }
 
 function Testing({ s, run }: Screen) {
-  const settings = s.settings;
+  const { settings, deviceQueue } = s;
+  const { pending, blocked, reasons } = deviceQueue;
   const snooze = settings.snooze;
+  const paused = !!snooze || !settings.enabled;
   const limited = settings.batteryCutoff !== null && !s.power.plugged;
   const low = limited && s.power.percent !== undefined && s.power.percent <= settings.batteryCutoff!;
   const unknown = limited && (s.power.plugged === undefined || s.power.percent === undefined);
@@ -362,11 +390,22 @@ function Testing({ s, run }: Screen) {
                       : 'Ready for checks';
   return (
     <div className="tools">
-      <div className="row">
+      <div className="row test-status">
         <Cpu />
         <div className="grow">
           <strong>{snooze ? 'Tests snoozed' : 'Automated tests'}</strong>
-          <small>{description}</small>
+          <small role="status">
+            {pending ? (
+              <>
+                {paused && description + ' · '}
+                <span className={'device-queue ' + (blocked ? 'wait' : 'blue')}>
+                  {pending} pending on this device
+                </span>
+              </>
+            ) : (
+              description
+            )}
+          </small>
         </div>
         {snooze ? (
           <button className="text" onClick={() => run({ kind: 'configure', settings: { snooze: null } })}>
@@ -378,6 +417,23 @@ function Testing({ s, run }: Screen) {
             checked={settings.enabled}
             onChange={(enabled) => run({ kind: 'configure', settings: { enabled } })}
           />
+        )}
+        {blocked && !paused && reasons.length > 0 && (
+          <ul className="queue-reasons" aria-label="Why checks are waiting on this device">
+            {reasons.map(({ count, message }) => (
+              <li key={message}>
+                {reasons.length === 1 ? (
+                  <Clock3 aria-hidden="true" />
+                ) : (
+                  <b>
+                    {count}
+                    <span className="sr-only">{count === 1 ? ' check' : ' checks'}</span>
+                  </b>
+                )}
+                <span>{message}</span>
+              </li>
+            ))}
+          </ul>
         )}
       </div>
       {!snooze && settings.enabled && (
@@ -504,7 +560,7 @@ function Panel({ s, run, children }: Screen & { children?: ReactNode }) {
             ) : (
               <Activity />
             )}
-            <strong>{count ? count + ' active' : 'Check activity'}</strong>
+            <strong className="clip">{count ? count + ' active in project' : 'Check activity'}</strong>
             <span>
               {failures
                 ? failures + ' issue' + (failures === 1 ? '' : 's')
@@ -600,6 +656,73 @@ function Overview({ s, run }: Screen) {
   );
 }
 
+function DeviceRole({
+  device,
+  project,
+  run,
+}: {
+  device: ViewState['devices'][number];
+  project: string;
+  run: Run;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const admin = device.role === 'admin';
+  if (!device.sourceAccess)
+    return (
+      <span className="badge quiet" title="Only devices with source access can be Admins">
+        Runner
+      </span>
+    );
+  const title = admin ? 'Change to Runner?' : 'Make this device an Admin?';
+  return (
+    <>
+      <Dropdown
+        className="role-picker"
+        aria-label={'Role for ' + device.name}
+        value={device.role}
+        onChange={() => dialog.current?.showModal()}
+      >
+        <option value="runner">Runner</option>
+        <option value="admin">Admin</option>
+      </Dropdown>
+      <dialog ref={dialog} aria-label={title} className="role-dialog">
+        <form method="dialog" className="form">
+          <div className="decision">
+            <ShieldCheck />
+            <h2>{title}</h2>
+          </div>
+          <p>
+            {admin ? (
+              <>
+                {' '}
+                <b>{device.name}</b> can still run checks for {project}. It will lose permission to approve
+                test rules. Current trust stays in place.
+              </>
+            ) : (
+              <>
+                When <b>{device.name}</b> approves new test rules for <b>{project}</b>, this coordinator will
+                automatically trust that revision. It can run project scripts and share allowlisted files.
+              </>
+            )}
+          </p>
+          <div className="buttons">
+            <button value="cancel" autoFocus>
+              Cancel
+            </button>
+            <button
+              className="primary"
+              value="confirm"
+              onClick={() => run({ kind: 'device-role', id: device.id, role: admin ? 'runner' : 'admin' })}
+            >
+              {admin ? 'Change to Runner' : 'Make Admin'}
+            </button>
+          </div>
+        </form>
+      </dialog>
+    </>
+  );
+}
+
 function Devices({ s, run }: Screen) {
   const peers = s.devices.filter((device) => device.invitationId);
   const onlinePeer = (device: ViewState['devices'][number]) =>
@@ -656,7 +779,13 @@ function Devices({ s, run }: Screen) {
               <strong>This device</strong>
               <small>
                 {platformName[s.platform]} ·{' '}
-                {s.project?.authority ? 'Coordinator and worker' : 'Local companion'}
+                {s.project?.authority
+                  ? 'Coordinator and worker'
+                  : s.deviceRole === 'admin'
+                    ? 'Admin'
+                    : s.deviceRole === 'runner'
+                      ? 'Runner'
+                      : 'Local companion'}
               </small>
             </div>
             <Badge tone={connected ? 'good' : 'quiet'}>{networkLabel}</Badge>
@@ -709,6 +838,14 @@ function Devices({ s, run }: Screen) {
                 <Badge tone={online ? 'good' : 'quiet'}>
                   {d.revoked ? 'Revoked' : online ? 'Online' : 'Offline'}
                 </Badge>
+                {d.role && s.project?.authority && (
+                  <DeviceRole
+                    key={s.project.id + d.id + d.role}
+                    device={d}
+                    project={s.project.name}
+                    run={run}
+                  />
+                )}
                 {!d.revoked && (
                   <Confirm
                     danger
@@ -1044,6 +1181,83 @@ function Snapshots({ s, run }: Screen) {
   );
 }
 
+function ProposalCard({ s, run, p }: Screen & { p: ViewState['proposals'][number] }) {
+  const [ready, setReady] = useState(false);
+  const project = s.project!;
+  const valid = p.comparisons.every((c) => c.matches);
+  const approve = () => run({ kind: 'approve', id: p.id, version: p.baseVersion });
+  return (
+    <section className="card form proposal">
+      <div className="heading">
+        <GitBranch />
+        Proposed revision {p.baseVersion + 1}
+        <small>{short(p.id)}</small>
+      </div>
+      <ScriptReview s={s} recipe={p.recipe} proposalId={p.id} onReady={setReady} />
+      <SourceAllowlist s={s} run={run} proposal={p} embedded />
+      <div className="comparison headings">
+        <b>Example</b>
+        <b>Current checks</b>
+        <b>Proposed checks</b>
+      </div>
+      {p.comparisons.map((c) => (
+        <div className="comparison" key={c.name}>
+          <span>{c.name}</span>
+          <span>
+            {c.before.length
+              ? c.before.map((id) => (
+                  <span className={c.after.includes(id) ? '' : 'bad'} key={id}>
+                    {c.after.includes(id) ? '' : '− '}
+                    {id}{' '}
+                  </span>
+                ))
+              : 'None'}
+          </span>
+          <span>
+            {c.after.length
+              ? c.after.map((id) => (
+                  <span className={c.before.includes(id) ? '' : 'good'} key={id}>
+                    {c.before.includes(id) ? '' : '+ '}
+                    {id}{' '}
+                  </span>
+                ))
+              : 'None'}
+            {!c.matches && <strong className="bad">Expected {c.expected.join(', ') || 'none'}</strong>}
+          </span>
+        </div>
+      ))}
+      <details>
+        <summary>Review recipe changes</summary>
+        <div className="columns">
+          <pre>{JSON.stringify(s.rules, null, 2)}</pre>
+          <pre>{JSON.stringify(p.recipe, null, 2)}</pre>
+        </div>
+      </details>
+      {project.authority ? (
+        <button disabled={!valid} onClick={approve}>
+          Approve revision
+        </button>
+      ) : (
+        <Confirm
+          label="Approve revision"
+          title={'Approve revision ' + (p.baseVersion + 1) + '?'}
+          accept="Approve and trust"
+          disabled={
+            !valid ||
+            !s.connected ||
+            s.deviceRole !== 'admin' ||
+            (!ready && p.recipe.suites.some((suite) => suite.script))
+          }
+          onConfirm={approve}
+        >
+          This approves the test rules for {project.name} and lets {hostName(s)} run project scripts and share
+          allowlisted files. You’ll still review trust on this device.
+        </Confirm>
+      )}
+    </section>
+  );
+}
+
 function Rules({ s, run }: Screen) {
   const [editVersion, setEditVersion] = useState<number>();
   const [access, setAccess] = useState(false);
@@ -1159,61 +1373,11 @@ function Rules({ s, run }: Screen) {
           </button>
         </section>
       )}
-      {s.project.trusted && s.shared && <SourceAllowlist s={s} run={run} />}
+      {s.project.trusted && s.shared && (s.project.authority || !s.proposals.length) && (
+        <SourceAllowlist s={s} run={run} />
+      )}
       {s.proposals.map((p) => (
-        <section key={p.id} className="card form">
-          <div className="heading">
-            <GitBranch />
-            Proposed revision {p.baseVersion + 1}
-            <small>{short(p.id)}</small>
-          </div>
-          <ScriptReview s={s} recipe={p.recipe} proposalId={p.id} />
-          <SourceAllowlist s={s} run={run} proposal={p} embedded />
-          <div className="comparison headings">
-            <b>Example</b>
-            <b>Current checks</b>
-            <b>Proposed checks</b>
-          </div>
-          {p.comparisons.map((c) => (
-            <div className="comparison" key={c.name}>
-              <span>{c.name}</span>
-              <span>
-                {c.before.length
-                  ? c.before.map((id) => (
-                      <span className={c.after.includes(id) ? '' : 'bad'} key={id}>
-                        {c.after.includes(id) ? '' : '− '}
-                        {id}{' '}
-                      </span>
-                    ))
-                  : 'None'}
-              </span>
-              <span>
-                {c.after.length
-                  ? c.after.map((id) => (
-                      <span className={c.before.includes(id) ? '' : 'good'} key={id}>
-                        {c.before.includes(id) ? '' : '+ '}
-                        {id}{' '}
-                      </span>
-                    ))
-                  : 'None'}
-                {!c.matches && <strong className="bad">Expected {c.expected.join(', ') || 'none'}</strong>}
-              </span>
-            </div>
-          ))}
-          <details>
-            <summary>Review recipe changes</summary>
-            <div className="columns">
-              <pre>{JSON.stringify(s.rules, null, 2)}</pre>
-              <pre>{JSON.stringify(p.recipe, null, 2)}</pre>
-            </div>
-          </details>
-          <button
-            disabled={!p.comparisons.every((c) => c.matches)}
-            onClick={() => run({ kind: 'approve', id: p.id })}
-          >
-            Approve revision
-          </button>
-        </section>
+        <ProposalCard key={p.id} p={p} s={s} run={run} />
       ))}
       {s.project.authority &&
         (!s.reviews.length ? (
@@ -1742,12 +1906,15 @@ function App() {
                 .map(([id, label, Icon]) => (
                   <button
                     key={id}
+                    aria-label={label}
                     aria-current={id === page ? 'page' : undefined}
                     onClick={() => setPage(id)}
                   >
                     <Icon />
                     {label}
-                    {id === 'rules' && s.reviews.length > 0 && <Badge tone="wait">{s.reviews.length}</Badge>}
+                    {id === 'rules' && s.reviews.length + s.proposals.length > 0 && (
+                      <Badge tone="wait">{s.reviews.length + s.proposals.length}</Badge>
+                    )}
                   </button>
                 ))}
             </nav>

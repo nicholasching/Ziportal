@@ -4,6 +4,8 @@ import { mkdirSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { defaultHome } from '../app/state.js';
 import { Controller } from './controller.js';
+import { trayText } from './device-queue.js';
+import { queueIcon } from './tray-icon.js';
 import { panelBounds } from './layout.js';
 import type { Action, Page } from './contract.js';
 
@@ -18,6 +20,7 @@ const icon = join(app.getAppPath(), 'assets', 'icon.png');
 type Surface = 'manager' | 'panel';
 const windows: Partial<Record<Surface, { window: BrowserWindow; loaded: Promise<void> }>> = {};
 let tray: Tray;
+let badgeTimer: ReturnType<typeof setInterval> | undefined;
 let controller: Controller;
 let starting: Promise<void>;
 let ready = false;
@@ -132,6 +135,43 @@ function manage(page: Page = 'overview') {
   });
 }
 
+/** The tray outlives both renderers. Read the live workers, even with every window hidden. */
+function trackQueue(normal: Electron.NativeImage) {
+  let lastTitle = '';
+  let lastTip = '';
+  let lastImage = '';
+  const refresh = () => {
+    if (closing || tray.isDestroyed()) return;
+    const queue = controller.deviceQueue;
+    const { title, tooltip } = trayText(queue);
+    if (darwin && lastTitle !== title) {
+      tray.setTitle(title, { fontType: 'monospacedDigit' });
+      lastTitle = title;
+    }
+    if (process.platform === 'win32') {
+      const key = queue.pending ? Math.min(100, queue.pending) + '/' + queue.blocked : '';
+      if (key !== lastImage) {
+        const size = 32;
+        tray.setImage(
+          queue.pending
+            ? nativeImage.createFromBitmap(queueIcon(queue.pending, queue.blocked, size), {
+                width: size,
+                height: size,
+              })
+            : normal,
+        );
+        lastImage = key;
+      }
+    }
+    if (lastTip !== tooltip) {
+      tray.setToolTip(tooltip);
+      lastTip = tooltip;
+    }
+  };
+  refresh();
+  badgeTimer = setInterval(refresh, 1000);
+}
+
 async function launch() {
   if (darwin) app.dock?.hide();
   controller = new Controller({ manage, closePanel, quit: () => setImmediate(() => app.quit()) }, hidden);
@@ -170,8 +210,9 @@ async function launch() {
     darwin ? join(app.getAppPath(), 'assets', 'trayTemplate.png') : icon,
   );
   if (darwin) image.setTemplateImage(true);
-  tray = new Tray(darwin ? image : image.resize({ width: 32, height: 32 }));
-  tray.setToolTip('Ziportal');
+  const normal = darwin ? image : image.resize({ width: 32, height: 32 });
+  tray = new Tray(normal);
+  trackQueue(normal);
   tray.on('click', quick);
   tray.on('right-click', () => {
     if (closing || tray.isDestroyed()) return;
@@ -207,6 +248,7 @@ function fail(error: unknown) {
 async function shutdown(code = 0) {
   if (closing) return;
   closing = true;
+  clearInterval(badgeTimer);
   try {
     // Don't race listener startup or let a second quit close the controller twice.
     await starting?.catch(() => {});

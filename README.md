@@ -2,7 +2,7 @@
 
 Ziportal queues development checks for your own machines, opens a live preview on a chosen desktop and keeps an optional source copy usable offline. A Mac or PC can coordinate work and run checks at the same time. The CLI, menu bar and system tray share the same local state.
 
-**Development preview · 0.1.13** · [What has been tested](docs/progress.md) · [Desktop builds](docs/packaging.md) · [Try the sample project](examples/README.md)
+**Development preview · 0.1.14** · [What has been tested](docs/progress.md) · [Desktop builds](docs/packaging.md) · [Try the sample project](examples/README.md)
 
 [Set up Codex on your devices](#set-up-codex) · [Copy the project setup prompt](#one-time-project-prompt) · [Maintain test coverage](#everyday-development)
 
@@ -19,6 +19,8 @@ npm start
 ```
 
 Closing the manager leaves Ziportal in the menu bar or notification area. Click its icon for quick controls, or right-click to open the manager or quit. Use `npm start -- --tray` to start with the manager hidden. Network sharing starts only after explicit setup.
+
+The [tray count](docs/queue.md#pending-checks-on-this-device) covers pending checks that match this device across all projects. Hover or open the tray to see what is holding up an idle worker, including the memory a check needs and how much Ziportal can use.
 
 **Try it without connecting another machine.** On first launch select **Create Atlas example**. Choose a parent folder outside your checkouts. Ziportal creates a new Atlas notebook project and leaves existing folders alone.
 
@@ -99,6 +101,21 @@ For a Mac and a Windows laptop, start with the [Windows installation and connect
 
 The desktop uses an outbound companion connection to an explicit loopback or tailnet address. Private HTTP requires the protected network. Never expose the listener to the public internet. See [connection and authorization](docs/queue.md#connection-and-authorization) for CLI setup and TLS options.
 
+### Device roles and remote approvals
+
+Every new pairing starts as a **Runner**. On the coordinator, select a project and open **Devices**. Next to a source-enabled companion, change **Runner** to **Admin** and confirm **Make Admin**. Grant this only to a device you trust to authorize code execution on the coordinator. Each project has its own roles. A device paired for built-in checks alone cannot become an Admin.
+
+| Permission on the selected project | Runner | Admin |
+| --- | --- | --- |
+| Run checks allowed by the pairing and local trust | Yes | Yes |
+| Inspect and approve proposed revisions | No | Yes |
+| Trust that revision on the coordinator by approving remotely | No | Yes |
+| Change another device’s role or grant trust on another companion | No | No |
+
+To work with a headless coordinator, leave its Ziportal listener running. On an Admin companion, open **Test rules**, compare the proposal, commands and file fingerprints, then choose **Approve revision → Approve and trust**. This activates the revision and trusts it on the coordinator in one transaction. Choose **Trust revision** on the companion after reviewing its local access. Other companions keep their own trust decisions.
+
+To withdraw this permission, change **Admin** back to **Runner** on the coordinator. Existing approvals stay in place. See [device roles and the CLI](docs/policy.md#device-roles) for details.
+
 ## Set up Codex
 
 Install the [Ziportal skill](integrations/codex/ziportal/SKILL.md) **once per Codex user on each development machine**. Configure the tests **once per project on its coordinator**. A machine that only runs assigned jobs needs the desktop and the [worker toolchain](docs/runner.md), with no Codex setup.
@@ -111,7 +128,7 @@ Install the [Ziportal skill](integrations/codex/ziportal/SKILL.md) **once per Co
    ```
 
 3. **Check discovery.** Review the exact startup command under **Codex Settings → Hooks** and approve it if expected. Omit `--hook` during installation to use the skill alone. In a fresh Codex session in the **project checkout**, confirm that `$ziportal` is available and `ziportal project current` identifies the right project. The coordinator reports `authority: true`. A linked companion reports `false`.
-4. **Prepare and review the tests.** Give the prompt below to the coordinator's project agent. Review its proposal in **Test rules**, including the actual scripts, paths, examples and platforms. Choose **Approve revision** only when satisfied. Use **Trust revision** separately on the coordinator and each executing device. On the companion, use **Devices → Refresh projects** if the revision is missing.
+4. **Prepare and review the tests.** Give the prompt below to the coordinator's project agent. Review its proposal in **Test rules**, including the actual scripts, paths, examples and platforms. Choose **Approve revision** only when satisfied. For approval on the coordinator, use **Trust revision** separately on each executing device. [Remote approval by an Admin](#device-roles-and-remote-approvals) includes coordinator trust. On the companion, use **Devices → Refresh projects** if the revision is missing.
 5. **Verify a real check.** Tell the agent when trust is complete. Confirm the dispatched plan ran a project suite on each intended platform and the [gate verified its snapshot](docs/codex.md#verify-a-checkpoint). A passing `fixture.pass` proves queue delivery only.
 
 Already installed? Review the changes, then run `node scripts/install-codex.mjs --update-skill` on each development machine. This backs up and updates only the installed instructions. See [updates, discovery and troubleshooting](docs/codex.md#update-an-existing-skill) for existing sessions.

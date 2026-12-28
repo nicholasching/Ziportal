@@ -1,4 +1,5 @@
 import type { DeviceStatus, Workspace } from '../app/device-status.js';
+import type { DeviceQueue } from './device-queue.js';
 import type { Project, Proposal, Recipe, Review } from '../policy/index.js';
 import type {
   Attempt,
@@ -58,7 +59,9 @@ export type Action =
   | { kind: 'publish'; name: string; planId?: string }
   | { kind: 'check'; full?: boolean }
   | { kind: 'trace'; ids: string[] }
-  | { kind: 'revoke' | 'approve' | 'result' | 'retire' | 'confirm' | 'remove-session'; id: string }
+  | { kind: 'revoke' | 'result' | 'retire' | 'confirm' | 'remove-session'; id: string }
+  | { kind: 'approve'; id: string; version: number }
+  | { kind: 'device-role'; id: string; role: 'runner' | 'admin' }
   | { kind: 'propose'; recipe: Recipe; version: number }
   | { kind: 'starter'; script: string; smoke: boolean }
   | { kind: 'check-view'; view: CheckView }
@@ -98,6 +101,7 @@ export interface ViewState {
   previewStatus?: { id: string; action: 'open' | 'stop'; status: string };
   active: Array<{ sessionId: string; profile: PreviewProfile }>;
   runningHere: number;
+  deviceQueue: DeviceQueue;
   settings: WorkerSettings;
   checkView: CheckView;
   power: Power;
@@ -106,10 +110,11 @@ export interface ViewState {
   jobs: DisplayJob[];
   store?: StoreStatus;
   publication?: Publication;
-  devices: WorkerInfo[];
+  devices: Array<WorkerInfo & { role?: 'admin' | 'runner'; sourceAccess?: boolean }>;
   rules?: Recipe;
   reviews: Review[];
   proposals: Proposal[];
+  deviceRole?: 'admin' | 'runner';
   error?: string;
   allowRemote: boolean;
   connected: boolean;

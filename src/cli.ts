@@ -29,7 +29,7 @@ import {
 
 const program = new Command()
   .name('ziportal')
-  .version('0.1.13')
+  .version('0.1.14')
   .description('Coordinate local and paired devices, trusted checks, previews and offline snapshots.')
   .option('-p, --project <id-or-name>', 'enrolled project, inferred from the current checkout')
   .option('--home <path>', 'private application data directory')
@@ -264,8 +264,20 @@ rules.command('check').action(() => {
 rules
   .command('propose <recipe-json>')
   .action((file) => print(portal.policy.propose(current().id, JSON.parse(readFileSync(file, 'utf8')))));
-rules.command('proposals').action(() => print(portal.policy.proposals(current().id)));
-rules.command('approve <proposal>').action((id) => print(portal.policy.approve(current().id, id)));
+rules.command('proposals').action(async () => {
+  const p = current();
+  if (p.authority) return print(portal.policy.proposals(p.id));
+  await portal.bridge.refresh(p.id);
+  if (!portal.bridge.remoteApprovals(p.id)) throw new Error('Admin access is required on this project.');
+  print(portal.bridge.remoteProposals(p.id));
+});
+rules.command('approve <proposal>').action(async (id) => {
+  const p = current();
+  if (p.authority) return print(portal.policy.approve(p.id, id));
+  await portal.bridge.refresh(p.id);
+  await portal.bridge.approveRemote(p.id, id, p.version);
+  print(portal.project(p.id));
+});
 rules.command('retire <review>').action((id) => print(portal.policy.retire(current().id, id)));
 
 program
@@ -368,11 +380,42 @@ program
     portal.disconnect();
     print({ disconnected: !!previous, workerId: previous });
   });
-program.command('devices').action(async () => print(await liveWorkers(portal, current().id)));
+program.command('devices').action(async () => {
+  const p = current();
+  const devices = await liveWorkers(portal, p.id);
+  print(
+    devices.map((device) =>
+      p.authority && device.invitationId && !device.revoked
+        ? { ...device, role: portal.bridge.remoteApprovals(p.id, device.id) ? 'admin' : 'runner' }
+        : device,
+    ),
+  );
+});
+program
+  .command('device-role [device]')
+  .description('Show the role for this project or assign it from the coordinator')
+  .addOption(
+    new Option('--set <role>', 'Admin approvals trust the revision on this coordinator').choices([
+      'admin',
+      'runner',
+    ]),
+  )
+  .action(async (id, options) => {
+    const p = current();
+    if (!p.authority) {
+      if (id || options.set) throw new Error('Assign device roles on the coordinator.');
+      await portal.bridge.refresh(p.id);
+    } else {
+      if (!id || !portal.queue.workers(p.id).some((w) => w.id === id && w.invitationId && !w.revoked))
+        throw new Error('Choose a paired device ID.');
+      if (options.set) portal.bridge.setRemoteApprovals(p.id, id, options.set === 'admin');
+    }
+    print({ role: portal.bridge.remoteApprovals(p.id, id) ? 'admin' : 'runner' });
+  });
 program.command('revoke <device>').action((id) => {
   if (!portal.queue.workers(current().id).some((w) => w.id === id && w.invitationId))
     throw new Error('Select a paired device.');
-  portal.queue.revoke(id);
+  portal.revokeDevice(id);
   print({ revoked: id });
 });
 program

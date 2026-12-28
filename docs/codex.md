@@ -50,6 +50,8 @@ ziportal rules inventory
 - **Linked companion** (`authority: false`). Compare local changes against the imported recipe. Inventory reflects this machine's scripts. Describe any needed repair and example paths for the coordinator. Get the changes into the coordinator checkout through the project's normal Git workflow before testing them there. A paired job runs the coordinator's snapshot in scratch space. Linking a local clone does not send its working changes.
 - **No matching checkout**. Check `ziportal project list`, the account, `ZIPORTAL_HOME` and the working directory. Use **Add project** on the coordinator. On a source-enabled companion, use **Snapshots → Link checkout** on the existing Git clone. Keep [managed copies](storage.md#compare-checkouts-and-snapshots) separate. A companion can run assignments without linking any clone. Changing a scripted project's checkout requires another trust review.
 
+A project owner may review and approve an existing proposal on a [linked Admin device](policy.md#device-roles). Remote approval trusts that revision on the coordinator. The companion still requires local trust. This role does not change where the agent prepares proposals or dispatches plans.
+
 If a project is missing on a paired device, try **Devices → Refresh projects**. Refresh only imports projects in the grant. To change the grant, create a new invitation with **Include other projects** for every additional project that should remain accessible. The same source permission applies to all selected projects. Wait for active work to finish before disconnecting and pairing again. Disconnect clears local trust for that pairing. Revoke an obsolete grant on the coordinator.
 
 ## Everyday development

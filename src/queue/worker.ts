@@ -131,9 +131,11 @@ export class Worker {
         power,
         unavailable,
         ...this.#budget.advertise(budget, now),
-        trusted: unavailable ? [] : this.#trusted(),
+        // Paused desktops still need the same eligibility filter for their queue indicator.
+        trusted: unavailable && !opts.onWaiting ? [] : this.#trusted(),
       },
       this.#client.projectIds,
+      opts.onWaiting,
     );
     opts.onConnected?.();
     return task ? { task: assignment(task), sentAt: now, generation } : null;

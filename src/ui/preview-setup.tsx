@@ -65,6 +65,7 @@ export function PreviewHeading({
   const [incoming, setIncoming] = useState(false);
   const [restricted, setRestricted] = useState(false);
   const [live, setLive] = useState(false);
+  const [persistent, setPersistent] = useState(false);
   const [untracked, setUntracked] = useState(false);
   const [profilePath, setProfile] = useState<string>();
   const [confirmed, confirmProfile] = useState(false);
@@ -93,6 +94,7 @@ export function PreviewHeading({
     setSandboxOnly(!setup.incoming || !!setup.sandboxOnly);
     setRestricted(!!setup.restricted);
     setLive(!!setup.liveOnly || !!setup.live);
+    setPersistent(setup.active === 'web' || setup.persistent);
     setUntracked(!!setup.includeUntracked);
     setProfile(setup.profilePath);
     confirmProfile(false);
@@ -116,6 +118,7 @@ export function PreviewHeading({
     review?.sessionId !== setup?.sessionId ||
     (choice !== 'web' &&
       (review?.native.fingerprint !== setup?.native.fingerprint ||
+        review?.native.scope !== setup?.native.scope ||
         review?.restricted !== setup?.restricted ||
         review?.isolationAvailable !== setup?.isolationAvailable));
   const needConfirmation = choice !== 'web' && !!profilePath && !confirmed;
@@ -176,6 +179,7 @@ export function PreviewHeading({
                 adapter: choice,
                 session: review.sessionId,
                 fingerprint: review.native.fingerprint,
+                trustScope: persistent ? review.native.scope : undefined,
                 incoming,
                 live,
                 restricted,
@@ -213,11 +217,27 @@ export function PreviewHeading({
                     {review.native.configFile && <small>{review.native.configFile}</small>}
                     <small>{review.native.checkout}</small>
                   </div>
-                  <p>
-                    Default runs with your account’s file and network access.
-                    {!review.isolationAvailable &&
-                      ' Sandbox uses disposable data but gives native code the same access.'}
-                  </p>
+                  <div>
+                    <label className="choice">
+                      <input
+                        type="checkbox"
+                        checked={persistent}
+                        onChange={(e) => {
+                          setPersistent(e.target.checked);
+                          confirmProfile(false);
+                        }}
+                      />
+                      Trust future launch changes
+                    </label>
+                    <small>
+                      {persistent
+                        ? 'This checkout can run updated code, dependencies and build settings without another review.'
+                        : 'Review changes to launch files and dependencies before previewing again.'}
+                      {review.isolationAvailable
+                        ? ' Default uses your account’s file and network access.'
+                        : ' Both profiles use your account’s file and network access. Sandbox uses disposable data.'}
+                    </small>
+                  </div>
                   {review.isolationAvailable ? (
                     <div className="inset launch-files">
                       <label className="choice">

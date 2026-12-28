@@ -50,7 +50,15 @@ Click outside **Preview setup** or choose **Cancel** to discard changes. While a
 
 For a native start, Ziportal waits for the app to show a loaded window on a display. Electron Vite also has to load the expected renderer. An invisible background page by itself cannot complete startup. If the request times out, check that the app calls `show()` after creating a hidden window and that its saved position is on a connected display. A running preview can still be minimized or covered later.
 
-Approval belongs to this device, local checkout path and session. Ziportal fingerprints launch metadata including the package manifest, lockfiles, configuration and the main file for plain Electron. Review the setup again when those inputs change. Other local edits can change the code that runs under an existing approval. Close the preview before changing its setup.
+### Persistent preview trust
+
+**Trust future launch changes** is selected for a new native setup. Leave it selected only if you trust future code, plugins and dependencies. After you save, changes to the package manifest, lockfiles, build configuration and entry point can run without another review. Default may use existing app data. The option grants no additional source, remote control or test permissions.
+
+After upgrading an existing setup, stop its preview and open **This device → Manage** on each device. Check **Trust future launch changes** and save to opt in. If you use an existing profile, review the data warning. Clear the checkbox and save to pin the current launch files again. Changes during review require reopening setup before saving. Other source edits can run under either mode.
+
+Approval belongs to the project, this device, source session, pairing, physical checkout and adapter. A replacement checkout or existing profile directory needs a new review, even at the same path. To withdraw native approval, choose **Web → Use web viewer**. Withdrawing project trust or disconnecting a companion clears its local grant.
+
+Check `persistent`, `ready`, `problem` and `requiresReview` in `ziportal preview-check`. Missing or unsupported tools can still block startup. Repair them and recheck. An approved checkout with compatible tools can resume without a new prompt.
 
 With local Electron Vite, renderer edits can hot-reload on that device. Stop and start the preview after changing main or preload code. For plain Electron, check that the existing entry file reflects the latest build before relaunching.
 
@@ -70,7 +78,7 @@ The coordinator shares the **whole eligible source tree**, including uncommitted
 
 Each device creates a private temporary copy and links it to its own installed `node_modules` using a junction on Windows. Updates change the temporary copies and leave the companion's checkout and offline snapshot alone. The coordinator runs the project's Vite renderer behind an authenticated gateway. The companion uses a separate local credential for the renderer and builds main and preload locally. Ziportal skips automatic installs and npm build scripts.
 
-Renderer changes use Vite hot updates or a page reload. **Save work before editing other files.** Changes outside the renderer can rebuild and restart the native app, discarding unsaved state. A launch metadata change stops live preview. Align the package, configuration and lockfiles, review any changed approvals and reopen the preview. To return to the companion's checkout, close the preview and clear **Run live source from the coordinator** there. Clear **Share live source with paired devices** separately on the coordinator to stop sharing.
+Renderer changes use Vite hot updates or a page reload. **Save work before editing other files.** Changes outside the renderer can rebuild and restart the native app, discarding unsaved state. An npm script edit can restart the native app while persistent trust keeps the link authorized. A change to dependencies, entry points, lockfiles or Electron Vite configuration can stop streaming. Align both checkouts and their installed dependencies, then restart. A persistent approval survives compatible launch changes. A pinned approval needs review on each changed device. To return to the companion's checkout, close the preview and clear **Run live source from the coordinator** there. Clear **Share live source with paired devices** separately on the coordinator to stop sharing.
 
 The **Live source** badge shows the first eight characters of the applied source snapshot while a live preview is running. This identifies the mirrored files, including eligible local edits. The Git commit alone cannot identify these changes. A brief transfer interruption is retried. If the connection or authorization is lost, the preview stops. Check device status, resolve any changes and start it again.
 
@@ -178,7 +186,7 @@ npm install --prefix "$deps" --ignore-scripts --no-audit --no-fund electron-vite
 ZIPORTAL_TEST_VITE_DIR="$deps" npm run test:preview
 ```
 
-The paired fixture checks the initial renderer, in-place hot update, preload restart, unchanged destination files, grant revocation and profile cleanup. On a supporting Mac, set ZIPORTAL_TEST_STRICT_HOST=1 too to run the shared Vite server with OS restrictions. Remove the temporary dependency directory after the test. Run `npm run test:desktop` for the CLI suggestion, desktop approval, sandbox launch and renewed review after the launch configuration changes.
+The paired fixture checks the initial renderer, in-place hot update, preload restart, unchanged destination files, grant revocation and profile cleanup. On a supporting Mac, set ZIPORTAL_TEST_STRICT_HOST=1 too to run the shared Vite server with OS restrictions. Remove the temporary dependency directory after the test. Run `npm run test:desktop` for the CLI suggestion, desktop approval, sandbox launch, persistence through an entry edit and renewed review after opting out.
 
 ## Changing a checkout
 

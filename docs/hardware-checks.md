@@ -65,7 +65,7 @@ Use a disposable project and synthetic data on a private connection. Never selec
 1. Start with matching launch metadata and platform-native dependencies. Give the companion a different tracked renderer value. Follow [Share live source](preview-host.md#share-live-source). Confirm which file exclusions and network restrictions apply.
 2. Enable Sandbox-only remote control and start Sandbox from the coordinator. Check that a visible app window appears on the companion and shows the coordinator’s renderer value. Verify the native bridge works. Leave background helper windows hidden. Verify the source revision on both devices.
 3. Change a tracked renderer module that accepts hot updates. Confirm the edit appears without losing state. Change preload next. Check that the restarted window appears and verify the companion checkout still has its original value.
-4. Withdraw access. Check that the preview closes and removes disposable state. Retry with changed launch metadata and confirm that a new approval is needed.
+4. With **Trust future launch changes** enabled on both ends, edit only a package script. Confirm the preview retains its disposable profile and neither device needs approval. Change a lockfile on one side and verify incompatible launch inputs block streaming. Align both sides and restart. With the option off, changing a launch file must require approval. Withdraw access and check for shutdown and cleanup.
 5. Compare each worker’s advertised isolation with its actual permissions through synthetic fixtures. Require isolation on an unsupported worker and check for a blocked launch or a pending check without an attempt.
 
 ## Extended hardware checklist

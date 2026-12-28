@@ -2,7 +2,7 @@
 
 Ziportal queues development checks for your own machines, opens a live preview on a chosen desktop and keeps an optional source copy usable offline. A Mac or PC can coordinate work and run checks at the same time. The CLI, menu bar and system tray share the same local state.
 
-**Development preview · 0.1.20** · [What has been tested](docs/progress.md) · [Desktop builds](docs/packaging.md) · [Try the sample project](examples/README.md)
+**Development preview · 0.1.21** · [What has been tested](docs/progress.md) · [Desktop builds](docs/packaging.md) · [Try the sample project](examples/README.md)
 
 [Set up Codex](#set-up-codex) · [Copy the project prompt](#one-time-project-prompt) · [Choose a verification level](#choose-a-verification-level) · [Set up live preview](#set-up-live-preview) · [Maintain tests and previews](#everyday-development)
 
@@ -71,6 +71,12 @@ For a self-contained web renderer, the coordinator serves the selected source to
 1. On the device that will run the app, select **Overview → Live preview → This device**. Choose the source session and open **Set up**, **Manage** or **Review setup**. You can also ask [Codex to prepare a recommendation](docs/preview-host.md#prepare-a-preview-with-codex).
 2. Review the checkout, adapter and prerequisites. Electron needs an existing main entry. Electron Vite supports the standard Electron Vite 4 and Vite 7 layout. Both use the project's installed Electron and dependencies. Enable native execution here only after reviewing the local code. Test trust is separate.
 3. Choose **Sandbox** and **Start preview**. Ziportal waits for a visible app window on the destination before confirming a native launch. Native previews normally run the destination's checkout. **Default** keeps separate preview data unless you [choose an existing Electron profile](docs/preview-host.md#choose-a-profile) on that device.
+
+### Keep a preview trusted during development
+
+**Trust future launch changes** is selected when you first enable a native preview. Approve once on each device. Future edits to `package.json`, dependencies, lockfiles, entry points and build configuration can run under that approval, including with an existing Default profile. Use this only for a checkout and source you trust.
+
+For an existing setup, stop its preview, select **This device → Manage**, turn on **Trust future launch changes** and save on each participating device. Earlier approvals keep their original limits until you opt in. Clear the box and save to resume file-by-file launch checks, or save **Web** to withdraw native access. Test rules and remote start permissions stay separate. [Read about compatibility and revocation](docs/preview-host.md#persistent-preview-trust).
 
 ### Edit on a Mac and preview on Windows
 

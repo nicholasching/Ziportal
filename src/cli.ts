@@ -32,7 +32,7 @@ import {
 
 const program = new Command()
   .name('ziportal')
-  .version('0.1.20')
+  .version('0.1.21')
   .description('Coordinate local and paired devices, trusted checks, previews and offline snapshots.')
   .option('-p, --project <id-or-name>', 'enrolled project, inferred from the current checkout')
   .option('--home <path>', 'private application data directory')
@@ -581,7 +581,10 @@ for (const propose of [false, true]) {
         ...info,
         candidate,
         issueForCandidate,
-        requiresReview: candidate !== 'web' && (info.active !== candidate || !info.ready),
+        // Repair missing dependencies before deciding whether approval is stale.
+        requiresReview:
+          candidate !== 'web' &&
+          (info.active !== candidate || (!info.ready && !(info.persistent && info.native.issue))),
       });
     });
 }

@@ -1,6 +1,11 @@
 # Development status
 
-Ziportal 0.1.20 is a local development build. The generic application, CLI and sample project work together. Packaging and hardware validation are separate. [The setup guide](../README.md) starts with a disposable project.
+Ziportal 0.1.21 is a local development build. The generic application, CLI and sample project work together. Packaging and hardware validation are separate. [The setup guide](../README.md) starts with a disposable project.
+
+## Changes in 0.1.21
+
+- [Persistent preview trust](preview-host.md#persistent-preview-trust) lets each device remember an approved native checkout across launch file edits. Existing approvals stay pinned until the owner opts in.
+- Paired previews still check launch compatibility, profile identity, tool versions, project trust and remote permissions.
 
 ## Changes in 0.1.20
 

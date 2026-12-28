@@ -11,6 +11,7 @@ import { assertExternalProfile } from '../storage/roots.js';
 import { adapters, type Adapter, type PreviewSetup } from './options.js';
 
 interface Access {
+  trustScope?: string;
   sandboxOnly?: boolean;
   restricted?: boolean;
   live?: boolean;
@@ -52,12 +53,14 @@ const configs = ['ts', 'js', 'mts', 'mjs', 'cts', 'cjs'].map((ext) => 'electron.
 const chooseSource = 'Select a current preview source first.';
 const missingWeb = 'Web preview needs renderer/index.html or index.html in the source checkout.';
 
-function nativeCheck(checkout: string | undefined, identity: string, runtimeIssue?: string) {
+function nativeCheck(checkout: string | undefined, identity: string, device: string, runtimeIssue?: string) {
   const result: PreviewSetup['native'] = { checkout, adapter: 'electron' };
   if (!checkout)
     return { ...result, issue: 'Link this device’s checkout under Snapshots and select the main source.' };
   try {
     if (canonicalDir(checkout) !== checkout) throw new Error();
+    const directory = lstatSync(checkout, { bigint: true });
+    if (!directory.isDirectory()) throw new Error();
     const exists = (name: string) => !!lstatSync(join(checkout, name), { throwIfNoEntry: false });
     const files = new Map<string, string>();
     const read = (name: string) => {
@@ -118,6 +121,20 @@ function nativeCheck(checkout: string | undefined, identity: string, runtimeIssu
       !lstatSync(join(checkout, electron + 'dist/' + binary), { throwIfNoEntry: false })?.isFile()
     )
       return { ...result, issue: 'Install the Electron binary for this device in the checkout.' };
+    // A review always pins the exact files displayed. Only an explicit persistent
+    // grant may survive later edits, and only in this same physical directory.
+    result.scope = sha256(
+      JSON.stringify([
+        'preview-scope-v1',
+        device,
+        identity,
+        checkout,
+        result.adapter,
+        String(directory.dev),
+        String(directory.ino),
+        String(directory.birthtimeNs),
+      ]),
+    );
     result.fingerprint = sha256(JSON.stringify([identity, checkout, result.adapter, [...files]]));
     return result;
   } catch {
@@ -163,6 +180,7 @@ export function previewSetup(
   const native = nativeCheck(
     checkout,
     JSON.stringify([p.id, session.id, session.hostId, p.authority ? null : portal.credentials()?.workerId]),
+    portal.state.hostId,
     runtimeIssue,
   );
   const suggested = web ? 'web' : native.adapter;
@@ -175,6 +193,14 @@ export function previewSetup(
       profileIssue = true;
     }
   }
+  const persistent = approval?.trustScope !== undefined;
+  const launchIssue = persistent
+    ? approval.trustScope !== native.scope || active !== native.adapter
+      ? 'Preview device, source, checkout or adapter changed. Review native preview again.'
+      : undefined
+    : approval && (approval.fingerprint !== native.fingerprint || active !== native.adapter)
+      ? 'Launch configuration changed. Review native preview again.'
+      : undefined;
   const problem = profileIssue
     ? 'The selected application profile changed. Review preview setup.'
     : !shared
@@ -189,13 +215,11 @@ export function previewSetup(
                 (native.adapter === 'electron-vite' ? 'Electron Vite' : 'Electron') +
                 ' to launch the local checkout.'
               : missingWeb
-          : (native.issue ??
-            (approval?.fingerprint !== native.fingerprint || active !== native.adapter
-              ? 'Launch configuration changed. Review native preview again.'
-              : undefined));
+          : (native.issue ?? launchIssue);
   return {
     sessionId: session.id,
     active,
+    persistent,
     suggested,
     proposed: setting?.proposed,
     incoming: approval?.incoming === true,
@@ -245,6 +269,8 @@ export function configurePreview(
           throw new Error('Review local project access first.');
         if (!current.native.fingerprint || current.native.fingerprint !== decision.fingerprint)
           throw new Error(current.native.issue ?? 'Launch configuration changed. Review it again.');
+        if (decision.trustScope !== undefined && decision.trustScope !== current.native.scope)
+          throw new Error('Preview checkout changed. Review it again.');
         if (current.liveOnly && !decision.live) throw new Error('An alternate source requires live sharing.');
         if (decision.live && adapter !== 'electron-vite')
           throw new Error('Live sharing requires Electron Vite.');
@@ -256,6 +282,7 @@ export function configurePreview(
         const profilePath = decision.profilePath;
         const profileIdentity = profilePath ? existingProfile(portal, profilePath) : undefined;
         setting.approval = {
+          trustScope: decision.trustScope,
           sandboxOnly: !!profilePath || decision.sandboxOnly === true,
           profilePath,
           profileIdentity,

@@ -7,6 +7,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -138,6 +139,7 @@ try {
   await modal.waitFor({ state: 'hidden' });
   const enabled = cli('preview-check');
   assert.equal(enabled.active, 'electron');
+  assert.equal(enabled.persistent, true);
   assert.equal(enabled.profilePath, profile);
   assert.equal(enabled.sandboxOnly, true);
   assert.equal(enabled.restricted, false);
@@ -170,14 +172,31 @@ try {
   await button('Start preview').waitFor();
   assert.equal(existsSync(window.profilePath), false);
   writeFileSync(join(source, 'app.cjs'), script + '\n// Changed entry');
+  const updated = cli('preview-check');
+  assert.ok(updated.ready && updated.persistent && !updated.requiresReview);
+  assert.notEqual(updated.native.fingerprint, enabled.native.fingerprint);
+  const entry = join(source, 'node_modules/electron/path.txt');
+  const binary = readFileSync(entry);
+  writeFileSync(entry, 'missing');
+  const unavailable = cli('preview-check');
+  assert.ok(!unavailable.ready && unavailable.persistent && !unavailable.requiresReview);
+  writeFileSync(entry, binary);
+  assert.ok(cli('preview-check').ready);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await button('Manage').click();
+  const persistent = modal.getByLabel('Trust future launch changes');
+  assert.ok(await persistent.isChecked());
+  await persistent.uncheck();
+  await save.click();
+  await modal.waitFor({ state: 'hidden' });
+  assert.equal(cli('preview-check').persistent, false);
+  writeFileSync(join(source, 'app.cjs'), script + '\n// Pinned entry changed');
   await button('Set up').waitFor();
   assert.match(await button('Start preview').getAttribute('title'), /Launch configuration changed/);
   assert.equal(await page.getByText(/Launch configuration changed/).isVisible(), false);
   assert.equal(await button('Start preview').isDisabled(), true);
   assert.equal(cli('preview-check').ready, false);
-  console.log(
-    'Native review, CLI suggestion, actual desktop launch, sandbox cleanup and review after drift passed.',
-  );
+  console.log('Native review, desktop launch, sandbox cleanup, persistent trust and opt-out passed.');
 } finally {
   await app?.close();
   portal.close();

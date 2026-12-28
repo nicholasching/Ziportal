@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { test, type TestContext } from 'node:test';
@@ -139,8 +139,110 @@ test('native launch grants stay local and scoped to the primary session, pairing
   assert.deepEqual(info?.native, { sessionId: key, adapter: 'electron-vite', incoming: true, ready: true });
   put('electron.vite.config.ts', 'changed');
   assert.equal(report().native?.ready, false);
+  // A saved local decision is scoped to this pairing. No approval token goes on the wire.
+  const reviewed = setup().native;
+  configurePreview(peer, id, key, 'electron-vite', {
+    fingerprint: reviewed.fingerprint,
+    trustScope: reviewed.scope,
+    incoming: true,
+    live: true,
+    sandboxOnly: true,
+  });
+  put('electron.vite.config.ts', 'changed again');
+  assert.equal(report().native?.ready, true);
+  assert.equal(report().native?.localDefault, true);
+  assert.equal(JSON.stringify(report()).includes(reviewed.scope!), false);
+  peer.allowPreviewRequests(id, false);
+  assert.equal(report().accepts, false);
   peer.disconnect();
   assert.equal(peer.state.get('preview-setup.' + id), undefined);
+});
+
+test('persistent preview remembers the checkout across edits, rechecks prerequisites and can be withdrawn', (t) => {
+  const { host, local, put, module } = fixture(t);
+  const { id, version } = host.add(local, 'project');
+  const setup = () => previewSetup(host, id);
+  const initial = setup();
+  const key = initial.sessionId;
+  assert.ok(initial.native.scope);
+  const decision = {
+    incoming: false,
+    live: true,
+    fingerprint: initial.native.fingerprint,
+    trustScope: initial.native.scope,
+  };
+  assert.equal(configurePreview(host, id, key, 'electron-vite').persistent, false);
+  configurePreview(host, id, key, 'electron-vite', decision);
+  put(
+    'package.json',
+    JSON.stringify({
+      main: 'out/main/changed.js',
+      scripts: { test: 'node test' },
+      dependencies: { example: '1' },
+    }),
+  );
+  put('package-lock.json', '{}');
+  put('electron.vite.config.ts', 'export default {}');
+  module('vite', '7.1.0');
+  assert.notEqual(setup().native.fingerprint, initial.native.fingerprint);
+  assert.equal(setup().ready, true);
+  assert.equal(setup().persistent, true);
+  assert.equal(setup().native.main, 'out/main/changed.js');
+  assert.throws(() => configurePreview(host, id, key, 'electron-vite', decision), /changed/);
+  module('vite', '5.0.0');
+  assert.equal(setup().ready, false);
+  assert.match(setup().problem!, /Vite 7/);
+  module('vite', '7.1.0');
+  assert.equal(setup().ready, true);
+  configurePreview(host, id, key, 'electron-vite', {
+    fingerprint: setup().native.fingerprint,
+    incoming: false,
+    live: true,
+  });
+  assert.equal(setup().persistent, false);
+  put('package-lock.json', '{"version":2}');
+  assert.equal(setup().ready, false);
+  configurePreview(host, id, key, 'electron-vite', { ...decision, fingerprint: setup().native.fingerprint });
+  host.removeTrust(id, version);
+  assert.equal(setup().persistent, false);
+  assert.equal(setup().active, 'web');
+});
+
+test('persistent trust rejects a replacement checkout, profile, device or session even for identical launch files', (t) => {
+  const { root, host, local } = fixture(t);
+  const { id } = host.add(local, 'project');
+  const initial = previewSetup(host, id);
+  const key = initial.sessionId;
+  const profilePath = join(root, 'existing');
+  mkdirSync(profilePath);
+  const decision = {
+    fingerprint: initial.native.fingerprint,
+    trustScope: initial.native.scope,
+    incoming: false,
+    profilePath,
+  };
+  const save = () => configurePreview(host, id, key, 'electron-vite', decision);
+  assert.equal(save().ready, true);
+  const alternate = host.addSession(id, local, 'Other', 'other');
+  assert.notEqual(previewSetup(host, id, alternate.id).native.scope, initial.native.scope);
+  assert.equal(previewSetup(host, id, alternate.id).persistent, false);
+  renameSync(profilePath, profilePath + '.old');
+  mkdirSync(profilePath);
+  assert.match(previewSetup(host, id, key).problem!, /profile changed/);
+  assert.equal(save().sandboxOnly, true);
+  const old = local + '.old';
+  renameSync(local, old);
+  cpSync(old, local, { recursive: true });
+  assert.equal(previewSetup(host, id, key).native.fingerprint, initial.native.fingerprint);
+  assert.match(previewSetup(host, id, key).problem!, /checkout or adapter changed/);
+  assert.throws(save, /checkout changed/);
+  rmSync(local, { recursive: true });
+  renameSync(old, local);
+  assert.equal(previewSetup(host, id, key).ready, true);
+  const settings = previewSettings(host, id);
+  settings[0].approval!.trustScope = 'other-device';
+  host.state.set('preview-setup.' + id, settings);
+  assert.equal(previewSetup(host, id, key).ready, false);
 });
 
 test('a live grant requires explicit review, local metadata pins and a separate existing profile', (t) => {

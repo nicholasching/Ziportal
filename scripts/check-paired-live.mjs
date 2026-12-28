@@ -100,6 +100,7 @@ const configure = (portal, id, key, live) => {
   assert.ok(setup.native.fingerprint, setup.native.issue);
   configurePreview(portal, id, key, 'electron-vite', {
     fingerprint: setup.native.fingerprint,
+    trustScope: setup.native.scope,
     live,
     incoming: true,
     sandboxOnly: true,
@@ -130,8 +131,13 @@ async function origin() {
     }
     if (req.body.step === 1) write(source, 'src/renderer/app.js', page('updated'));
     if (req.body.step === 2) write(source, 'src/preload/index.ts', preload('rebuilt'));
-    if (req.body.step === 3) routes.revoke(req.workerId);
-    if (req.body.step === 4) complete = true;
+    if (req.body.step === 3) {
+      const pkg = JSON.parse(read(join(source, 'package.json')));
+      write(source, 'package.json', JSON.stringify({ ...pkg, scripts: { test: 'node test.js' } }));
+      assert.ok(previewSetup(host, id, sessionId).ready);
+    }
+    if (req.body.step === 4) routes.revoke(req.workerId);
+    if (req.body.step === 5) complete = true;
     return true;
   };
   service = await host.serve({ host: address, allowTailnetHttp: !!address });
@@ -184,12 +190,17 @@ async function companion({ id, version, sessionId, url, code }) {
     assert.equal(read(join(dest, 'src/renderer/app.js')), page('destination'));
     console.log('Native restart preserved the destination checkout.');
     await step(3);
+    await wait(() => proof().split('shown').length === 4, 'live package edit without renewed approval');
+    assert.ok(previewSetup(peer, id, sessionId).ready);
+    assert.equal(JSON.parse(read(join(dest, 'package.json'))).scripts, undefined);
+    console.log('Package script edit retained both approvals and the live preview profile.');
+    await step(4);
     await wait(
       () => !peer.previews.active(id).length && !existsSync(profile),
       'revocation and sandbox cleanup',
     );
     console.log('Revocation stopped the preview and cleaned the sandbox.');
-    await step(4);
+    await step(5);
   } catch (e) {
     console.log('Preview states', observed, 'fixture events', profile ? proof().slice(-240) : 'none');
     throw e;

@@ -11,6 +11,7 @@ export interface PreviewSetup {
   active: Adapter;
   suggested: Adapter;
   proposed?: Adapter;
+  persistent: boolean;
   sandboxOnly?: boolean;
   restricted?: boolean;
   isolationAvailable?: boolean;
@@ -29,6 +30,7 @@ export interface PreviewSetup {
     main?: string;
     configFile?: string;
     fingerprint?: string;
+    scope?: string;
     issue?: string;
     adapter: Exclude<Adapter, 'web'>;
   };

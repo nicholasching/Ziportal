@@ -70,6 +70,7 @@ export type Action =
   | { kind: 'inspect-plan'; milestone: Milestone }
   | {
       kind: 'preview-configure';
+      trustScope?: string;
       session: string;
       adapter: Adapter;
       fingerprint?: string;

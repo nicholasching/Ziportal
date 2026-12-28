@@ -48,7 +48,8 @@ export class LiveHost {
       checkout: setup.native.checkout,
       configFile: setup.native.configFile,
       include: setup.includeUntracked,
-      fingerprint: setup.native.fingerprint,
+      // NativeMirror separately enforces matching launch inputs on each update.
+      fingerprint: setup.persistent ? setup.native.scope : setup.native.fingerprint,
     };
   }
   async open(project: string, id: string, worker: string, requireIsolation = false) {

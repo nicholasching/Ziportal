@@ -712,6 +712,7 @@ export class Controller {
           action.adapter,
           {
             fingerprint: action.fingerprint,
+            trustScope: action.trustScope,
             incoming: action.incoming,
             live: action.live,
             sandboxOnly: action.sandboxOnly,

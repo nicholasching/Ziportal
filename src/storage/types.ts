@@ -89,6 +89,9 @@ export interface PreviewSession {
   projectId: string;
   hostId: string;
   configuration: string;
+  /** Optional capabilities from a coordinator. No local bindings or commands. */
+  primary?: boolean;
+  web?: boolean;
   name: string;
   /** Present only on the source host. Strip with publicSession before transport. */
   checkout?: string;
@@ -108,11 +111,15 @@ export interface PreviewInstance {
 }
 
 export interface PreviewRequest extends PreviewInstance {
+  native?: boolean;
+  incoming?: boolean;
   expiresAt?: number;
   session: PreviewSession;
 }
 
 export interface PreviewOptions {
+  native?: boolean;
+  incoming?: boolean;
   defaultProfile?: string;
   /** Absolute expiry in epoch milliseconds, for remote launch requests. */
   expiresAt?: number;

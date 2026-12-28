@@ -42,6 +42,8 @@ export interface Submission {
 export type JobStatus = 'pending' | 'running' | 'passed' | 'failed' | 'exhausted';
 
 export interface Job extends Submission {
+  /** Display metadata derived from the coordinator plan, never from a submission. */
+  milestone?: import('../policy/types.js').Milestone;
   id: string;
   resources: Resources;
   status: JobStatus;

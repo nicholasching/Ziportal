@@ -74,6 +74,8 @@ function installRuntime(stage) {
 }
 
 function stageFiles(stage) {
+  for (const file of ['native-preview.cjs', 'native-shell.mjs'])
+    cpSync(join(root, 'scripts', file), join(stage, 'scripts', file));
   for (const file of exampleFiles) {
     const source = join(root, 'examples', 'atlas', file);
     if (!lstatSync(source).isFile()) throw new Error('Expected a regular example file.');
@@ -102,6 +104,8 @@ function verifyArchive({ appOutDir, packager }) {
   const entries = new Set(listPackage(archive).map((name) => name.replaceAll('\\', '/').replace(/^\//, '')));
   for (const file of [
     manifest.main,
+    'scripts/native-preview.cjs',
+    'scripts/native-shell.mjs',
     'dist/ui/index.html',
     'node_modules/vite/package.json',
     ...exampleFiles.map((f) => 'examples/atlas/' + f),

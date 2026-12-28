@@ -575,11 +575,17 @@ test('conditional catalog and latest 200 jobs keep idle responses small and rema
     // A caller omitting the optional condition still gets an unwrapped array or catalog.
     assert.deepEqual(await b.remote().request(p.id, 'jobs'), latest);
     assert.equal((await b.remote().request<{ shared: boolean }>(p.id, 'catalog')).shared, true);
+    const legacySize = sizes.catalog.at(-1);
+    assert.equal(restarted.bridge.sessions(p.id)[0].primary, true);
     legacy = true;
     await restarted.bridge.maintain();
     assert.equal(sizes.jobs.at(-1), full);
-    assert.equal(sizes.catalog.at(-1), sizes.catalog[0]);
-    assert.deepEqual(writes(), before);
+    assert.equal(sizes.catalog.at(-1), legacySize);
+    // A downgrade clears optional source capabilities once, then idle polling remains read-only.
+    assert.equal(restarted.bridge.sessions(p.id)[0].primary, undefined);
+    const downgraded = writes();
+    await restarted.bridge.maintain();
+    assert.deepEqual(writes(), downgraded);
   } finally {
     restarted.close();
   }

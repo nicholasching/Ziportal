@@ -3,7 +3,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { identifier } from '../queue/validation.js';
 import { sha256, validateManifest } from '../storage/manifest.js';
 import { decide, normalize, signature, visualSignature } from './planner.js';
-import { assert, targetKey } from './recipe.js';
+import { assert, automaticAt, targetKey } from './recipe.js';
 import { Registry } from './registry.js';
 import { Reviews } from './reviews.js';
 import { findings } from './rules.js';
@@ -71,6 +71,8 @@ export class Policy extends Registry {
         passed INTEGER NOT NULL, payload TEXT NOT NULL,
         PRIMARY KEY(project_id,execution), UNIQUE(project_id,job_id)
       );
+      CREATE INDEX IF NOT EXISTS policy_passing_plan
+        ON policy_evidence(project_id,json_extract(payload,'$.planId')) WHERE passed=1;
       CREATE TABLE IF NOT EXISTS policy_baselines (
         project_id TEXT NOT NULL, lineage TEXT NOT NULL, suite TEXT NOT NULL, signature TEXT NOT NULL,
         target TEXT NOT NULL, observed TEXT NOT NULL, snapshot TEXT NOT NULL,
@@ -148,7 +150,7 @@ export class Policy extends Registry {
       const targets = new Set(options.targets.map(targetKey));
       const signatures = new Map(
         recipe.suites
-          .filter((s) => !s.manualOnly || options.extra.includes(s.id))
+          .filter((s) => automaticAt(recipe, s, milestone) || options.extra.includes(s.id))
           .map((s) => [s.id, signature(recipe, s)]),
       );
       const active = new Map<string, string>();
@@ -177,7 +179,7 @@ export class Policy extends Registry {
         reserved && milestone === 'routine'
           ? sha256(JSON.stringify([p.id, p.version, p.trusted, manifest.id, options, [...active], manual]))
           : null;
-      const request = requestFor(visual);
+      let request = requestFor(visual);
       if (request) {
         const row = this.db.prepare('SELECT payload FROM policy_plans WHERE request=?').get(request);
         if (row) return JSON.parse(String(row.payload)) as Plan;
@@ -215,14 +217,11 @@ export class Policy extends Registry {
           .prepare('INSERT INTO policy_visual(project_id,lineage,snapshot,version) VALUES (?,?,?,?)')
           .run(...scope);
       }
+      if (plan.milestone !== 'routine') request = null;
+      else if (plan.manualReview !== visual) request = requestFor(plan.manualReview);
       this.db
         .prepare('INSERT INTO policy_plans(id,project_id,request,payload) VALUES (?,?,?,?)')
-        .run(
-          plan.id,
-          p.id,
-          plan.manualReview === visual ? request : requestFor(plan.manualReview),
-          JSON.stringify(plan),
-        );
+        .run(plan.id, p.id, request, JSON.stringify(plan));
       return plan;
     });
   }
@@ -275,32 +274,49 @@ export class Policy extends Registry {
       this.ledger.charge(check.reviewIds, evidence.durationMs ?? 0);
       if (!evidence.passed || p.version !== plan.version) return;
       const recipe = this.policy(p.id);
-      const suite = recipe.suites.find((s) => s.id === check.checkId)!;
+      let accepted = [evidence];
+      // Passing the trigger first must not make a still-failing minimum disappear on replan.
+      // These are fresh jobs, so only passes from this exact plan can satisfy the group.
+      if (
+        plan.milestone !== 'routine' &&
+        recipe.rules.some(
+          (rule) => rule.minimum && plan.checks.some((c) => c.baseline && c.ruleIds.includes(rule.id)),
+        )
+      ) {
+        if (plan.blocked.length) return;
+        const passes =
+          " FROM policy_evidence WHERE project_id=? AND json_extract(payload,'$.planId')=? AND passed=1";
+        const count = this.db.prepare('SELECT count(*) AS n' + passes).get(p.id, plan.id);
+        if (count?.n !== plan.checks.length) return;
+        const rows = this.db.prepare('SELECT payload' + passes).all(p.id, plan.id);
+        accepted = rows.map((item) => JSON.parse(String(item.payload)) as Evidence);
+      }
       const snapshot = this.manifest(p.id, plan.snapshotId);
-      const observed = evidence.environment ? targetKey(evidence.environment) : key;
       // A content-addressed snapshot retains its first capture time. A genuine revert
       // can therefore have an older timestamp than the edit it replaces.
-      this.db
-        .prepare(
-          `
+      const advance = this.db.prepare(
+        `
         INSERT INTO policy_baselines(project_id,lineage,suite,signature,target,observed,snapshot,captured_at,ordinal)
         VALUES (?,?,?,?,?,?,?,?,?)
         ON CONFLICT(project_id,lineage,suite,signature,target,observed) DO UPDATE SET
           snapshot=excluded.snapshot,captured_at=excluded.captured_at,ordinal=excluded.ordinal
         WHERE excluded.ordinal>policy_baselines.ordinal
       `,
-        )
-        .run(
+      );
+      for (const result of accepted) {
+        const suite = recipe.suites.find((s) => s.id === result.checkId)!;
+        advance.run(
           p.id,
           plan.lineage,
-          check.checkId,
+          result.checkId,
           signature(recipe, suite),
-          key,
-          observed,
+          targetKey(result.target),
+          targetKey(result.environment ?? result.target),
           snapshot.id,
           snapshot.createdAt,
           Number(row.ordinal),
         );
+      }
     });
   }
 

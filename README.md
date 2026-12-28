@@ -2,9 +2,9 @@
 
 Ziportal queues development checks for your own machines, opens a live preview on a chosen desktop and keeps an optional source copy usable offline. A Mac or PC can coordinate work and run checks at the same time. The CLI, menu bar and system tray share the same local state.
 
-**Development preview · 0.1.14** · [What has been tested](docs/progress.md) · [Desktop builds](docs/packaging.md) · [Try the sample project](examples/README.md)
+**Development preview · 0.1.15** · [What has been tested](docs/progress.md) · [Desktop builds](docs/packaging.md) · [Try the sample project](examples/README.md)
 
-[Set up Codex on your devices](#set-up-codex) · [Copy the project setup prompt](#one-time-project-prompt) · [Maintain test coverage](#everyday-development)
+[Set up Codex](#set-up-codex) · [Copy the project prompt](#one-time-project-prompt) · [Choose a verification level](#choose-a-verification-level) · [Set up live preview](#set-up-live-preview) · [Maintain tests and previews](#everyday-development)
 
 ![Ziportal in dark mode with synthetic waiting, failed, retried and passing checks](docs/images/manager-dark.png)
 
@@ -29,9 +29,38 @@ The [tray count](docs/queue.md#pending-checks-on-this-device) covers pending che
 3. Run checks again. Open **Activity** to inspect the snapshot, elapsed time, device and individual attempts. A check with no matching worker stays pending.
 4. After verification, open **Snapshots** to name and publish the checked snapshot. Link a new or empty **Local snapshot folder** outside any Git checkout, then **Sync verified**. Run `npm run dev` there without a coordinator. Atlas uses local browser storage, so use disposable notes.
 
-For your own project, use **Add project** and select the actual checkout. Review [what gets captured](docs/storage.md) and [what can execute](docs/runner.md) first. Generic live preview supports a self-contained web renderer. A native shell, existing personal profile or custom build pipeline requires a reviewed adapter.
+For your own project, use **Add project** and select the actual checkout. Review [what gets captured](docs/storage.md) and [what can execute](docs/runner.md) first.
+
+**Overview → Latest checks** puts running checks and recent changes first. Expanding a card holds its position while the queue moves. **Activity** keeps the submission order and graphs the selected plan across devices. Scroll within a long graph to see more checks. The history covers the latest 200 jobs.
 
 In **Settings → Latest checks**, choose **Status line** for four stages on every check, or **Hybrid** to include elapsed-time bars and retry branches. This choice applies to all projects on the current device. Hover over a symbol to see [what it means](docs/design-references.md#reading-the-cards).
+
+Open the menu bar or system tray pop-up to see whether [this device is running checks](docs/queue.md#pending-checks-on-this-device), how many are pending and what might be holding them up.
+
+## Choose a verification level
+
+On the coordinator, open the menu beside **Run checks** on **Overview** or **Activity**. Select a level and choose **Preview plan** to inspect the effective level, reasons, suites and targets before dispatch. Previewing captures a local snapshot. Choose **Run checks** to queue the work.
+
+| Level | What the planner selects |
+| --- | --- |
+| Routine | Checks affected by changes since compatible passes, plus required checks. |
+| Stage | Fresh runs of all ordinary automatic suites by default. A project can limit Stage to affected and required checks. |
+| Full | Fresh runs of all ordinary automatic suites. |
+| Release | Fresh runs of all automatic suites, including any reserved for Release. Request it explicitly. |
+
+For example, a project might run unit tests for a small edit, raise API changes to Stage for integration tests and raise shared storage changes to Full. The strongest matching minimum wins. Missing baselines, configuration changes and fallback rules can select more checks at the same level. Always review the actual plan. Release verifies a snapshot and leaves publishing to your normal workflow.
+
+Upgrading leaves existing recipes intact. Use the [project prompt](#one-time-project-prompt) to design levels for a new project or [review a proposed change](docs/policy.md#verification-levels) for an existing one.
+
+![Preview of a Routine plan raised to Full by the project's storage rule](docs/images/verification-promotion.png)
+
+## Set up live preview
+
+For a self-contained web renderer, the coordinator serves the selected source to a sandboxed window. For an Electron app that needs its main process and preload, use a native preview. **Native previews run the destination's local checkout with your operating system permissions.** Sandbox gives the app a disposable profile only. The app can still read and change files you can access.
+
+1. On the device that will run the app, select **Overview → Live preview → This device**. Choose the source session and open **Set up** or **Manage**. You can also ask [Codex to prepare a recommendation](docs/preview-host.md#prepare-a-preview-with-codex).
+2. Review the checkout, adapter and prerequisites. Electron needs an existing main entry. Electron Vite supports the standard Electron Vite 4 and Vite 7 layout. Both use the project's installed Electron and dependencies. Enable native execution here only after reviewing the local code. Test trust is separate.
+3. Choose **Sandbox** and **Start preview**. For a native preview on another device, [link its checkout and review both remote permissions](docs/preview-host.md#remote-control) there first. A native request sends no code. Compare branches and local edits before relying on what you see.
 
 ## Compare devices
 
@@ -74,6 +103,7 @@ The running desktop companion may collect the job before the one-shot worker. Ru
 | Task | Command |
 | --- | --- |
 | Inspect selected checks and reasons | `ziportal plan` |
+| Preview Stage or Release without dispatch | `ziportal plan --milestone stage` or `ziportal plan --milestone release` |
 | Dispatch a checkpoint and return immediately | `ziportal plan --run` |
 | Request a fresh full run | `ziportal plan --run --milestone full` |
 | Check the gate for that exact plan | `ziportal gate PLAN_ID` |
@@ -82,7 +112,10 @@ The running desktop companion may collect the job before the one-shot worker. Ru
 | Pause new work locally | `ziportal snooze 30m` or `ziportal snooze plugged` |
 | Resume new work | `ziportal resume` |
 | Inspect runner limits and capabilities | `ziportal settings` |
+| Check local preview readiness without running project code | `ziportal sessions` then `ziportal preview-check --session SESSION_ID` |
+| Recommend Electron Vite for local review | `ziportal preview-setup --adapter electron-vite --session SESSION_ID` |
 | Choose a source and open a preview | `ziportal sessions` then `ziportal preview --session SESSION_ID --profile sandbox` |
+| Check a preview receipt | `ziportal preview-status REQUEST_ID` |
 | Publish verified source and install it locally | `ziportal publish checkpoint --plan PLAN_ID` then `ziportal sync` |
 | Recover an interrupted update or restore the previous copy | `ziportal recover` or `ziportal rollback` |
 | Remove local approval for revision 2 | `ziportal project distrust sample --revision 2` |
@@ -118,7 +151,7 @@ To withdraw this permission, change **Admin** back to **Runner** on the coordina
 
 ## Set up Codex
 
-Install the [Ziportal skill](integrations/codex/ziportal/SKILL.md) **once per Codex user on each development machine**. Configure the tests **once per project on its coordinator**. A machine that only runs assigned jobs needs the desktop and the [worker toolchain](docs/runner.md), with no Codex setup.
+Install the [Ziportal skill](integrations/codex/ziportal/SKILL.md) **once per Codex user on each development machine**. Configure tests on the project's coordinator and review native previews separately on each destination. A machine that only runs assigned jobs needs the desktop and the [worker toolchain](docs/runner.md), with no Codex setup.
 
 1. **Choose one coordinator.** [Start Ziportal](#start-locally) and use **Add project** on the working checkout. For another device, [pair it](#pair-a-companion) with **Share source, checks and previews** to run project scripts. To develop there too, use **Snapshots → Link checkout** on its existing Git clone. Keep the replaceable snapshot folder separate. Avoid registering the same project again on the companion.
 2. **Install the CLI and skill.** Follow the [Mac or Windows CLI instructions](docs/packaging.md#command-line-archive) using Node.js 24.13 or newer. Check `ziportal --version` (`ziportal.cmd --version` in PowerShell). Review the [installer](scripts/install-codex.mjs) and [optional hook](integrations/codex/ziportal/scripts/session-start.mjs). From the **Ziportal repository root** on each development machine, run
@@ -130,6 +163,7 @@ Install the [Ziportal skill](integrations/codex/ziportal/SKILL.md) **once per Co
 3. **Check discovery.** Review the exact startup command under **Codex Settings → Hooks** and approve it if expected. Omit `--hook` during installation to use the skill alone. In a fresh Codex session in the **project checkout**, confirm that `$ziportal` is available and `ziportal project current` identifies the right project. The coordinator reports `authority: true`. A linked companion reports `false`.
 4. **Prepare and review the tests.** Give the prompt below to the coordinator's project agent. Review its proposal in **Test rules**, including the actual scripts, paths, examples and platforms. Choose **Approve revision** only when satisfied. For approval on the coordinator, use **Trust revision** separately on each executing device. [Remote approval by an Admin](#device-roles-and-remote-approvals) includes coordinator trust. On the companion, use **Devices → Refresh projects** if the revision is missing.
 5. **Verify a real check.** Tell the agent when trust is complete. Confirm the dispatched plan ran a project suite on each intended platform and the [gate verified its snapshot](docs/codex.md#verify-a-checkpoint). A passing `fixture.pass` proves queue delivery only.
+6. **Review live preview.** If the project has a UI, [review the recommended setup](#set-up-live-preview) on each device that will run it. An agent can check readiness and stage a recommendation. Only you can approve native execution and incoming requests.
 
 Already installed? Review the changes, then run `node scripts/install-codex.mjs --update-skill` on each development machine. This backs up and updates only the installed instructions. See [updates, discovery and troubleshooting](docs/codex.md#update-an-existing-skill) for existing sessions.
 
@@ -138,18 +172,29 @@ Already installed? Review the changes, then run `node scripts/install-codex.mjs 
 Paste this into the project's Codex chat on the coordinator. Adjust the platforms if you need only one.
 
 ```text
-Use $ziportal to configure testing for this enrolled project. Confirm the
-coordinator and available devices. Read the repository instructions, scripts,
-test entry points, dependencies, lockfiles and CI. Review what a snapshot
-would include before capturing it. Keep private data and credentials out.
+Use $ziportal to prepare tests and live preview for this enrolled project.
+Confirm the coordinator and available devices. Read the repository
+instructions, scripts, test entry points, dependencies, lockfiles and CI.
+Review what a snapshot would include before capturing it. Keep private
+data and credentials out.
 
 Inspect the active rules, inventory, open reviews and pending proposals.
 Preserve existing coverage. Start with a real, low-risk npm check that can
 run in a clean workspace on macOS and Windows. Flag unsupported prerequisites.
 Propose a private recipe with pinned scripts, paths, inputs, platform targets,
 fallback, milestone requirements and examples for mixed and unknown changes.
+Design Routine, Stage, Full and Release around this project's risks and CI.
+Show which suites would run for typical edits, which paths should raise the
+level and why, and whether any checks belong only at Release. Call out any
+reduction in coverage. Keep current behavior where a change has no benefit.
 Reuse an equivalent proposal. Show the ID, selection changes and coverage gaps.
 Leave approval and trust to me. Wait for my confirmation before dispatch.
+
+For a project with a UI, check the local preview session and prerequisites.
+Stage a suitable web, Electron or Electron Vite recommendation for my review.
+Explain what would run here and on a companion, any missing requirements and
+where I review permissions. Leave working setups alone. Do not install, build,
+launch the app or enable permissions as part of preview setup.
 
 After I confirm, recheck the revision, devices and full plan. If it covers
 the intended checks and platforms, dispatch it and verify the exact gate.
@@ -159,7 +204,7 @@ Keep the repository's required checks and release process in place.
 
 ### Everyday development
 
-Give the agent your normal feature or fix request. When the skill is active, it checks for enrollment, reviews how the changes affect test selection and proposes repairs before handoff, even with no startup warning. It leaves correct rules alone. You review proposals and trust new scripted revisions. The startup hook only reports existing reviews in trusted checkouts.
+Give the agent your normal feature or fix request. When the skill is active, it checks for enrollment, reviews how changes affect test selection and verification levels, and proposes repairs before handoff, even with no startup warning. It also rechecks preview readiness when entry points, dependencies, lockfiles or launch configuration change. It leaves working setups alone and flags any need to review native access again on each affected device. The startup hook only reports existing reviews in trusted checkouts.
 
 For a standing reminder in a project's `AGENTS.md`, use the [optional repository instruction](docs/codex.md#everyday-development). Skill selection depends on the session. No background process edits your rules.
 
@@ -167,9 +212,12 @@ Use this optional audit prompt after a migration or a missed regression. Routine
 
 ```text
 Use $ziportal to audit this project's current test selection against recent
-changes and CI. Look for missed coverage, stale script pins and redundant
-runs. Compare existing proposals, propose only necessary repairs with examples,
-and explain what would change. Leave activation and trust to me.
+changes and CI. Look for missed coverage, stale script pins, redundant runs
+and changes that should raise the verification level. Compare the actual
+suites at each level and explain any Release-only checks. Reuse equivalent
+proposals and propose only necessary repairs with examples. Check the preview
+adapter and prerequisites for drift. Leave activation, trust and preview
+permissions to me.
 ```
 
 ## State and trust
@@ -179,7 +227,7 @@ The private application directory defaults to `~/Library/Application Support/Zip
 - One coordinator owns each project's catalog, queue, reviews and evidence. A transaction records the submitted plan and its jobs. Evidence is scoped to the source, suite and target. A release request starts fresh.
 - Each worker chooses what it trusts and how much capacity to offer. It pulls assignments, renews leases, stores pending completions and reconciles them on reconnect. Results from stale attempts receive no credit. **Test rules → Trusted on this device → Remove trust** withdraws local approval without unpairing or deleting files.
 - Approved scripts run as the signed-in user in scratch directories with a limited environment. They can execute project code. Only enroll and share sources you trust. The checks are unsuitable for hostile code.
-- A live preview uses a private Vite server and a local sandboxed Electron window. Offline copies change only on sync, recovery or rollback. Normal Git operations belong in the original checkout.
+- Web previews use a private Vite server and a sandboxed Electron window. [Native previews](docs/preview-host.md) run local project code with your permissions. Offline copies change only on sync, recovery or rollback. Normal Git operations belong in the original checkout.
 - [Codex integration](docs/codex.md) is optional. Local notifications are the default. No model call is needed for scheduling or test selection.
 
 ![Activity in light mode showing individual attempts and their durations](docs/images/activity-light.png)
@@ -201,7 +249,7 @@ The full suite includes the Node tests, restart demo, private preview, Atlas, ac
 | [Implementation and validation](docs/progress.md) | Architecture, observed results and outstanding platform checks |
 | [Queue and companion](docs/queue.md) | Pairing, leases, resource limits and power policy |
 | [Codex integration](docs/codex.md) | User skill, checkout detection, proposals, verification and optional notifications |
-| [Test selection](docs/policy.md) | Script approval, examples, evidence and repair budgets |
+| [Test selection](docs/policy.md) | Verification levels, script approval, examples, evidence and repair budgets |
 | [Execution](docs/runner.md) | Runtime discovery, environment and dependency reuse |
 | [Live preview](docs/preview-host.md) | Source sessions, renderer boundaries and profiles |
 | [Managed copies](docs/storage.md) | Capture, transfer, active process checks and rollback |

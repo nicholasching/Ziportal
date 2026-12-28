@@ -262,22 +262,26 @@ export class Companion {
   private run(key: string, client: WorkerClient) {
     const controller = new AbortController();
     let report: { at: number; waits: QueueWait[]; projects: string } | undefined;
-    const worker = this.portal.worker(client, {
-      capabilities: { desktop: this.desktop },
-      power: this.power,
-      onWaiting: this.desktop
-        ? (waits) => {
-            report = { at: Date.now(), waits, projects: client.projectIds.join() };
-          }
-        : undefined,
-      onError: (err) => {
-        report = undefined;
-        this.failures.set(key, err.message);
+    const worker = this.portal.worker(
+      client,
+      {
+        capabilities: { desktop: this.desktop },
+        power: this.power,
+        onWaiting: this.desktop
+          ? (waits) => {
+              report = { at: Date.now(), waits, projects: client.projectIds.join() };
+            }
+          : undefined,
+        onError: (err) => {
+          report = undefined;
+          this.failures.set(key, err.message);
+        },
+        onConnected: () => {
+          this.failures.delete(key);
+        },
       },
-      onConnected: () => {
-        this.failures.delete(key);
-      },
-    });
+      this.desktop,
+    );
     const loop = worker
       .run(controller.signal)
       .catch((err: Error) => {

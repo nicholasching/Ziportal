@@ -4,6 +4,8 @@ The built-in fixtures run entirely inside the worker. A project script takes a s
 
 ## Execution boundary
 
+On the desktop, Electron renders the interface in a separate process. Background worker threads handle snapshot planning, downloads for assigned checks, workspace preparation and cleanup. The desktop keeps polling and renewing leases while the workers run. Tests, workers and the UI still share the device's CPU, memory and disk. Use **Settings → Capacity** to limit check resources on a busy machine.
+
 The application authorizes the project, recipe revision and selected suite. The runner compares the exact approved script name and SHA-256 digest against the workspace's `package.json`. It refuses a checkout marker, project npm configuration, shrinkwrap override, pre-existing dependency tree or overlapping source and profile folders.
 
 The child invokes a local Node executable and the installed npm CLI with separate arguments. The action is `npm --ignore-scripts run <approved-name>`. npm still executes the approved script body. Tests verify suppression of npm pre/post hooks and dependency lifecycle scripts. The runner exposes no arbitrary CLI command or shell-string argument.

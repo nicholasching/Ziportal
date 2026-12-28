@@ -8,6 +8,7 @@ export interface OpenRequest {
   projectId: string;
   device: string;
   sessionId?: string;
+  native?: boolean;
   profile: PreviewProfile;
   action: 'open' | 'stop';
   expiresAt: number;

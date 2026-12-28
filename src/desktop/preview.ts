@@ -1,3 +1,6 @@
+import { previewSetup } from '../preview/setup.js';
+import type { ScriptRuntime } from '../app/runner.js';
+import { launchNative, reservedNative } from './native.js';
 import { BrowserWindow, session, type Session } from 'electron';
 import { randomUUID } from 'node:crypto';
 import type { Portal } from '../app/portal.js';
@@ -76,6 +79,7 @@ export class PreviewWindows implements PreviewAdapter {
   readonly supportsSandbox = true;
   private readonly windows = new Map<string, WindowEntry>();
   private readonly releasing = new Map<string, Promise<void>>();
+  private native = new Map<string, ReturnType<typeof launchNative>>();
   private generation = 0;
   private closing = false;
 
@@ -83,6 +87,7 @@ export class PreviewWindows implements PreviewAdapter {
     private portal: Portal,
     private routing: () => PreviewRouting,
     private hidden: boolean,
+    private runtime: ScriptRuntime = portal.scriptRuntime(),
   ) {}
 
   private shared(id: string, workerId: string, incoming = false) {
@@ -121,8 +126,38 @@ export class PreviewWindows implements PreviewAdapter {
     }
   }
 
+  private checkNative(req: PreviewRequest) {
+    this.validate(req);
+    const setup = previewSetup(this.portal, req.projectId, req.sessionId, this.runtime.issue);
+    if (!setup.ready || setup.active === 'web')
+      throw new Error(setup.problem ?? 'Enable native preview on this device first.');
+    if (
+      req.incoming &&
+      (!setup.incoming || !this.shared(req.projectId, this.portal.credentials()?.workerId ?? '', true))
+    )
+      throw new Error('Allow native requests on this device first.');
+    return setup;
+  }
+
   async start(req: PreviewRequest) {
     this.validate(req);
+    if (req.native) {
+      const setup = this.checkNative(req);
+      const app = launchNative(req, setup, this.runtime, (receipt) => {
+        this.native.delete(req.id);
+        this.portal.previews.exited(req.id, receipt);
+      });
+      this.native.set(req.id, app);
+      try {
+        await app.ready;
+        this.checkNative(req);
+        if (!this.native.has(req.id)) throw new Error('The app closed before it was ready.');
+        return app.receipt;
+      } catch (error) {
+        await app.stop();
+        throw error;
+      }
+    }
     const generation = this.generation;
     const credentials = req.session.checkout ? undefined : this.portal.credentials();
     const client = credentials && this.portal.remote();
@@ -229,20 +264,30 @@ export class PreviewWindows implements PreviewAdapter {
   }
 
   isRunning(instance: PreviewInstance) {
+    if (instance.receipt?.startsWith('native:'))
+      return this.native.get(instance.id)?.receipt === instance.receipt || reservedNative(instance.receipt);
     const entry = this.windows.get(instance.id);
     return !!entry && !entry.window.isDestroyed() && entry.receipt === instance.receipt;
   }
 
   focus(instance: PreviewInstance) {
-    if (this.isRunning(instance) && !this.hidden) this.windows.get(instance.id)!.window.focus();
+    if (this.native.get(instance.id)?.receipt === instance.receipt)
+      return this.native.get(instance.id)?.focus();
+    if (this.isRunning(instance) && !this.hidden) this.windows.get(instance.id)?.window.focus();
   }
 
-  stop(instance: PreviewInstance) {
+  async stop(instance: PreviewInstance) {
+    if (instance.receipt?.startsWith('native:')) {
+      const app = this.native.get(instance.id);
+      if (!app || app.receipt !== instance.receipt)
+        throw new Error('Wait for the previous native preview to close.');
+      return app.stop();
+    }
     if (!this.isRunning(instance)) throw new Error('This preview is no longer running.');
     this.windows.get(instance.id)!.window.destroy();
   }
 
-  async execute(req: OpenRequest) {
+  async execute(req: OpenRequest, incoming = false) {
     const p = this.portal.project(req.projectId);
     if (this.closing || Date.now() >= req.expiresAt) throw new Error('Request expired.');
     if (req.action === 'stop') {
@@ -257,7 +302,16 @@ export class PreviewWindows implements PreviewAdapter {
     }
     const session = this.portal.selectedSession(p.id, req.sessionId);
     if (!session) throw new Error('Select a source session.');
-    await this.portal.previews.launch(session, req.profile, this, { expiresAt: req.expiresAt });
+    const setup = previewSetup(this.portal, p.id, session.id, this.runtime.issue);
+    const native = setup.active !== 'web';
+    if (native !== (req.native === true))
+      throw new Error('Preview mode changed. Check the destination and try again.');
+    if (!setup.ready) throw new Error(setup.problem);
+    await this.portal.previews.launch(session, req.profile, this, {
+      expiresAt: req.expiresAt,
+      native,
+      incoming,
+    });
   }
 
   async poll(remote = false) {
@@ -270,6 +324,13 @@ export class PreviewWindows implements PreviewAdapter {
         : this.portal.project(source.projectId).trusted;
       if ((!allowed || !this.portal.selectedSession(source.projectId, source.id)) && !window.isDestroyed())
         window.destroy();
+    }
+    for (const app of this.native.values()) {
+      try {
+        this.checkNative({ ...app.req, expiresAt: undefined });
+      } catch {
+        await app.stop();
+      }
     }
     const device = remote ? this.portal.credentials()?.workerId : this.portal.state.hostId;
     if (!device || (remote && this.portal.bridge.revoked(device))) {
@@ -312,7 +373,7 @@ export class PreviewWindows implements PreviewAdapter {
           Number.isSafeInteger(req.expiresAt) &&
           req.expiresAt <= Date.now() + 35_000
         ) {
-          await this.execute(req);
+          await this.execute(req, !!client);
           ok = true;
         }
       } catch (error) {
@@ -334,11 +395,13 @@ export class PreviewWindows implements PreviewAdapter {
 
   closeRemote() {
     this.generation++;
+    for (const app of this.native.values()) if (!app.req.session.checkout) void app.stop();
     for (const entry of this.windows.values()) if (entry.workerId) entry.window.destroy();
   }
 
-  close() {
+  async close() {
     this.closing = true;
+    await Promise.all([...this.native.values()].map((app) => app.stop()));
     for (const entry of this.windows.values()) entry.window.destroy();
   }
 }

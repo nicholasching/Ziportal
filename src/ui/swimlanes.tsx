@@ -1,4 +1,4 @@
-import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type CSSProperties, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
@@ -17,7 +17,16 @@ import {
 import type { ViewState } from '../desktop/contract.js';
 import type { Attempt } from '../queue/types.js';
 import { CheckReveal, useCheckHistory } from './check-history.js';
-import { completed, connectors, formatDuration as duration, groupJobs, timeline } from './timeline.js';
+import {
+  completed,
+  connectors,
+  formatDuration as duration,
+  groupJobs,
+  runTitle,
+  timeline,
+  traceKey,
+  traceReader,
+} from './timeline.js';
 import './swimlanes.css';
 
 const platform = { windows: 'Windows', macos: 'macOS', linux: 'Linux', any: 'Any device' };
@@ -46,10 +55,18 @@ interface Props {
 export function RunCard({ s, focus, inspect }: Props) {
   const [open, setOpen] = useState(true);
   const [now, setNow] = useState(Date.now);
-  const group = groupJobs(s.jobs, focus);
+  const group = useMemo(() => groupJobs(s.jobs, focus), [s.jobs, focus]);
   const projectId = s.project?.id;
   const offline = !s.project?.authority && (!s.projectPaired || !s.connected);
-  const key = group.map((j) => [j.id, j.status, j.attemptCount, j.updatedAt].join(':')).join('/');
+  const key = useMemo(() => group.map(traceKey).join('/'), [group]);
+  const readTrace = useMemo(
+    () =>
+      traceReader(async (ids) => {
+        const { attempts } = await window.ziportal.invoke({ kind: 'trace', ids }, projectId);
+        return attempts ?? [];
+      }),
+    [projectId],
+  );
   const {
     data: trace,
     pending,
@@ -59,14 +76,8 @@ export function RunCard({ s, focus, inspect }: Props) {
     attempts: Attempt[];
     error?: string;
   }>(
-    offline || !projectId ? undefined : key,
-    async () => {
-      const { attempts } = await window.ziportal.invoke(
-        { kind: 'trace', ids: group.map((j) => j.id) },
-        projectId,
-      );
-      return { jobs: group, attempts: attempts ?? [] };
-    },
+    offline || !projectId || !key ? undefined : projectId + '/' + key,
+    async () => ({ jobs: group, attempts: await readTrace(group) }),
     { jobs: group, attempts: [], error: 'Timing unavailable' },
     open,
   );
@@ -86,7 +97,7 @@ export function RunCard({ s, focus, inspect }: Props) {
   if (!latest) return null;
   const run = timeline(jobs, trace?.attempts ?? [], offline ? 0 : now);
   const { progress, complete, waiting, errors, elapsed, retries, devices } = run;
-  const title = latest.planId ? 'Verification plan' : 'Snapshot checks';
+  const limited = s.jobs.length === 200 && jobs[0].id === s.jobs.at(-1)?.id;
   const snapshot = latest.snapshotId.slice(0, 8);
   const running = jobs.length - complete - waiting;
   const summary = [
@@ -98,8 +109,7 @@ export function RunCard({ s, focus, inspect }: Props) {
     .filter(Boolean)
     .join(' · ');
   const id = 'swimlanes-' + latest.id;
-  const outcomes = jobs.filter(completed);
-  const passed = outcomes.length - errors;
+  const passed = complete - errors;
   return (
     <section className={'run-card card ' + (open ? 'expanded' : '')}>
       <button className="run-head" onClick={() => setOpen(!open)} aria-expanded={open} aria-controls={id}>
@@ -108,7 +118,7 @@ export function RunCard({ s, focus, inspect }: Props) {
         </span>
         <span className="grow clip">
           <strong>
-            {title} <code>{snapshot}</code>
+            {runTitle(latest)} <code>{snapshot}</code>
           </strong>
           <span className="subline">{summary}</span>
         </span>
@@ -125,6 +135,7 @@ export function RunCard({ s, focus, inspect }: Props) {
       </button>
       <div id={id} className="run-unfold" aria-hidden={!open} inert={!open}>
         <div className="run-inner" aria-busy={pending}>
+          {limited && <div className="run-scope">Totals cover checks in the latest 200 jobs.</div>}
           {offline ? (
             <div className="run-fallback">Offline · showing the last known status</div>
           ) : (
@@ -138,13 +149,15 @@ export function RunCard({ s, focus, inspect }: Props) {
                     </button>
                   </div>
                 ) : (
-                  <LaneChart
-                    key={shown.jobs.at(-1)?.id}
-                    open={open}
-                    run={shown === trace ? run : timeline(shown.jobs, shown.attempts, now)}
-                    s={s}
-                    inspect={inspect}
-                  />
+                  <div className="lane-scroll" key={shown.jobs.at(-1)?.id}>
+                    <LaneChart
+                      open={open}
+                      run={shown === trace ? run : timeline(shown.jobs, shown.attempts, now)}
+                      s={s}
+                      inspect={inspect}
+                      focus={focus}
+                    />
+                  </div>
                 )
               }
             </CheckReveal>
@@ -174,7 +187,6 @@ export function RunCard({ s, focus, inspect }: Props) {
 }
 
 type Chart = ReturnType<typeof timeline>;
-const laneHeight = 37;
 const at = (offset: number) => `min(100%, calc(100% * ${offset} / var(--span)))`;
 
 // Update one inherited value for the SVG and HTML layers together. Individual clocks,
@@ -213,18 +225,31 @@ function LaneChart({
   open,
   s,
   inspect,
-}: {
+  focus,
+}: Props & {
   run: Chart;
   open: boolean;
-  s: ViewState;
-  inspect: (id: string) => void;
 }) {
   const { elapsed, active, rows } = run;
-  const chart = useLiveScale(run.start, open && active);
+  const laneHeight = rows.length > 10 ? 32 : 37;
+  const chart = useLiveScale(run.start, open && active && rows.some((row) => row.from || row.until));
+  const names = useMemo(() => new Map(s.devices.map((d) => [d.id, d.name])), [s.devices]);
+  const selected = rows.findLastIndex((row) => row.job.id === focus);
+  useLayoutEffect(() => {
+    const viewport = chart.current?.parentElement;
+    if (!open || !viewport || selected < 0) return;
+    // Only scroll the graph, leaving the selected check's details in view.
+    const top = laneHeight * (selected + 1);
+    const bottom = top + laneHeight + 27;
+    if (top < viewport.scrollTop) viewport.scrollTop = top;
+    else if (bottom > viewport.scrollTop + viewport.clientHeight)
+      viewport.scrollTop = bottom - viewport.clientHeight;
+  }, [chart, selected, open, laneHeight]);
   const ticks = [0, 0.25, 0.5, 0.75, 1];
+  const wires = connectors(rows);
   const device = (row: Chart['rows'][number]) => {
     const worker = row.attempt?.workerId;
-    const name = worker && s.devices.find((d) => d.id === worker)?.name;
+    const name = worker && names.get(worker);
     return name || platform[row.attempt?.environment.platform ?? row.job.target.platform];
   };
   return (
@@ -238,31 +263,34 @@ function LaneChart({
         } as CSSProperties
       }
     >
+      <div className="lane-ticks" aria-hidden="true">
+        {ticks.map((t) => (
+          <span key={t}>{!t ? '0' : duration(elapsed * t)}</span>
+        ))}
+      </div>
       <div className="lane-canvas" aria-hidden="true">
-        <div className="lane-ticks">
-          {ticks.map((t) => (
-            <span key={t}>{!t ? '0' : duration(elapsed * t)}</span>
-          ))}
-        </div>
         <svg className="lane-wires">
           {ticks.map((t) => (
             <line key={t} className="grid-line" x1={percent(100 * t)} x2={percent(100 * t)} y2="100%" />
           ))}
           <line className="root-line" y1={laneHeight / 2} x2="100%" y2={laneHeight / 2} />
-          {connectors(rows).map(({ offset, index, returning, status }) => {
-            const top = laneHeight / 2;
-            const y = (index + 1.5) * laneHeight;
-            // Bend only at the coordinator, keeping the vertical segment on the timestamp.
-            const bend = offset === 0 || status === 'shared' ? 0 : returning ? 9 : -9;
-            return (
-              <path
-                key={offset}
-                className={`wire ${status}${returning && status !== 'shared' ? ' return' : ''}`}
-                style={{ transform: `translateX(${at(offset)})` }}
-                d={bend ? `M${bend} ${top} Q0 ${top} 0 ${top + 9} V${y}` : `M0 ${top} V${y}`}
-              />
-            );
-          })}
+          {/* Closely spaced timestamps can put several paths in one pixel. */}
+          <g strokeOpacity={Math.min(1, 40 / Math.max(1, wires.length))}>
+            {wires.map(({ offset, index, returning, status }) => {
+              const top = laneHeight / 2;
+              const y = (index + 1.5) * laneHeight;
+              // Bend only at the coordinator, keeping the vertical segment on the timestamp.
+              const bend = offset === 0 || status === 'shared' ? 0 : returning ? 9 : -9;
+              return (
+                <path
+                  key={offset}
+                  className={`wire ${status}${returning && status !== 'shared' ? ' return' : ''}`}
+                  style={{ transform: `translateX(${at(offset)})` }}
+                  d={bend ? `M${bend} ${top} Q0 ${top} 0 ${top + 9} V${y}` : `M0 ${top} V${y}`}
+                />
+              );
+            })}
+          </g>
         </svg>
         {active && <span className="playhead" />}
       </div>
@@ -279,7 +307,7 @@ function LaneChart({
         </div>
         <span className="lane-state">{active ? 'Live' : 'Done'}</span>
       </div>
-      {rows.map((row) => {
+      {rows.map((row, index) => {
         const waiting = row.status === 'pending';
         const description =
           labels[row.status] + ' · ' + device(row) + ' · ' + row.job.checkId + ' · ' + duration(row.duration);
@@ -302,6 +330,7 @@ function LaneChart({
           <button
             key={row.key}
             className={'lane ' + row.status + (nested ? ' nested' : '')}
+            aria-current={index === selected || undefined}
             title={description}
             onClick={() => inspect(row.job.id)}
           >

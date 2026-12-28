@@ -4,10 +4,10 @@ Start with the [setup checklist and project prompt](../README.md#set-up-codex). 
 
 | Component | When it acts | What it does |
 | --- | --- | --- |
-| User skill | During relevant work in a Codex session | Checks enrollment, compares changes with test coverage and prepares proposals on the coordinator |
+| User skill | During relevant work in a Codex session | Checks enrollment, reviews test selection and verification levels, proposes rules on the coordinator and checks local preview readiness |
 | Optional startup hook | At startup or resume in a trusted, linked checkout with open reviews | Supplies a project ID, review count and fixed reminder |
 | Coordinator | When inspecting or dispatching a plan | Selects approved checks for a source snapshot and tracks the evidence |
-| Owner | Before activating a proposal or letting a device run a new scripted revision | Reviews changes, approves the revision and grants device-local trust |
+| Owner | Before activating a proposal or allowing execution | Reviews changes, approves the revision and grants device-local trust. Reviews native preview access separately |
 
 ## Install for one user
 
@@ -33,7 +33,7 @@ node scripts/install-codex.mjs --update-skill
 
 Run this separately for each Codex profile you use. The command saves the old instructions beside the file as `SKILL.md.<unique-id>.bak`, then replaces only `SKILL.md`. Identical files need no backup. It leaves the hook script, registration, CLI and project settings alone. To restore a backup, review it and copy its contents back into `SKILL.md`.
 
-Check that a fresh session can find `$ziportal` and describe when it maintains test rules. An agent that already read the old instructions can keep them in context. To use the update immediately in that chat, ask it to reread the installed `SKILL.md` before the next checkpoint. No active work needs to be stopped.
+Check that a fresh session can find `$ziportal` and describe when it maintains test rules and preview readiness. An agent that already read the old instructions can keep them in context. To use the update immediately in that chat, ask it to reread the installed `SKILL.md` before the next checkpoint. Updating the skill leaves existing recipes and device permissions unchanged.
 
 ## Check the project binding
 
@@ -54,20 +54,45 @@ A project owner may review and approve an existing proposal on a [linked Admin d
 
 If a project is missing on a paired device, try **Devices → Refresh projects**. Refresh only imports projects in the grant. To change the grant, create a new invitation with **Include other projects** for every additional project that should remain accessible. The same source permission applies to all selected projects. Wait for active work to finish before disconnecting and pairing again. Disconnect clears local trust for that pairing. Revoke an obsolete grant on the coordinator.
 
+## Design verification levels
+
+Use the [one-time prompt](../README.md#one-time-project-prompt) for a new project. To revisit an existing project, give the coordinator's agent this narrower request.
+
+```text
+Use $ziportal to review this project's verification levels against its
+current scripts, CI, release process, available devices and recent failures.
+Show what would run for a small edit, a shared interface change, a mixed
+change and a release candidate. Compare requested and effective levels,
+suite IDs, targets, reused evidence and blockers where available.
+
+Recommend which changes need fresh Stage or Full checks, whether Stage can
+focus on affected suites, and which checks must wait for an explicit Release.
+Explain the cost and any coverage lost. Preserve working rules. If a change
+is justified, prepare a proposal with examples covering promotion and an
+unaffected path. Leave approval, trust and dispatch to me.
+```
+
+For a service, an API change might require fresh integration tests at Stage. For a desktop app, shared storage changes might need Full on every supported platform. A release-only package inspection can run against a candidate without publishing it. Use the project's actual scripts and risks to choose. [See an example recipe and selection rules](policy.md#verification-levels).
+
+Compare the proposed suites and effective levels in **Test rules**. A broader selection can come from changed configuration or a missing baseline even if the level stays Routine. After approval, inspect the actual plan for the checkout. An approved recipe never replaces the project's CI or release requirements.
+
 ## Everyday development
 
-An ordinary request such as “Move the parser into a shared package and update its tests” should trigger a coverage review. The agent checks old and new paths, consumers, test entry points and configuration even if no review is open. If existing checks still cover the change, there is nothing to submit. If a new shared path misses a consumer, the agent proposes the missing mapping with examples for that path, its consumers and an unrelated edit.
+An ordinary request such as “Move the parser into a shared package and update its tests” should trigger a coverage review. The agent checks old and new paths, consumers, test entry points and configuration even if no review is open. If the new path loses a consumer's suite or a minimum verification level, the agent proposes a repair with examples for that path, its consumers and an unrelated edit. If the checks and levels still fit, there is nothing to submit.
+
+Changes to renderer entries, native launch code, dependencies or configuration also warrant a [local preview check](preview-host.md#prepare-a-preview-with-codex). The agent can stage a recommendation on a linked companion. Each destination needs separate review before running native code.
 
 For projects that want an explicit standing instruction, add this optional paragraph to the project's `AGENTS.md`.
 
 ```markdown
 When making code, test or tooling changes, use the installed $ziportal skill
 if available. Check enrollment from this checkout. If enrolled, review test
-selection against the actual changes before verification or handoff, even
-without a warning. Propose necessary repairs on the coordinator or report
-them from a companion. Leave approval and trust to the owner. Always follow
-this repository's required verification steps. If Ziportal is unavailable
-or the checkout is unenrolled, continue with the normal workflow.
+selection and effective verification levels against the actual changes before
+handoff, even without a warning. Propose necessary rule repairs on the
+coordinator or report them from a companion. Recheck local preview readiness
+when launch inputs change. Leave approval, trust and preview permissions to
+the owner. Always follow the repository's required verification steps. If
+Ziportal is unavailable or unenrolled, continue with the normal workflow.
 ```
 
 For a dedicated review, use the [optional audit prompt](../README.md#everyday-development). See [how to prepare and review a proposal](policy.md#prepare-a-proposal-with-the-cli) for the exact commands and file format. If a required input exists in the checkout but is excluded from snapshots, identify the filter and flag it for the owner. Preserve existing [source exceptions](storage.md#source-allowlist) when editing unrelated rules. Leave file inclusion and fingerprint renewal to explicit review.
@@ -83,7 +108,7 @@ ziportal rules check
 ziportal plan --milestone full
 ```
 
-Check the snapshot, blockers, suite IDs, selection reasons and targets. If ready and authorized, dispatch with the same options. Substitute IDs from the **dispatch** response. Repeat the two job commands for each job.
+Check the snapshot, requested and effective levels, blockers, suite IDs, selection reasons and targets. Full excludes suites reserved for Release. If ready and authorized, dispatch with the same options. Substitute IDs from the **dispatch** response. Repeat the two job commands for each job.
 
 ```sh
 ziportal plan --milestone full --run
@@ -94,7 +119,7 @@ ziportal gate PLAN_ID
 
 Compare the dispatched snapshot with the reviewed one and each result's actual worker and platform with the request. Only `verified: true` on that plan establishes its gate. If the source changed, inspect a new plan. Pending work can mean a sleeping, snoozed, untrusted or incompatible worker. Inspect failure details locally. Keep outstanding gaps visible even after a wider run passes.
 
-For everyday checkpoints, omit `--milestone full` on both commands. Use `--extra SUITE_ID` to add an approved suite or `--milestone stage` or `--milestone release` for fresh milestone checks. Respect independent CI and release requirements.
+For everyday checkpoints, omit `--milestone full` on both commands. A matching minimum can raise Routine to Stage or Full. On the coordinator desktop, open the menu beside **Run checks** on **Overview** or **Activity** and choose **Preview plan** to inspect the same decision. Use `--extra SUITE_ID` to add an approved suite. Request Release explicitly with `--milestone release` when authorized. Report what ran, which evidence was reused and what remains unverified.
 
 ## Delivery
 

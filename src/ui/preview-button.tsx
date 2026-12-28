@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Check, CircleAlert, LoaderCircle, Play, Shield, Square, WifiOff } from 'lucide-react';
 import type { Action, Reply, ViewState } from '../desktop/contract.js';
+import { destination } from './preview-setup.js';
 import './preview-button.css';
 
 type Pending = { stop: boolean; id?: string };
@@ -29,7 +30,9 @@ export function PreviewButton({
   const stop = pending?.stop ?? (queued ? request.action === 'stop' : active);
   const missing = !!s.selectedDevice && !peer;
   const denied = !!peer && !peer.accepts;
-  const unavailable = !s.selected || !s.project?.trusted || offline || missing || denied;
+  const { adapter, issue: setupIssue } = destination(s);
+  const unavailable =
+    (!active && !!setupIssue) || !s.selected || !s.project?.trusted || offline || missing || denied;
 
   // Only acknowledge actions from this surface. A delayed receipt must never
   // overwrite the currently reported session, device or profile.
@@ -68,6 +71,7 @@ export function PreviewButton({
       profile: s.profile,
       device: s.selectedDevice,
       stop: active,
+      native: adapter !== 'web',
     });
     if (!reply) {
       setPending(undefined);
@@ -121,7 +125,7 @@ export function PreviewButton({
         className={
           'preview-trigger ' + (ok ? 'accepted' : issue ? 'retry' : active ? 'secondary' : 'primary')
         }
-        title={help}
+        title={help ?? (!active ? setupIssue : undefined)}
         aria-busy={!!busy}
         disabled={!!busy || unavailable || ok}
         data-phase={ok ? 'success' : busy ? 'pending' : issue ? 'error' : 'idle'}

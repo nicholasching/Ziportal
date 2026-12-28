@@ -1,6 +1,6 @@
 import { identifier, isFixture, submission } from '../queue/validation.js';
 import { checkDigest, checkPath, sha256, validateSourcePins } from '../storage/manifest.js';
-import type { CatalogItem, Project, Recipe, Suite, Target } from './types.js';
+import type { CatalogItem, Milestone, Project, Recipe, Suite, Target } from './types.js';
 
 export const milestones = ['routine', 'stage', 'release', 'full'] as const;
 const frameworks: Project['framework'][] = ['electron-vite', 'electron', 'vite', 'node', 'generic'];
@@ -101,6 +101,12 @@ export function supports(suite: Suite, target: Target): boolean {
   return !suite.platforms || suite.platforms.includes('any') || suite.platforms.includes(target.platform);
 }
 
+export function automaticAt(recipe: Recipe, suite: Suite, milestone: Milestone): boolean {
+  return (
+    !suite.manualOnly && (milestone === 'release' || !recipe.verification?.releaseOnly?.includes(suite.id))
+  );
+}
+
 function validateSuite(suite: Suite): void {
   objectKeys(suite, ['id', 'script', 'scriptDigest', 'platforms', 'resources', 'requires', 'manualOnly']);
   identifier(suite.id, 'suite id');
@@ -147,6 +153,7 @@ export function validateRecipe(recipe: Recipe): Recipe {
     'fallback',
     'targets',
     'required',
+    'verification',
     'examples',
     'smoke',
     'sourceAllowlist',
@@ -170,12 +177,25 @@ export function validateRecipe(recipe: Recipe): Recipe {
       'A smoke check must name a pinned, automatic script suite',
     );
   }
-  function checks(list: string[], required = false) {
+  const releaseOnly = new Set<string>();
+  function checks(list: string[], required = false, release = false) {
     array(list, required);
     assert(
       list.every((id) => automatic.has(id)),
       'Unknown or manual-only suite',
     );
+    assert(release || list.every((id) => !releaseOnly.has(id)), 'Release-only suite used below release');
+  }
+  if (recipe.verification !== undefined) {
+    objectKeys(recipe.verification, ['stage', 'releaseOnly']);
+    const { stage, releaseOnly: ids } = recipe.verification;
+    assert(stage === 'affected' || stage === 'all', 'Invalid stage selection');
+    if (ids !== undefined) {
+      checks(ids);
+      for (const id of ids) releaseOnly.add(id);
+      assert(releaseOnly.size < automatic.size, 'No automatic checks below release');
+      assert(!recipe.smoke || !releaseOnly.has(recipe.smoke), 'A smoke check cannot be release-only');
+    }
   }
   if (recipe.targets !== undefined) {
     array(recipe.targets, true);
@@ -184,12 +204,12 @@ export function validateRecipe(recipe: Recipe): Recipe {
   if (recipe.initial !== undefined) checks(recipe.initial, true);
   if (recipe.required !== undefined) {
     objectKeys(recipe.required, [...milestones]);
-    for (const list of Object.values(recipe.required)) checks(list);
+    for (const [level, list] of Object.entries(recipe.required)) checks(list, false, level === 'release');
   }
   checks(recipe.fallback);
   const ruleIds = new Set<string>();
   for (const rule of recipe.rules) {
-    objectKeys(rule, ['id', 'paths', 'checks', 'visualSelectors']);
+    objectKeys(rule, ['id', 'paths', 'checks', 'visualSelectors', 'minimum']);
     identifier(rule.id, 'rule id');
     assert(!ruleIds.has(rule.id), 'Duplicate rule');
     ruleIds.add(rule.id);
@@ -210,10 +230,12 @@ export function validateRecipe(recipe: Recipe): Recipe {
         );
       }
     }
-    checks(rule.checks, !rule.visualSelectors);
+    if (rule.minimum !== undefined)
+      assert(rule.minimum === 'stage' || rule.minimum === 'full', 'Invalid rule minimum');
+    checks(rule.checks, !rule.visualSelectors || !!rule.minimum);
   }
   for (const example of recipe.examples) {
-    objectKeys(example, ['name', 'paths', 'targets', 'expected', 'css']);
+    objectKeys(example, ['name', 'paths', 'targets', 'expected', 'css', 'milestone', 'expectedMilestone']);
     assert(
       typeof example.name === 'string' &&
         example.name.trim() &&
@@ -224,7 +246,9 @@ export function validateRecipe(recipe: Recipe): Recipe {
     array(example.paths, true);
     example.paths.forEach(checkPath);
     if (example.targets !== undefined) targetsFor(recipe, example.targets);
-    checks(example.expected);
+    for (const level of [example.milestone, example.expectedMilestone])
+      assert(level === undefined || milestones.includes(level), 'Invalid example milestone');
+    checks(example.expected, false, true);
     if (example.css !== undefined) {
       objectKeys(example.css, example.paths);
       for (const patch of Object.values(example.css)) {

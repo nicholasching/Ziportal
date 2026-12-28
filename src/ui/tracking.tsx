@@ -1,10 +1,11 @@
 import { assignedTo, JobCard } from './cards.js';
+import { latestChecks } from './latest-checks.js';
 import { CheckReveal, useCheckHistory } from './check-history.js';
+import { Verification, levels } from './verification.js';
 import { RunCard } from './swimlanes.js';
 import { completed as done, issue as failed, formatDuration as duration } from './timeline.js';
 import { useEffect, useId, useRef, useState } from 'react';
 import {
-  ArrowRight,
   ArrowUpRight,
   Check,
   ChevronRight,
@@ -132,6 +133,7 @@ function JobDetails({ job }: { job: DisplayJob }) {
     { label: 'Job', value: job.id },
     { label: 'Snapshot', value: job.snapshotId },
     { label: 'Plan', value: job.planId },
+    ...(job.milestone ? [{ label: 'Level', value: levels[job.milestone] }] : []),
   ];
   return (
     <div className="job-metadata">
@@ -309,6 +311,7 @@ export function Checks(props: Screen & { compact?: boolean }) {
 
 function CheckList({ s, run, compact = false }: Screen & { compact?: boolean }) {
   const [selected, setSelected] = useState('');
+  const [cardIndex, setCardIndex] = useState(0);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('All');
   const field = useRef<HTMLInputElement>(null);
@@ -343,7 +346,7 @@ function CheckList({ s, run, compact = false }: Screen & { compact?: boolean }) 
     Issues: s.jobs.filter(failed),
   };
   const jobs = compact
-    ? s.jobs.slice(0, 4)
+    ? latestChecks(s.jobs, selected, cardIndex)
     : groups[filter as keyof typeof groups].filter((j) =>
         [j.id, j.checkId, j.snapshotId, j.target.platform, j.planId, j.workerId && deviceName(s, j.workerId)]
           .join(' ')
@@ -375,14 +378,17 @@ function CheckList({ s, run, compact = false }: Screen & { compact?: boolean }) 
           </div>
         ) : (
           <div className="recent-list">
-            {jobs.map((job) => (
+            {jobs.map((job, index) => (
               <JobCard
                 key={job.id}
                 s={s}
                 job={job}
                 open={data?.job.id === job.id}
                 busy={pending && selected === job.id}
-                click={() => setSelected(selected === job.id ? '' : job.id)}
+                click={() => {
+                  setCardIndex(index);
+                  setSelected(selected === job.id ? '' : job.id);
+                }}
               />
             ))}
           </div>
@@ -501,12 +507,7 @@ export function ActivityPage({ s, run }: Screen) {
                 : 'Check history'}
           </p>
         </div>
-        {s.project?.authority && (
-          <button onClick={() => run({ kind: 'check' })}>
-            Run checks
-            <ArrowRight />
-          </button>
-        )}
+        {s.project?.authority && <Verification key={s.project.id} s={s} run={run} />}
       </div>
       <Checks s={s} run={run} />
     </>

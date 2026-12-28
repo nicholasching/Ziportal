@@ -5,10 +5,12 @@ import { existsSync } from 'node:fs';
 import { visibleDevices, type DeviceStatus } from '../app/device-status.js';
 import { deviceName } from '../device-name.js';
 import { gitStatus, requireGitCheckout } from '../app/git-status.js';
+import { background } from '../app/background.js';
 import { Portal } from '../app/portal.js';
 import { Companion, liveWorkers, maintenance } from '../app/companion.js';
 import { PreviewRouting } from '../app/preview-routing.js';
 import { scriptDigest } from '../policy/index.js';
+import { configurePreview, previewSetup } from '../preview/setup.js';
 import { PreviewWindows } from './preview.js';
 import { desktopPower } from './power.js';
 import { deviceQueue } from './device-queue.js';
@@ -65,7 +67,7 @@ export class Controller {
     private windows: WindowActions,
     private hidden = false,
   ) {
-    this.previews = new PreviewWindows(this.portal, () => this.routing, hidden);
+    this.previews = new PreviewWindows(this.portal, () => this.routing, hidden, this.runtime);
   }
 
   async start() {
@@ -258,6 +260,10 @@ export class Controller {
       runtime: { environment: this.runtime.environment, issue: this.runtime.issue },
       capacity: autoCapacity(sampleHost(), settings),
       sessions,
+      previewSetup:
+        p && selected && shared && portal.selectedSession(p.id, selected)
+          ? previewSetup(portal, p.id, selected, this.runtime.issue)
+          : undefined,
       selected,
       selectedDevice,
       previewDevices,
@@ -272,7 +278,7 @@ export class Controller {
       deviceQueue: this.deviceQueue,
       store: local?.store,
       publication: p ? storage.latest(p.id, true) : undefined,
-      jobs: jobs
+      jobs: (p?.authority ? portal.bridge.withLevels(p.id, jobs) : jobs)
         .slice(0, 200)
         .map(
           ({
@@ -280,6 +286,7 @@ export class Controller {
             status,
             checkId,
             planId,
+            milestone,
             target,
             snapshotId,
             attemptCount,
@@ -292,6 +299,7 @@ export class Controller {
             status,
             checkId,
             planId,
+            milestone,
             target,
             snapshotId,
             attemptCount,
@@ -340,6 +348,8 @@ export class Controller {
         gate && plan
           ? {
               id: plan.id,
+              milestone: plan.milestone,
+              promotedBy: plan.promotedBy,
               snapshotId: plan.snapshotId,
               failed: gate.failed.length,
               pending: gate.pending.length,
@@ -533,11 +543,19 @@ export class Controller {
         data.message = 'Device access revoked';
         break;
       }
+      case 'inspect-plan':
       case 'check': {
-        const { plan, jobs } = portal.plan(project().id, {
-          milestone: action.full ? 'full' : 'routine',
-          reserve: true,
+        const { plan, jobs } = await background(state.home, {
+          kind: 'plan',
+          project: project().id,
+          milestone: action.milestone ?? (action.kind === 'check' && action.full ? 'full' : 'routine'),
+          reserve: action.kind === 'check',
+          inspected: action.kind === 'check' ? action.inspected : undefined,
         });
+        if (action.kind === 'inspect-plan') {
+          data.inspection = plan;
+          break;
+        }
         data.message =
           plan.blocked[0] ?? (jobs.length ? 'Check plan saved' : 'No additional checks selected');
         break;
@@ -666,12 +684,25 @@ export class Controller {
       case 'retire':
         policy.retire(id, action.id);
         break;
+      case 'preview-configure': {
+        configurePreview(
+          portal,
+          id,
+          action.session,
+          action.adapter,
+          { fingerprint: action.fingerprint, incoming: action.incoming },
+          this.runtime.issue,
+        );
+        data.message = 'Preview settings saved';
+        break;
+      }
       case 'preview': {
         const request = {
           device: action.device || state.hostId,
           projectId: project().id,
           profile: action.profile,
           sessionId: action.session,
+          native: action.native === true,
           action: action.stop ? ('stop' as const) : ('open' as const),
         };
         if (request.device !== state.hostId) {
@@ -692,6 +723,11 @@ export class Controller {
             (i) => i.sessionId === action.session && i.profile === action.profile,
           );
           if (running !== action.stop) throw new Error('The preview changed on the other device. Try again.');
+          if (!action.stop) {
+            const native = remote.native?.sessionId === action.session ? remote.native : undefined;
+            if (Boolean(native) !== request.native || (native && (!native.incoming || !native.ready)))
+              throw new Error('Review preview settings on the destination first.');
+          }
           this.routing.requests.send(request);
         } else {
           await this.previews.execute({ ...request, id: randomUUID(), expiresAt: Date.now() + 30000 });
@@ -711,7 +747,7 @@ export class Controller {
     // operations may still need the database after their next await.
     this.companion.interrupt();
     await Promise.all([this.companion.close(), this.cycle, Promise.allSettled(this.inFlight)]);
-    this.previews.close();
+    await this.previews.close();
     this.power.close();
     await this.coordinator?.close();
     await this.routing.close();

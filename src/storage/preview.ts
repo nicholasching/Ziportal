@@ -26,7 +26,15 @@ function label(value: string): string {
 export function publicSession(session: PreviewSession): PreviewSession {
   const { id, projectId, hostId, name, configuration } = session;
   for (const part of [id, projectId, hostId]) checkIdentifier(part);
-  return { id, projectId, hostId, name: label(name), configuration: label(configuration) };
+  return {
+    id,
+    projectId,
+    hostId,
+    name: label(name),
+    configuration: label(configuration),
+    ...(typeof session.primary === 'boolean' && { primary: session.primary }),
+    ...(typeof session.web === 'boolean' && { web: session.web }),
+  };
 }
 
 function notExpired(expiresAt?: number): void {
@@ -344,6 +352,8 @@ export class PreviewRegistry {
     const request = (): PreviewRequest => ({
       ...instance,
       expiresAt: options.expiresAt,
+      native: options.native,
+      incoming: options.incoming,
       session: { ...session },
     });
     try {

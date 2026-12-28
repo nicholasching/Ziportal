@@ -106,6 +106,11 @@
   min-height: 0;
   overflow: hidden;
 }
+.run-scope {
+  color: var(--muted);
+  font-size: 12px;
+  padding-bottom: 10px;
+}
 .run-stats {
   display: flex;
   align-items: center;
@@ -132,11 +137,16 @@
   color: var(--text);
   font-weight: 550;
 }
+.lane-scroll {
+  max-height: clamp(250px, 55vh, 500px);
+  overflow: hidden auto;
+  scrollbar-width: thin;
+  scroll-padding-top: 27px;
+  border-top: 1px solid var(--soft);
+}
 .lane-chart {
   isolation: isolate;
   position: relative;
-  padding-top: 27px;
-  border-top: 1px solid var(--soft);
   padding-bottom: 2px;
 }
 .lane-canvas {
@@ -146,10 +156,12 @@
   z-index: -1;
 }
 .lane-ticks {
-  position: absolute;
-  top: -20px;
-  left: 0;
-  right: 0;
+  position: sticky;
+  top: 0;
+  height: 27px;
+  z-index: 2;
+  background: var(--surface);
+  padding: 0 var(--state) 0 var(--who);
   color: var(--muted);
   font-size: 11px;
   display: flex;
@@ -238,6 +250,7 @@
   position: relative;
   width: 100%;
   height: var(--lane-step);
+  min-height: var(--lane-step);
   display: grid;
   grid-template-columns: var(--who) 1fr var(--state);
   align-items: center;
@@ -251,6 +264,7 @@
   background: transparent;
   --track: var(--trace);
 }
+button.lane[aria-current],
 button.lane:hover:not(:disabled) {
   background: color-mix(in srgb, var(--trace) 5%, transparent);
 }
@@ -295,6 +309,7 @@ button.lane:hover:not(:disabled) {
   text-align: right;
   color: var(--track);
   font-size: 12px;
+  padding-right: 5px;
 }
 .lane-events {
   position: relative;
@@ -415,6 +430,9 @@ button.lane:hover:not(:disabled) {
   .run-card {
     --who: 114px;
     --state: 74px;
+  }
+  .lane-who {
+    padding-right: 7px;
   }
   .lane-ticks span:nth-child(2),
   .lane-ticks span:nth-child(4) {

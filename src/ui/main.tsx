@@ -1,4 +1,6 @@
 import { ProjectStatus, RepoLabel, hostName } from './project-status.js';
+import { Verification, VerificationRules, levels } from './verification.js';
+import { PreviewHeading } from './preview-setup.js';
 import { PreviewButton } from './preview-button.js';
 import { createRoot } from 'react-dom/client';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
@@ -24,10 +26,8 @@ import {
   LayoutGrid,
   Link2,
   Monitor,
-  MonitorPlay,
   Moon,
   PanelLeftOpen,
-  Play,
   Plus,
   Power,
   RefreshCw,
@@ -292,14 +292,12 @@ function PreviewControls({ s, run }: Screen) {
   const source = s.sessions.find((a) => a.id === s.selected);
   return (
     <section className="preview card">
-      {!compact && (
-        <div className="row wide">
-          <div className="heading">
-            <MonitorPlay />
-            Live preview
-          </div>
-        </div>
-      )}
+      <PreviewHeading
+        key={JSON.stringify([p.id, s.selected, s.selectedDevice])}
+        s={s}
+        run={run}
+        compact={compact}
+      />
       <div className="preview-grid">
         <Field label="Source session">
           <div className="picker">
@@ -361,7 +359,7 @@ function PreviewControls({ s, run }: Screen) {
 }
 
 function Testing({ s, run }: Screen) {
-  const { settings, deviceQueue } = s;
+  const { settings, deviceQueue, runningHere } = s;
   const { pending, blocked, reasons } = deviceQueue;
   const snooze = settings.snooze;
   const paused = !!snooze || !settings.enabled;
@@ -387,7 +385,13 @@ function Testing({ s, run }: Screen) {
                     ? 'Coordinator offline'
                     : s.runtime.issue || (s.project && !s.project.trusted)
                       ? 'Fixture checks only'
-                      : 'Ready for checks';
+                      : undefined;
+  const activity = runningHere
+    ? runningHere + (runningHere === 1 ? ' check' : ' checks') + ' running'
+    : 'Idle';
+  const queue = pending > 0 && (
+    <span className={'device-queue ' + (blocked ? 'wait' : 'blue')}>{pending} pending on this device</span>
+  );
   return (
     <div className="tools">
       <div className="row test-status">
@@ -395,15 +399,22 @@ function Testing({ s, run }: Screen) {
         <div className="grow">
           <strong>{snooze ? 'Tests snoozed' : 'Automated tests'}</strong>
           <small role="status">
-            {pending ? (
+            {compact ? (
+              <>
+                <span className={'device-activity' + (runningHere ? ' blue' : '')}>
+                  {activity}
+                  {!pending && ' on this device'}
+                </span>
+                {queue && <> · {queue}</>}
+                {description && (!pending || paused) && <span className="test-condition">{description}</span>}
+              </>
+            ) : queue ? (
               <>
                 {paused && description + ' · '}
-                <span className={'device-queue ' + (blocked ? 'wait' : 'blue')}>
-                  {pending} pending on this device
-                </span>
+                {queue}
               </>
             ) : (
-              description
+              (description ?? 'Ready for checks')
             )}
           </small>
         </div>
@@ -463,10 +474,12 @@ function Testing({ s, run }: Screen) {
           </Dropdown>
         </div>
       )}
-      {!!s.runningHere && (!settings.enabled || snooze || low || unknown) && (
+      {!!runningHere && (!settings.enabled || snooze || low || unknown) && (
         <div className="row">
           <small className="grow">
-            Finishing {s.runningHere} active check{s.runningHere === 1 ? '' : 's'}
+            {compact
+              ? 'Current checks will finish'
+              : 'Finishing ' + runningHere + ' active check' + (runningHere === 1 ? '' : 's')}
           </small>
           <Confirm
             label="Interrupt"
@@ -600,12 +613,7 @@ function Overview({ s, run }: Screen) {
             <RepoLabel git={s.workspace?.git} />
           </p>
         </div>
-        {p.authority && (
-          <button onClick={() => run({ kind: 'check' })}>
-            <Play />
-            Run checks
-          </button>
-        )}
+        {p.authority && <Verification key={p.id} s={s} run={run} />}
       </div>
       <Preview s={s} run={run} />
       <div className="columns lower">
@@ -644,7 +652,8 @@ function Overview({ s, run }: Screen) {
                   : plan.manualPending
                     ? 'Visual review required'
                     : plan.pending + (plan.pending === 1 ? ' check pending' : ' checks pending')))}{' '}
-            · {short(plan.snapshotId)}
+            · {levels[plan.milestone]} · {short(plan.snapshotId)}
+            {plan.promotedBy?.length ? ' · Raised by ' + plan.promotedBy.join(', ') : ''}
           </span>
           {plan.manualPending && (
             <button onClick={() => run({ kind: 'confirm', id: plan.id })}>Confirm review</button>
@@ -1204,6 +1213,7 @@ function ProposalCard({ s, run, p }: Screen & { p: ViewState['proposals'][number
         <div className="comparison" key={c.name}>
           <span>{c.name}</span>
           <span>
+            {c.beforeMilestone && <small>{levels[c.beforeMilestone]}</small>}
             {c.before.length
               ? c.before.map((id) => (
                   <span className={c.after.includes(id) ? '' : 'bad'} key={id}>
@@ -1214,6 +1224,7 @@ function ProposalCard({ s, run, p }: Screen & { p: ViewState['proposals'][number
               : 'None'}
           </span>
           <span>
+            {c.afterMilestone && <small>{levels[c.afterMilestone]}</small>}
             {c.after.length
               ? c.after.map((id) => (
                   <span className={c.before.includes(id) ? '' : 'good'} key={id}>
@@ -1222,10 +1233,16 @@ function ProposalCard({ s, run, p }: Screen & { p: ViewState['proposals'][number
                   </span>
                 ))
               : 'None'}
-            {!c.matches && <strong className="bad">Expected {c.expected.join(', ') || 'none'}</strong>}
+            {!c.matches && (
+              <strong className="bad">
+                Expected {c.expectedMilestone ? levels[c.expectedMilestone] + ' · ' : ''}
+                {c.expected.join(', ') || 'none'}
+              </strong>
+            )}
           </span>
         </div>
       ))}
+      <VerificationRules recipe={p.recipe} />
       <details>
         <summary>Review recipe changes</summary>
         <div className="columns">
@@ -1421,14 +1438,26 @@ function Rules({ s, run }: Screen) {
           Active mappings
         </div>
         {s.rules.rules.map((r) => (
-          <div key={r.id} className="line row">
-            <div className="grow">
+          <div key={r.id} className="line rule-mapping">
+            <div>
               <strong>{r.id}</strong>
-              <small>{r.paths.join(' · ')}</small>
+              {r.minimum && <small className="level-note">At least {levels[r.minimum]}</small>}
+              {r.paths.map((path, i) => (
+                <small key={i}>{path}</small>
+              ))}
             </div>
-            <span>{r.checks.join(', ')}</span>
+            {!!r.checks.length && (
+              <ul aria-label={'Checks for ' + r.id}>
+                {r.checks.map((check, i) => (
+                  <li key={i} className="badge quiet">
+                    {check}
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         ))}
+        <VerificationRules recipe={s.rules} />
       </section>
       {s.shared && s.project.trusted && (
         <details

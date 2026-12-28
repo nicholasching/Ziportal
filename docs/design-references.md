@@ -22,7 +22,9 @@ The application uses original SVG marks, components and motion. The links above 
 
 - The four dots mean **submitted → queued → running → result**. Queued and running checks always show the line in both modes. The active ring stays on the current stage. A checkmark or cross on the fourth dot shows a returned result. A cross on the third dot means the attempts ran out before a result arrived.
 - A returning branch marks a successful retry. For a first-attempt pass, the card switches to bars once there are three comparable passes including that run. Comparison requires the same check, platform, worker, requested architecture and toolchain. The bars show up to eight elapsed times, including time in the queue, from oldest to newest. Green marks this run. Hover over a symbol for details.
-- The tray grid summarizes the latest 30 jobs in the selected project. The Activity strip covers up to 40 recent jobs. Text and icons identify state independently of hue. The trace shows up to eight jobs from one plan or one standalone snapshot group.
+- **Overview** puts running checks first, followed by recent updates. When at least four checks are running, one slot can show a result that arrived during the current work. Opening a card keeps it in place until you close it.
+- The tray grid summarizes the latest 30 jobs in the selected project. **Automated tests** shows the number running locally across projects or **Idle**. The Activity strip covers up to 40 recent jobs. Text and icons identify state independently of hue.
+- The graph includes every check for the selected plan or standalone snapshot group in the latest 200 jobs. Scroll within the graph for longer plans. Ziportal fetches missing attempt details in groups of eight and reuses unchanged histories.
 - A sync summary counts changed and removed paths. Dismissing feedback never marks a verification plan as complete.
 
 ## Device connections

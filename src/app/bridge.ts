@@ -1,3 +1,4 @@
+import { webReady } from '../preview/setup.js';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   ProtocolError,
@@ -113,6 +114,18 @@ export class Bridge {
   receive = (req: ExtensionRequest): unknown =>
     req.path === 'policy.approve' ? atomic(this.portal.state.db, () => this.route(req)) : this.route(req);
 
+  withLevels(project: string, jobs: Job[]) {
+    const levels = new Map<string, Job['milestone']>();
+    const read = this.portal.state.db.prepare(
+      "SELECT json_extract(payload,'$.milestone') level FROM policy_plans WHERE project_id=? AND id=?",
+    );
+    return jobs.map((j) => {
+      if (!j.planId) return j;
+      if (!levels.has(j.planId)) levels.set(j.planId, read.get(project, j.planId)?.level as Job['milestone']);
+      return { ...j, milestone: levels.get(j.planId) };
+    });
+  }
+
   private route(req: ExtensionRequest): unknown {
     const { projectId, workerId, path, body } = req;
     const { state, policy, storage, queue, previews } = this.portal;
@@ -133,11 +146,28 @@ export class Bridge {
       return conditional(req, args.ifNoneMatch, {
         item: policy.export(projectId),
         shared,
-        sessions: shared ? previews.list(projectId).map(publicSession) : [],
+        sessions: shared
+          ? previews.list(projectId).map((s) =>
+              publicSession(
+                args.previewInfo === true
+                  ? {
+                      ...s,
+                      primary: s.checkout === p.checkout && s.configuration === 'default',
+                      web: webReady(s.checkout),
+                    }
+                  : s,
+              ),
+            )
+          : [],
         // Older companions compute their validator from the original catalog fields.
         review: shared && args.review === true ? this.approvals.index(p, workerId) : undefined,
       });
-    if (path === 'jobs') return conditional(req, args.ifNoneMatch, queue.list(projectId, 200).map(publicJob));
+    if (path === 'jobs')
+      return conditional(
+        req,
+        args.ifNoneMatch,
+        this.withLevels(projectId, queue.list(projectId, 200)).map(publicJob),
+      );
     if (path === 'inspect') {
       const job = queue.inspect(projectId, String(args.jobId));
       return job && { job: publicJob(job), attempts: queue.attempts(projectId, job.id) };
@@ -240,7 +270,14 @@ export class Bridge {
       }
       if (policy.list().some((p) => p.id === project && !p.authority)) {
         policy.distrust(project);
-        for (const key of ['shared.', 'sessions.', 'session.', 'remote-preview.', 'device.'])
+        for (const key of [
+          'shared.',
+          'sessions.',
+          'session.',
+          'remote-preview.',
+          'preview-setup.',
+          'device.',
+        ])
           state.set(key + project, undefined);
         // A permanently retired source has no live work. Keep only completed offline history.
         const cached = state.get<Job[]>('jobs.' + project);
@@ -306,7 +343,7 @@ export class Bridge {
       const match = tag(cached);
       const body =
         path === 'catalog'
-          ? { review: true, ifNoneMatch: match }
+          ? { review: true, previewInfo: true, ifNoneMatch: match }
           : match
             ? { ifNoneMatch: match }
             : undefined;

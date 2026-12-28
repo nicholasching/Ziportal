@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { cpSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { exerciseHistory } from './desktop-data.mjs';
+import { addDenseMapping, exerciseHistory } from './desktop-data.mjs';
 import { Portal } from '../dist/src/app/portal.js';
 import { hostEnvironment, setWorkerSettings } from '../dist/src/queue/index.js';
 
@@ -23,6 +23,7 @@ const longProject = seed.add(
   longCheckout,
   'Design system and cross-platform application for very long project names',
 );
+const denseMapping = addDenseMapping(seed.policy, longProject.id);
 seed.state.set('selected', p.id);
 seed.close();
 const env = { ...process.env, ZIPORTAL_DESKTOP_TEST: '1', ZIPORTAL_HOME: home };
@@ -112,6 +113,8 @@ try {
   };
   await manager.getByRole('heading', { name: p.name }).waitFor();
   await panel.getByRole('button', { name: 'Start preview' }).waitFor();
+  const activityHere = panel.locator('.test-status .device-activity');
+  assert.equal(await activityHere.innerText(), 'Idle on this device');
   for (const page of [manager, panel])
     assert.equal(await page.locator('header img, aside img, link[rel="icon"]').count(), 0);
   assert.ok(await manager.locator('.logo').evaluate((el) => parseFloat(getComputedStyle(el).fontSize) >= 24));
@@ -338,6 +341,10 @@ try {
   await manager.locator('.lane-chart button.failed').click();
   await manager.getByText('Fixture failed as requested').waitFor();
   const expanded = manager.locator('.job-block.open');
+  // A rotating chevron has a wider bounding box partway through its transition.
+  await expanded.locator('.job > svg:last-child').evaluate(async (icon) => {
+    await Promise.allSettled(icon.getAnimations().map((a) => a.finished));
+  });
   const gutter = await expanded.evaluate((row) => {
     const bounds = (selector) => row.querySelector(selector).getBoundingClientRect();
     const inset = bounds('.job-detail');
@@ -478,12 +485,26 @@ try {
   await manager.getByRole('heading', { name: longProject.name }).waitFor();
   assert.equal(await projects.inputValue(), longProject.id);
   assert.equal(await projects.locator('selectedcontent').textContent(), longProject.name);
+  await manager.locator('nav').getByRole('button', { name: 'Test rules' }).click();
+  const mapping = manager.locator('.line').filter({ hasText: denseMapping.id });
+  const checkMapping = async (name, minShare) => {
+    await capture(manager, name);
+    const pathShare = await mapping.evaluate(
+      (row) => row.querySelector('small').clientWidth / row.clientWidth,
+    );
+    assert.ok(pathShare >= minShare, 'Suite IDs squeezed the mapping paths to ' + pathShare);
+    assert.deepEqual(await mapping.locator('small').allTextContents(), denseMapping.paths);
+    assert.deepEqual(await mapping.getByRole('listitem').allTextContents(), denseMapping.checks);
+  };
+  await checkMapping('active-mappings', 0.4);
   await application.evaluate(({ BrowserWindow }) => {
     for (const win of BrowserWindow.getAllWindows())
       if (!win.webContents.getURL().includes('panel=1')) win.webContents.setZoomFactor(1.25);
   });
   await manager.waitForFunction(() => devicePixelRatio >= 1.25, undefined, { polling: 50 });
   await manager.waitForFunction(() => innerWidth <= 840, undefined, { polling: 50 });
+  await checkMapping('active-mappings-enlarged', 0.95);
+  await overview.click();
   await capture(manager, 'manager-enlarged');
   await manager.locator('nav').getByRole('button', { name: 'Settings' }).click();
   await capture(manager, 'settings-enlarged');
@@ -546,6 +567,7 @@ try {
     await capture(panel, 'tray-memory-dark');
     await theme('light');
     await capture(panel, 'tray-memory-light');
+    assert.equal(await activityHere.innerText(), 'Idle', 'Held jobs should not count as running here');
     assert.match(await panel.locator('.queue-reasons').innerText(), /2 GiB/);
     assert.equal(await panel.getByText('Ready for checks').count(), 0);
     const spare = fixture.local([p.id, longProject.id], 'spare');

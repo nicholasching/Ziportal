@@ -14,11 +14,15 @@ One coordinator owns the SQLite queue. A companion pulls work over an outbound c
 
 ## Pending checks on this device
 
+Open the menu bar or system tray pop-up and look under **Automated tests**. **Idle** means this device is running zero checks across all projects. **1 check running** means a local worker has taken a check. The pending count is separate. An idle device can still have queued work or show activity on another device in the selected project.
+
 The desktop counts pending checks across all enrolled projects after matching project grants, device ID, operating system, architecture, desktop requirements, toolchain, runtimes and local trust. Running and completed checks leave the count. An **Any device** check can appear on multiple eligible machines until one takes it. The Activity link in the pop-up shows project-wide work, including checks on other devices.
 
 On macOS the count sits beside the menu bar icon. Windows shows a blue count, capped at **99+**. Both restore the normal icon when the count is zero. When no checks are running locally and work is held, the Mac adds a reason such as **RAM**, and the Windows badge turns amber. Hover for the exact count and leading cause. Open quick controls for grouped reasons. **Automated tests** also shows this information in Overview and Settings.
 
-![Three eligible checks held by the memory budget](images/tray-memory-dark.png)
+| A check is running locally | This device is waiting for memory |
+| --- | --- |
+| ![One check running on this device](images/tray-running-dark.png) | ![Three eligible checks held by the memory budget](images/tray-memory-dark.png) |
 
 The desktop requests totals on its existing worker poll. The last empty claim in a batch reports why the remaining matching checks could not start. Each check contributes one reason. Testing settings and power holds take precedence, then memory, CPU and exclusive resources. The smallest requirement in each group is compared with the scheduler’s remaining budget after reservations and recovery limits. Check names, paths and exclusive resource names stay out of the tray. Connection errors clear the report and stale reports expire. Both ends need 0.1.14 or newer for remote counts. Older peers can still run checks.
 

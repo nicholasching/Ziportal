@@ -44,7 +44,7 @@ async function bind(server: http.Server, host: string, home: string, identity: s
   return binding.port;
 }
 
-function sourceRoot(checkout: string) {
+export function sourceRoot(checkout: string) {
   const root = canonicalDir(checkout);
   const renderer = join(root, 'renderer');
   const folder = fs.lstatSync(renderer, { throwIfNoEntry: false });

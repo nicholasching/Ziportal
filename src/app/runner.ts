@@ -35,6 +35,7 @@ export interface RunnerOptions {
   clean?: boolean;
   timeoutMs?: number;
   runtime?: ScriptRuntime;
+  beforeRun?: () => void;
   onPreparation?: (source: 'none' | 'installed' | 'reused') => void;
 }
 
@@ -308,7 +309,7 @@ function runtime(work: Scratch, selected?: ScriptRuntime): Runtime {
 }
 
 /** Keep credentials, user-level configuration, agent state and interactive profiles out of the child. */
-function scratchEnv(profile: string, tools: Runtime): NodeJS.ProcessEnv {
+export function scratchEnv(profile: string, tools: Runtime): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const key of ['SystemRoot', 'WINDIR', 'PATHEXT', 'LANG', 'LC_ALL', 'DISPLAY', 'WAYLAND_DISPLAY']) {
     if (process.env[key]) env[key] = process.env[key];
@@ -739,6 +740,7 @@ export async function runApproved(
         (!locked || locked.digest === json(work.path, lockFile).digest),
       'Source changed during preparation.',
     );
+    options.beforeRun?.();
     await npm(work, tools, ['run', name], signal, options.timeoutMs ?? timeout);
     if (cache && receipt) {
       try {

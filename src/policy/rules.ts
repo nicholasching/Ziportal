@@ -1,6 +1,6 @@
 import type { Inventory } from './inventory.js';
-import { sorted, supports, targetsFor } from './recipe.js';
-import type { Comparison, Example, Finding, Recipe, SnapshotManifest } from './types.js';
+import { automaticAt, milestones, sorted, supports, targetsFor } from './recipe.js';
+import type { Comparison, Example, Finding, Milestone, Recipe, SnapshotManifest } from './types.js';
 
 /** Linear wildcard matching without executing user-provided regexes or expanding patterns. */
 function wildcard(
@@ -138,31 +138,63 @@ export function select(recipe: Recipe, paths: string[], css?: CssReader): Select
   return { matched, uncovered: paths.filter((p) => !classified.has(p)), configuration, visual: [...visual] };
 }
 
-function simulate(recipe: Recipe, example: Example): string[] {
+const rank: Record<Milestone, number> = { routine: 0, stage: 1, full: 2, release: 3 };
+
+/** Both proposal examples and real plans apply the same floors, requirements and release boundary. */
+export function verification(recipe: Recipe, requested: Milestone, matches: Set<string>) {
+  let milestone = requested;
+  const promotedBy: string[] = [];
+  for (const { id, minimum } of recipe.rules) {
+    if (!minimum || !matches.has(id) || rank[minimum] <= rank[requested]) continue;
+    promotedBy.push(id);
+    if (rank[minimum] > rank[milestone]) milestone = minimum;
+  }
+  const broad =
+    milestone !== 'routine' && !(milestone === 'stage' && recipe.verification?.stage === 'affected');
+  const levels: Milestone[] = recipe.verification
+    ? milestones.filter((level) => rank[level] <= rank[milestone])
+    : ['routine', milestone];
+  const required = new Set(levels.flatMap((level) => recipe.required?.[level] ?? []));
+  if (milestone === 'release') for (const id of recipe.verification?.releaseOnly ?? []) required.add(id);
+  return { milestone, promotedBy: sorted(promotedBy), broad, required };
+}
+
+function simulate(recipe: Recipe, example: Example) {
   const targets = targetsFor(recipe, example.targets);
   const selection = select(recipe, sorted(example.paths), (path) => example.css?.[path]);
-  const ids = new Set([...selection.matched.keys(), ...(recipe.required?.routine ?? [])]);
+  const applicable = recipe.suites.filter((s) => targets.some((t) => supports(s, t)));
+  const matches = new Set(applicable.flatMap((s) => selection.matched.get(s.id)?.map((m) => m.ruleId) ?? []));
+  const { milestone, broad, required } = verification(recipe, example.milestone ?? 'routine', matches);
+  const ids = new Set([...selection.matched.keys(), ...required]);
   if (selection.uncovered.length) recipe.fallback.forEach((id) => ids.add(id));
-  if (selection.configuration.length)
-    recipe.suites.filter((s) => !s.manualOnly).forEach((s) => ids.add(s.id));
-  for (const suite of recipe.suites) {
-    if (!suite.manualOnly && suite.requires?.some((path) => example.paths.includes(path))) ids.add(suite.id);
+  for (const suite of applicable) {
+    if (
+      automaticAt(recipe, suite, milestone) &&
+      (broad ||
+        selection.configuration.length ||
+        suite.requires?.some((path) => example.paths.includes(path)))
+    )
+      ids.add(suite.id);
   }
-  return sorted(
-    recipe.suites.filter((s) => ids.has(s.id) && targets.some((t) => supports(s, t))).map((s) => s.id),
-  );
+  return { milestone, checks: sorted(applicable.filter((s) => ids.has(s.id)).map((s) => s.id)) };
 }
 
 export function compare(before: Recipe, after: Recipe): Comparison[] {
   return after.examples.map((example) => {
     const expected = sorted(example.expected);
+    const previous = simulate(before, example);
     const result = simulate(after, example);
+    const levels = example.milestone || example.expectedMilestone || previous.milestone !== result.milestone;
     return {
       name: example.name,
-      before: simulate(before, example),
-      after: result,
+      before: previous.checks,
+      after: result.checks,
       expected,
-      matches: JSON.stringify(expected) === JSON.stringify(result),
+      ...(levels && { beforeMilestone: previous.milestone, afterMilestone: result.milestone }),
+      ...(example.expectedMilestone && { expectedMilestone: example.expectedMilestone }),
+      matches:
+        JSON.stringify(expected) === JSON.stringify(result.checks) &&
+        (!example.expectedMilestone || example.expectedMilestone === result.milestone),
     };
   });
 }
@@ -200,6 +232,7 @@ export function findings(recipe: Recipe, inventory: Inventory): Finding[] {
     }
     if (
       !suite.manualOnly &&
+      !recipe.verification?.releaseOnly?.includes(checkId) &&
       !suite.requires?.length &&
       !recipe.initial?.includes(checkId) &&
       !recipe.rules.some((r) => r.checks.includes(checkId)) &&

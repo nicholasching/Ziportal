@@ -49,7 +49,7 @@ Base the candidate on `rules show`. Save the complete [recipe](../src/policy/typ
 
 - Use stable suite IDs. Select existing npm script names and copy their exact body hashes from `rules inventory`. Review indirect scripts, fixtures, dependency setup and [runner limitations](runner.md). Put mandatory file paths in `requires`.
 - Use relative paths in each rule. Keep a conservative fallback and existing milestone requirements. To require both platforms, set `"targets": [{"platform":"macos"},{"platform":"windows"}]`. A suite's `platforms` limits where it is applicable. An unconstrained job can pass on one machine.
-- Include examples for affected, unaffected, mixed, moved, configuration and unknown paths. Each example supplies a name, paths and expected suite IDs. Check target applicability in the actual plan too.
+- Review [verification levels](#verification-levels) against the project's CI and risk. Include examples for affected, unaffected, mixed, moved, configuration and unknown paths. Each example supplies a name, paths and expected suite IDs. Check target applicability in the actual plan too.
 
 If a mandatory source module is filtered, run `ziportal rules source-candidates` on the coordinator for eligible paths, byte counts and digests. The optional recipe field `sourceAllowlist` is an array of objects with only `path` and `digest`. Keep existing entries when updating unrelated rules. A proposal containing an exception requires [individual source review](storage.md#source-allowlist) and device trust even if it only runs fixtures. Never add an exception merely to clear a failing check.
 
@@ -90,6 +90,79 @@ Inspect the before/after comparison and proposed executable changes. A failed ex
 
 To opt into an application smoke test during [snapshot sync](storage.md), set the recipe's optional `smoke` field to a pinned automatic script suite ID such as `unit`. Ziportal runs the script on the prepared candidate before activation. A failed smoke test prevents activation. The probe receives no verification credit. Built-in fixtures, manual-only suites and unknown names are invalid smoke checks.
 
+## Verification levels
+
+On the coordinator, use the menu beside **Run checks** on **Overview** or **Activity**. Choose a level and **Preview plan**. The requested level is a minimum. Check the effective level, any rule that raised it and the selected suites for each target. Previewing captures a local snapshot without dispatching jobs. Choose **Run checks** to dispatch, or add `--run` to the matching CLI command.
+
+| Level | Inspect from the checkout | Selection |
+| --- | --- | --- |
+| Routine | `ziportal plan` | Compare changes with compatible passing baselines and include `required.routine`. |
+| Stage | `ziportal plan --milestone stage` | Run fresh checks. The default includes all ordinary automatic suites. With `verification.stage` set to `affected`, include affected checks, `required.routine` and `required.stage`. |
+| Full | `ziportal plan --milestone full` | Run every applicable ordinary automatic suite fresh. |
+| Release | `ziportal plan --milestone release` | Run every applicable automatic suite fresh, including those reserved for Release. |
+
+Ordinary suites are automatic suites outside `verification.releaseOnly`. Omitting `verification` preserves the existing broad Stage and combines Routine requirements with those of the effective level. With `verification` present, requirements accumulate through the effective level. Choose `"stage": "all"` to keep Stage broad.
+
+The level alone cannot tell you which jobs ran. Initial coverage, configuration changes, required inputs, fallback rules and explicit `--extra SUITE_ID` requests still apply. An explicit extra can select a manual or release-only suite without raising the level.
+
+Set `minimum` on a path rule to `stage` or `full` to raise verification when relevant inputs change against a baseline. The highest matching minimum wins across the plan. A first run without a baseline follows initial selection. A change can select every ordinary suite without promoting the plan. Release always needs an explicit request and has no effect on publishing permissions.
+
+In the plan, `milestone` is the effective level. A promoted plan also reports `requestedMilestone` and the rule IDs in `promotedBy`. Compare `checks` with `reused` to distinguish planned checks from compatible earlier passes. Check `dispatch` and blockers before counting work as queued.
+
+### Example for a shared service
+
+Suppose a project already has pinned automatic suites named `lint`, `unit`, `integration`, `storage` and `package-check`. A change to the API should add integration coverage. Shared storage changes should exercise every ordinary suite. Only release candidates need the package inspection. This fragment shows the relevant fields of a proposal. Keep the complete suite definitions, other mappings and targets in the actual recipe.
+
+```json
+{
+  "verification": { "stage": "affected", "releaseOnly": ["package-check"] },
+  "required": { "routine": ["lint"], "stage": ["integration"] },
+  "rules": [
+    { "id": "widget", "paths": ["src/widget/**"], "checks": ["unit"] },
+    { "id": "api", "paths": ["src/api/**"], "checks": ["unit"], "minimum": "stage" },
+    { "id": "storage", "paths": ["src/storage/**"], "checks": ["storage"], "minimum": "full" }
+  ],
+  "fallback": ["unit", "integration"],
+  "examples": [
+    {
+      "name": "Widget",
+      "paths": ["src/widget/view.ts"],
+      "expectedMilestone": "routine",
+      "expected": ["lint", "unit"]
+    },
+    {
+      "name": "API",
+      "paths": ["src/api/query.ts"],
+      "expectedMilestone": "stage",
+      "expected": ["lint", "unit", "integration"]
+    },
+    {
+      "name": "API and storage",
+      "paths": ["src/api/query.ts", "src/storage/schema.ts"],
+      "expectedMilestone": "full",
+      "expected": ["lint", "unit", "integration", "storage"]
+    },
+    {
+      "name": "Dependency update",
+      "paths": ["package-lock.json"],
+      "expectedMilestone": "routine",
+      "expected": ["lint", "unit", "integration", "storage"]
+    },
+    {
+      "name": "Release candidate",
+      "paths": ["src/widget/view.ts"],
+      "milestone": "release",
+      "expectedMilestone": "release",
+      "expected": ["lint", "unit", "integration", "storage", "package-check"]
+    }
+  ]
+}
+```
+
+With compatible baselines, a Routine request for the API change becomes Stage. Adding the storage edit raises it to Full. The lockfile change selects the same suites at Routine. An explicit Release adds `package-check`. In an example, `milestone` sets the request and defaults to `routine`. Use `expectedMilestone` to check the effective level and `expected` for suite IDs. Inspect a real plan to confirm the reasons and per-target decisions.
+
+Reserve only automatic suites for Release and keep at least one ordinary automatic suite. Keep `releaseOnly` IDs out of rule mappings, `initial`, `fallback`, lower-level `required` lists and the sync `smoke` check. A `manualOnly` suite remains opt-in even at Release. Review any lost coverage before adopting a narrower Stage or moving a suite to Release.
+
 ## Selection and gates
 
 - `plan(project, manifest, options)` validates the project-scoped source digest. Without `reserve: true` it records an inspection and associated findings. It spends no fallback allowance and cannot verify a snapshot.
@@ -99,7 +172,7 @@ To opt into an application smoke test during [snapshot sync](storage.md), set th
 - Inputs are compared against the last matching successful manifest for each source lineage, suite, requested target and compatible policy definition. Both sides of moves and executable-bit changes count. Passing results retain the observed worker environment. Specify the applicable toolchain and architecture in the requested target to partition evidence at that precision. A pass for `any` cannot substitute for a subsequently requested Windows check.
 - Dispatch order determines which successful baseline is newer. A late result on an earlier plan cannot displace a newer pass. A fresh verification of reverted content can advance a baseline even when the snapshot retains its original capture date. Approving a changed suite or mapping invalidates the affected baselines. Reverting that policy change requires new evidence for those suites.
 - Routine checks use an idempotency key covering the project, manifest, policy revision, lineage, target and suite. The planner reevaluates an identical request when its passing baselines change. For example, after an explicit full run passes, a new routine plan on that exact snapshot may need no more jobs. The earlier blocked plan retains its original decision and the unresolved mapping remains open.
-- `stage`, `full` and `release` generate fresh dispatches and include all applicable automatic suites. Each attempt needs its own successful results. The `required` map is additive. A failed, missing or stale result never advances a baseline.
+- Stage, Full and Release need fresh results for the checks selected at the [effective level](#verification-levels). The `required` map is additive. A failed, missing or stale result never advances a baseline.
 - A narrow visual exception requires explicit CSS paths and `visualSelectors`. The supported subset accepts unchanged sequences of approved simple class selectors and properties with hex colors or limited pixel spacing. A changed selector, unsupported syntax, an added file or an executable CSS file is ineligible. A mixed change preserves ordinary rules. Manual review requires `policy.confirm(project, planId)` on the reserved plan. It never advances integration baselines.
 - The visual requirement persists for the same lineage and snapshot across worker completion, restarts and unrelated policy edits. Each reserved plan with that requirement needs its own confirmation.
 - `gate(project, planId)` reports outstanding, failed and passed checks plus blockers and manual review state. Only a reserved plan on the current, locally trusted version can be verified. Never accept evidence from worker-provided metadata directly. The application calls `record` only for matching results the coordinator accepted.

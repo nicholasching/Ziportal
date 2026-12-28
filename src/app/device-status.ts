@@ -1,4 +1,6 @@
 import { lstatSync } from 'node:fs';
+import type { NativeReport } from '../preview/options.js';
+import { previewSettings, previewSetup } from '../preview/setup.js';
 import { deviceName } from '../device-name.js';
 import type { Portal } from './portal.js';
 import type { Project } from '../policy/index.js';
@@ -26,6 +28,7 @@ export interface DeviceStatus {
   arch: string;
   workspace?: Workspace;
   active: LivePreview[];
+  native?: NativeReport;
   accepts: boolean;
 }
 
@@ -97,6 +100,21 @@ export class DeviceDirectory {
     if (scope === 'source' && !p.trusted) return report;
     report.workspace = this.localWorkspace(p).workspace;
     report.accepts = !p.authority && p.trusted && this.portal.state.get('remote-preview.' + p.id) === true;
+    if (!p.authority && report.accepts) {
+      const enabled = previewSettings(this.portal, p.id).find(
+        (s) => s.approval && this.portal.selectedSession(p.id, s.sessionId)?.primary,
+      );
+      if (enabled) {
+        const setup = previewSetup(this.portal, p.id, enabled.sessionId);
+        if (setup.active !== 'web')
+          report.native = {
+            sessionId: enabled.sessionId,
+            adapter: setup.active,
+            ready: setup.ready,
+            incoming: setup.incoming,
+          };
+      }
+    }
     if (!p.authority || scope === 'local') {
       report.active = this.portal.previews
         .active(p.id)
@@ -129,6 +147,18 @@ export class DeviceDirectory {
       };
       info.accepts = input.accepts === true;
       const ids = new Set(this.portal.bridge.sessions(project).map((s) => s.id));
+      const native = input.native;
+      if (
+        native &&
+        ids.has(native.sessionId) &&
+        (native.adapter === 'electron' || native.adapter === 'electron-vite')
+      )
+        info.native = {
+          sessionId: native.sessionId,
+          adapter: native.adapter,
+          ready: native.ready === true,
+          incoming: native.incoming === true,
+        };
       if (Array.isArray(input.active)) {
         for (const i of input.active.slice(0, 128)) {
           if (ids.has(i?.sessionId) && (i.profile === 'default' || i.profile === 'sandbox'))

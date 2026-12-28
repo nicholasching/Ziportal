@@ -1,8 +1,17 @@
 import { identifier } from '../queue/validation.js';
 import { sha256 } from '../storage/manifest.js';
 import { pinnedBytes } from './inventory.js';
-import { assert, milestones, objectKeys, sorted, supports, targetKey, targetsFor } from './recipe.js';
-import { changedPaths, matches, select, type Selection } from './rules.js';
+import {
+  assert,
+  automaticAt,
+  milestones,
+  objectKeys,
+  sorted,
+  supports,
+  targetKey,
+  targetsFor,
+} from './recipe.js';
+import { changedPaths, matches, select, verification, type Selection } from './rules.js';
 import type {
   Finding,
   Plan,
@@ -58,6 +67,7 @@ function normalizedRules(recipe: Recipe, suiteId?: string) {
       paths: sorted(rule.paths),
       checks: suiteId ? [suiteId] : undefined,
       visualSelectors: rule.visualSelectors && sorted(rule.visualSelectors),
+      minimum: suiteId ? rule.minimum : undefined,
     }))
     .sort((a, b) => (a.id === b.id ? 0 : a.id < b.id ? -1 : 1));
 }
@@ -84,6 +94,7 @@ export function signature(recipe: Recipe, suite: Suite): string {
       ? sorted(recipe.sourceAllowlist.map(({ path, digest }) => path + ':' + digest))
       : undefined,
     manualOnly: suite.manualOnly || undefined,
+    releaseOnly: recipe.verification?.releaseOnly?.includes(suite.id) || undefined,
   };
   return sha256(
     JSON.stringify([
@@ -189,37 +200,54 @@ export function decide(
   options: ReturnType<typeof normalize>,
   context: DecisionContext,
 ): Plan {
-  const { milestone, extra, targets } = options;
-  const required = sorted([...(recipe.required?.routine ?? []), ...(recipe.required?.[milestone] ?? [])]);
-  const blocked = new Set<string>();
-  const reviews = new Map<string, Review>();
-  const demanded = new Set([...required, ...extra, ...(recipe.initial ?? [])]);
-  const broad = milestone !== 'routine';
+  const { milestone: requested, extra, targets } = options;
   const selectionCache = new Map<string, ReturnType<typeof classify>>();
-  let covered = false;
-  for (const target of targets) {
+  const triggers = new Set<string>();
+  // Rules cannot promote a request to release.
+  const automatic = new Set(recipe.suites.filter((s) => automaticAt(recipe, s, requested)).map((s) => s.id));
+  // Resolve one level for the whole plan before selecting checks on any target. A change
+  // relative to another suite's older baseline is not evidence this rule still needs a run.
+  const groups = targets.map((target) => {
     const candidates: Candidate[] = [];
     for (const suite of recipe.suites) {
-      if (!supports(suite, target) || (suite.manualOnly && !extra.includes(suite.id))) continue;
+      if (!supports(suite, target) || (!automatic.has(suite.id) && !extra.includes(suite.id))) continue;
       const baseline = context.baseline(suite, target);
       const key = baseline?.id ?? '';
       if (!selectionCache.has(key)) {
         selectionCache.set(key, classify(project, recipe, manifest, baseline, context.readBlob));
       }
-      const { selection, paths } = selectionCache.get(key)!;
+      const result = selectionCache.get(key)!;
+      if (baseline)
+        for (const match of result.selection.matched.get(suite.id) ?? []) triggers.add(match.ruleId);
+      candidates.push({ suite, ...result, reasons: [] });
+    }
+    return { target, candidates };
+  });
+  const { milestone, promotedBy, broad, required } = verification(recipe, requested, triggers);
+  if (promotedBy.length) {
+    plan.requestedMilestone = requested;
+    plan.promotedBy = promotedBy;
+    plan.milestone = milestone;
+  }
+  const blocked = new Set<string>();
+  const reviews = new Map<string, Review>();
+  const demanded = new Set([...required, ...extra, ...(recipe.initial ?? [])]);
+  let covered = false;
+  for (const { target, candidates } of groups) {
+    for (const candidate of candidates) {
+      const { suite, baseline, selection, paths, reasons } = candidate;
       for (const checkId of selection.matched.keys()) demanded.add(checkId);
       if (selection.visual.length) plan.manualReview = true;
-      if (manifest.id === baseline?.id && !suite.manualOnly) covered = true;
-      const reasons: string[] = [];
-      if (broad && !suite.manualOnly) reasons.push('Required for ' + milestone);
+      if (manifest.id === baseline?.id && automatic.has(suite.id)) covered = true;
+      if (broad && automatic.has(suite.id)) reasons.push('Required for ' + milestone);
       // An exact pass already satisfies the routine requirement. Milestones always run afresh.
-      if (required.includes(suite.id) && (broad || baseline?.id !== manifest.id))
+      if (required.has(suite.id) && (milestone !== 'routine' || baseline?.id !== manifest.id))
         reasons.push('Required by policy');
       if (extra.includes(suite.id)) reasons.push('Explicitly requested');
-      if (!suite.manualOnly && !baseline && (!recipe.initial || recipe.initial.includes(suite.id))) {
+      if (automatic.has(suite.id) && !baseline && (!recipe.initial || recipe.initial.includes(suite.id))) {
         reasons.push('No compatible passing baseline');
       }
-      if (selection.configuration.length && !suite.manualOnly)
+      if (selection.configuration.length && automatic.has(suite.id))
         reasons.push('Toolchain or test configuration changed');
       if (selection.matched.has(suite.id)) reasons.push('Matched policy rule');
       if (suite.requires?.some((path) => paths.includes(path))) reasons.push('Required input changed');
@@ -232,7 +260,7 @@ export function decide(
         : suite.script && !project.trusted
           ? 'Local recipe trust required.'
           : undefined;
-      candidates.push({ suite, selection, paths, baseline, reasons, unavailable });
+      candidate.unavailable = unavailable;
       if (failures.length) {
         const issue: Issue = {
           ...failures[0],
@@ -269,7 +297,11 @@ export function decide(
     for (const { suite, selection, baseline, paths, reasons, unavailable } of candidates) {
       const optionalFallback = !reasons.length && issues.length > 0 && recipe.fallback.includes(suite.id);
       if (optionalFallback) reasons.push('Unclassified changes require wider verification');
-      if (!reasons.length) continue;
+      if (!reasons.length) {
+        if (baseline && !unavailable)
+          (plan.reused ??= []).push({ checkId: suite.id, target, baseline: baseline.id });
+        continue;
+      }
       const ruleMatches = selection.matched.get(suite.id) ?? [];
       let dispatch = true;
       if (unavailable) {

@@ -40,6 +40,8 @@ export interface Rule {
   /** Relative path patterns. A single star matches inside a path segment, ** spans segments. */
   paths: string[];
   checks: string[];
+  /** Raise the requested gate when this rule matches a change since a passing baseline. */
+  minimum?: 'stage' | 'full';
   /** Opt into the narrow color/spacing exception for these explicit CSS selectors only. */
   visualSelectors?: string[];
 }
@@ -49,6 +51,8 @@ export interface Example {
   paths: string[];
   /** Expected suite IDs, unioned across requested targets. */
   expected: string[];
+  milestone?: Milestone;
+  expectedMilestone?: Milestone;
   targets?: Target[];
   css?: Record<string, { before: string; after: string }>;
 }
@@ -62,9 +66,11 @@ export interface Recipe {
   /** Opt in to one pinned script as a local pre-activation probe, outside verification gates. */
   smoke?: string;
   targets?: Target[];
-  /** Initial and full default to every automatic suite. Stage/release gates are additive. */
+  /** Initial and full default to every ordinary automatic suite. */
   initial?: string[];
   required?: Partial<Record<Milestone, string[]>>;
+  /** Omit to retain the original broad stage and independent milestone requirements. */
+  verification?: { stage: 'affected' | 'all'; releaseOnly?: string[] };
   examples: Example[];
 }
 
@@ -142,6 +148,10 @@ export interface Plan {
   snapshotId: string;
   version: number;
   milestone: Milestone;
+  /** Present only when matching rules raised the requested level. */
+  requestedMilestone?: Milestone;
+  promotedBy?: string[];
+  reused?: Array<{ checkId: string; target: Target; baseline: string }>;
   lineage: string;
   reserved: boolean;
   manualReview: boolean;
@@ -180,6 +190,9 @@ export interface Comparison {
   before: string[];
   after: string[];
   expected: string[];
+  beforeMilestone?: Milestone;
+  afterMilestone?: Milestone;
+  expectedMilestone?: Milestone;
   matches: boolean;
 }
 

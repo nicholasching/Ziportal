@@ -1,0 +1,126 @@
+.verification {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+}
+.verification > button:first-child {
+  border-radius: 9px 0 0 9px;
+}
+.verification > button:nth-child(2) {
+  border-radius: 0 9px 9px 0;
+  width: 34px;
+  border-left: 0;
+}
+.verification > button:nth-child(2) svg {
+  width: 14px;
+  transition: transform 0.18s;
+}
+.verification > button[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.level-menu {
+  position: absolute;
+  z-index: 12;
+  right: 0;
+  top: calc(100% + 7px);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 6px;
+  width: min(310px, 78vw);
+  max-height: calc(100vh - 102px);
+  overflow: auto;
+  box-shadow:
+    0 8px 28px #0002,
+    0 1px 4px #0001;
+}
+.level-menu button {
+  border: 0;
+  text-align: left;
+  width: 100%;
+  justify-content: start;
+  padding: 10px;
+  white-space: normal;
+  line-height: 1.4;
+}
+.level-menu button[aria-pressed='true'] {
+  background: var(--tint);
+  color: var(--accent);
+}
+.level-menu button small {
+  font-weight: 400;
+  margin-top: 2px;
+}
+.level-menu button.text {
+  justify-content: center;
+  margin-top: 5px;
+  color: var(--accent);
+}
+.level-menu button.text::before {
+  content: '';
+  position: absolute;
+  height: 1px;
+  background: var(--soft);
+  left: 14px;
+  right: 14px;
+  transform: translateY(-20px);
+}
+dialog.inspection {
+  width: min(530px, 92vw);
+  overflow-wrap: anywhere;
+}
+.decision-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  align-items: baseline;
+  font-size: 13px;
+}
+.inspection-list {
+  max-height: 43vh;
+  overflow-y: auto;
+  padding: 0 14px;
+  background: var(--wash);
+  border-radius: 13px;
+}
+.inspection-list summary {
+  padding: 11px 2px;
+  font-size: 13px;
+}
+.inspection-list summary::after {
+  margin-left: auto;
+}
+.inspection-list p {
+  color: var(--muted);
+  margin: 10px 0;
+  font-size: 13px;
+}
+.inspection-list .bad {
+  color: var(--bad);
+}
+.inspection-list details[open] {
+  padding-bottom: 14px;
+}
+.inspection-list details + details {
+  border-top: 1px solid var(--line);
+}
+.level-note {
+  color: var(--accent);
+  font-size: 13px;
+}
+.verification-rules {
+  margin-top: 14px;
+}
+.verification-rules .line {
+  display: grid;
+  grid-template-columns: 80px 1fr;
+  gap: 12px;
+  align-items: baseline;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.verification-rules summary {
+  font-weight: 550;
+  font-size: 13px;
+  padding: 4px 0;
+}

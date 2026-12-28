@@ -4,6 +4,24 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { Queue } from '../dist/src/queue/index.js';
 
+export function addDenseMapping(policy, projectId) {
+  const recipe = policy.policy(projectId);
+  const scriptDigest = policy.inventory(projectId).test;
+  const checks = Array.from({ length: 12 }, (_, i) => 'desktop.integration.' + (i + 1));
+  checks.push('desktop.renderer.projectWorkspacePreferencesPanel.keyboardNavigation');
+  const paths = [
+    'packages/desktop/renderer/**',
+    'packages/shared/preferences/ProjectWorkspacePreferences.ts',
+  ];
+  const mapping = { id: 'desktop-renderer', paths, checks };
+  recipe.suites.push(...checks.map((id) => ({ id, script: 'test', scriptDigest })));
+  recipe.rules.push(mapping);
+  const proposal = policy.propose(projectId, recipe);
+  const approved = policy.approve(projectId, proposal.id);
+  policy.trust(projectId, approved.version);
+  return mapping;
+}
+
 export async function exerciseHistory(portal, projectId) {
   let now = Date.now() - 240_000;
   const queue = new Queue(portal.state.db, { now: () => now });

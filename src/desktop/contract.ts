@@ -1,6 +1,7 @@
 import type { DeviceStatus, Workspace } from '../app/device-status.js';
 import type { DeviceQueue } from './device-queue.js';
-import type { Project, Proposal, Recipe, Review } from '../policy/index.js';
+import type { Adapter, PreviewSetup } from '../preview/options.js';
+import type { Milestone, Plan, Project, Proposal, Recipe, Review } from '../policy/index.js';
 import type {
   Attempt,
   Capacity,
@@ -28,7 +29,7 @@ export type DisplayJob = Pick<
   | 'createdAt'
   | 'workerId'
   | 'maxAttempts'
->;
+> & { milestone?: Milestone };
 export type Action =
   | {
       kind:
@@ -57,7 +58,9 @@ export type Action =
   | { kind: 'review-source'; version: number; path: string; digest: string }
   | { kind: 'manage'; page: Page }
   | { kind: 'publish'; name: string; planId?: string }
-  | { kind: 'check'; full?: boolean }
+  | { kind: 'check'; full?: boolean; milestone?: Milestone; inspected?: string }
+  | { kind: 'inspect-plan'; milestone: Milestone }
+  | { kind: 'preview-configure'; session: string; adapter: Adapter; fingerprint?: string; incoming: boolean }
   | { kind: 'trace'; ids: string[] }
   | { kind: 'revoke' | 'result' | 'retire' | 'confirm' | 'remove-session'; id: string }
   | { kind: 'approve'; id: string; version: number }
@@ -69,7 +72,14 @@ export type Action =
   | { kind: 'configure'; settings: Partial<WorkerSettings> }
   | { kind: 'invite'; source: boolean; tailnet: boolean; also?: string[] }
   | { kind: 'pair'; name: string; code: string; url: string }
-  | { kind: 'preview'; profile: PreviewProfile; session: string; stop: boolean; device?: string }
+  | {
+      kind: 'preview';
+      profile: PreviewProfile;
+      session: string;
+      stop: boolean;
+      device?: string;
+      native?: boolean;
+    }
   | {
       kind: 'preferences';
       allowRemote?: boolean;
@@ -91,6 +101,7 @@ export interface ViewState {
   project?: Project;
   profile: PreviewProfile;
   sessions: PreviewSession[];
+  previewSetup?: PreviewSetup;
   selected?: string;
   selectedDevice?: string;
   previewDevices: string[];
@@ -127,6 +138,8 @@ export interface ViewState {
   lastAddress?: string;
   tailnet: boolean;
   lastPlan?: {
+    milestone: Milestone;
+    promotedBy?: string[];
     id: string;
     snapshotId: string;
     verified: boolean;
@@ -137,6 +150,7 @@ export interface ViewState {
   };
 }
 export interface Reply {
+  inspection?: Plan;
   state: ViewState;
   candidates?: { path: string; digest: string; size: number }[];
   sourceText?: string;

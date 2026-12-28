@@ -8,6 +8,7 @@ import {
   pair,
   remoteWorker,
   serve,
+  type Assignment,
   type Credentials,
   type Job,
   type Origin,
@@ -24,12 +25,16 @@ import { Delivery, type DeliveryMode } from './delivery.js';
 import { atomic, State } from './state.js';
 import { Bridge } from './bridge.js';
 import { Requests } from './requests.js';
-import { prepare, runApproved, scriptRuntime, smokeCandidate } from './runner.js';
+import { previewSettings } from '../preview/setup.js';
+import { background } from './background.js';
+import type { Plan } from '../policy/types.js';
+import { prepare, type ScriptRuntime, runApproved, scriptRuntime, smokeCandidate } from './runner.js';
 
 export interface Dispatch {
   origin?: Origin;
   mode?: DeliveryMode;
   capture?: CaptureOptions;
+  inspected?: string;
 }
 
 export class Portal {
@@ -98,6 +103,7 @@ export class Portal {
         'session.',
         'remote-preview.',
         'remote-approvals.',
+        'preview-setup.',
         'last-plan.',
         'jobs.',
         'sessions.',
@@ -118,6 +124,7 @@ export class Portal {
         this.storage.verifiedDestination(id, path),
       );
       if (linked.checkout && p.checkout !== linked.checkout) {
+        this.state.set('preview-setup.' + p.id, undefined);
         this.previews.assertSeparate(p.id, linked.checkout);
         registerSource(this.state.db, this.state.home, linked.checkout);
         if (p.authority) {
@@ -168,6 +175,8 @@ export class Portal {
         throw new Error('Keep the main checkout. Relink the project to change it.');
       }
       this.previews.forget(p.id, id);
+      const settings = previewSettings(this, p.id).filter((s) => s.sessionId !== id);
+      this.state.set('preview-setup.' + p.id, settings.length ? settings : undefined);
     });
   }
 
@@ -210,6 +219,7 @@ export class Portal {
       const p = this.project(project);
       if (p.version !== version) throw new Error('Review the current revision before changing access.');
       this.state.set('remote-preview.' + p.id, undefined);
+      this.state.set('preview-setup.' + p.id, undefined);
       return this.policy.distrust(p.id);
     });
   }
@@ -257,6 +267,20 @@ export class Portal {
     this.reconcile(p.id, 0);
     return atomic(this.state.db, () => {
       const plan = this.policy.plan(p.id, manifest, config);
+      if (options.inspected) {
+        const inspected = this.policy.getPlan(p.id, options.inspected);
+        const decision = (row: Plan) =>
+          JSON.stringify([
+            row.version,
+            row.snapshotId,
+            row.milestone,
+            row.checks.map((c) => [c.checkId, c.target, c.dispatch, c.baseline, c.reason]),
+            row.manualReview,
+            row.blocked,
+          ]);
+        if (inspected.reserved || !config.reserve || decision(inspected) !== decision(plan))
+          throw new Error('Source, policy or verification requirements changed. Preview the plan again.');
+      }
       const jobs: Job[] = [];
       if (config.reserve) {
         this.state.set('last-plan.' + p.id, plan.id);
@@ -516,7 +540,14 @@ export class Portal {
       for (const project of this.policy.list()) {
         if (project.authority || !credentials.projectIds.includes(project.id)) continue;
         this.policy.distrust(project.id);
-        for (const key of ['shared.', 'sessions.', 'session.', 'remote-preview.', 'device.'])
+        for (const key of [
+          'shared.',
+          'sessions.',
+          'session.',
+          'remote-preview.',
+          'preview-setup.',
+          'device.',
+        ])
           this.state.set(key + project.id, undefined);
       }
       this.state.set('credentials', undefined);
@@ -553,7 +584,48 @@ export class Portal {
     return this.queue.localWorker(id, ids, name ?? 'This device', this.bridge.receive);
   }
 
-  worker(client: WorkerClient, options: Partial<WorkerOptions> = {}) {
+  async executeCheck(task: Assignment, signal: AbortSignal, workerId: string, runtime: ScriptRuntime) {
+    signal.throwIfAborted();
+    let p = this.project(task.projectId);
+    if (!p.authority) {
+      await this.bridge.refresh(p.id);
+      p = this.project(p.id);
+    }
+    const suite = this.policy.policy(p.id).suites.find((s) => s.id === task.checkId);
+    if (!suite || !p.trusted || p.version !== task.policyVersion) throw new Error('Recipe needs review.');
+    if (!p.authority) await this.bridge.fetchSnapshot(p.id, task.snapshotId, undefined, signal);
+    signal.throwIfAborted();
+    const checkAccess = () => {
+      signal.throwIfAborted();
+      const current = this.project(p.id);
+      if (
+        !current.trusted ||
+        current.version !== p.version ||
+        (!p.authority &&
+          (workerId !== this.credentials()?.workerId ||
+            this.bridge.revoked(workerId) ||
+            !this.state.get('shared.' + p.id)))
+      )
+        throw new Error('Project access changed during preparation.');
+    };
+    checkAccess();
+    const workspace = this.storage.workspace(p.id, task.snapshotId);
+    try {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      checkAccess();
+      return await runApproved(workspace, suite, signal, {
+        beforeRun: checkAccess,
+        runtime,
+        cacheDir: join(this.state.home, 'dependency-cache'),
+        projectId: p.id,
+        clean: task.clean,
+      });
+    } finally {
+      workspace.dispose();
+    }
+  }
+
+  worker(client: WorkerClient, options: Partial<WorkerOptions> = {}, offload = false) {
     const runtime = this.scriptRuntime();
     return new Worker(client, {
       db: this.state.db,
@@ -574,38 +646,14 @@ export class Portal {
                       policyVersion: p.version,
                     })),
             ),
-      runner: async (task, signal) => {
-        let p = this.project(task.projectId);
-        if (!p.authority) {
-          await this.bridge.refresh(p.id);
-          p = this.project(p.id);
-        }
-        const suite = this.policy.policy(p.id).suites.find((s) => s.id === task.checkId);
-        if (!suite || !p.trusted || p.version !== task.policyVersion) throw new Error('Recipe needs review.');
-        if (!p.authority) await this.bridge.fetchSnapshot(p.id, task.snapshotId, undefined, signal);
-        signal.throwIfAborted();
-        const current = this.project(p.id);
-        if (
-          !current.trusted ||
-          current.version !== p.version ||
-          (!p.authority &&
-            (client.workerId !== this.credentials()?.workerId ||
-              this.bridge.revoked(client.workerId) ||
-              !this.state.get('shared.' + p.id)))
-        )
-          throw new Error('Project access changed during preparation.');
-        const workspace = this.storage.workspace(p.id, task.snapshotId);
-        try {
-          return await runApproved(workspace, suite, signal, {
-            runtime,
-            cacheDir: join(this.state.home, 'dependency-cache'),
-            projectId: p.id,
-            clean: task.clean,
-          });
-        } finally {
-          workspace.dispose();
-        }
-      },
+      runner: (task, signal) =>
+        offload
+          ? background(
+              this.state.home,
+              { kind: 'run', assignment: task, workerId: client.workerId, fingerprint: runtime.fingerprint },
+              signal,
+            )
+          : this.executeCheck(task, signal, client.workerId, runtime),
       ...options,
       capabilities: { ...runtime.environment, ...options.capabilities },
     });

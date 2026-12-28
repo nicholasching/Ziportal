@@ -13,6 +13,8 @@ import {
   Presence,
   untilStopped,
 } from './app/companion.js';
+import { configurePreview, previewSetup } from './preview/setup.js';
+import { adapters } from './preview/options.js';
 import { PreviewRouting } from './app/preview-routing.js';
 import { Requests } from './app/requests.js';
 import {
@@ -29,7 +31,7 @@ import {
 
 const program = new Command()
   .name('ziportal')
-  .version('0.1.14')
+  .version('0.1.15')
   .description('Coordinate local and paired devices, trusted checks, previews and offline snapshots.')
   .option('-p, --project <id-or-name>', 'enrolled project, inferred from the current checkout')
   .option('--home <path>', 'private application data directory')
@@ -544,12 +546,47 @@ program
       })),
     );
   });
+for (const propose of [false, true]) {
+  program
+    .command(propose ? 'preview-setup' : 'preview-check')
+    .description(
+      propose
+        ? 'Suggest a local adapter for review without enabling code execution'
+        : 'Inspect local preview readiness without running project code',
+    )
+    .option('--session <id>')
+    .addOption(new Option('--adapter <adapter>').choices([...adapters]).makeOptionMandatory(propose))
+    .action((o) => {
+      const p = current();
+      const issue = portal.scriptRuntime().issue;
+      const setup = previewSetup(portal, p.id, o.session, issue);
+      const info = propose
+        ? configurePreview(portal, p.id, setup.sessionId, o.adapter, undefined, issue)
+        : setup;
+      const candidate = o.adapter ?? info.proposed ?? (info.active === 'web' ? info.suggested : info.active);
+      const issueForCandidate =
+        candidate === 'web'
+          ? info.web
+            ? undefined
+            : 'Provide renderer/index.html or index.html on the coordinator.'
+          : candidate !== info.native.adapter
+            ? 'Select the detected native adapter.'
+            : info.native.issue;
+      print({
+        ...info,
+        candidate,
+        issueForCandidate,
+        requiresReview: candidate !== 'web' && (info.active !== candidate || !info.ready),
+      });
+    });
+}
 program
   .command('preview [platform]')
   .description('Ask the desktop companion to open or stop a preview')
   .option('--session <id>')
   .option('--device <id>')
   .option('--stop')
+  .option('--native', 'request the locally approved native app on the destination')
   .addOption(new Option('--profile <profile>').choices(['default', 'sandbox']).default('default'))
   .action(async (platform: string | undefined, o) => {
     const p = current();
@@ -572,7 +609,13 @@ program
     const session = portal.selectedSession(p.id, o.session);
     if (!session)
       throw new Error('Select a current source with --session. Use sessions to list available sources.');
+    const local = device === portal.state.hostId;
+    const setup =
+      local && !o.stop ? previewSetup(portal, p.id, session.id, portal.scriptRuntime().issue) : undefined;
+    if (setup && !setup.ready) throw new Error(setup.problem);
+    if (setup?.active === 'web' && o.native) throw new Error('Enable native preview on this device first.');
     const req = new Requests(portal.state).send({
+      native: setup ? setup.active !== 'web' : !!o.native,
       projectId: p.id,
       device,
       sessionId: session.id,

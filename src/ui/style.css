@@ -900,6 +900,14 @@ button.link-row:hover:not(:disabled) {
   background: var(--bad-bg);
   border-color: transparent;
 }
+.proposal-heading {
+  flex-wrap: wrap;
+}
+.proposal-heading .segmented button {
+  min-height: 26px;
+  padding: 3px 12px;
+  font-size: 12px;
+}
 .comparison {
   display: grid;
   grid-template-columns: 1fr 1fr 1fr;

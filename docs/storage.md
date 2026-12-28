@@ -26,7 +26,7 @@ For the comparison, source-enabled trusted peers also exchange opaque fingerprin
 
 Update both desktops and CLIs to 0.1.10 or newer before proposing exceptions. The default filter can exclude a legitimate module named `secrets.ts`. Review each exception in the project that needs it.
 
-1. Open **Test rules** on the coordinator. Choose **Manage files** for the active recipe or **Edit allowlist** on a pending proposal to preserve its proposed checks.
+1. Open **Test rules** on the coordinator. Choose **Manage files** for the active recipe or **Full plan → Edit allowlist** on a pending proposal to preserve its proposed checks.
 2. Select **Review file**. Inspect the entire file for credentials and personal data. The dialog reads the current file locally. Only include code you intend to share with every source-enabled device on this project.
 3. Choose **Include file**, then **Create proposal**. This leaves the original proposal intact. Identify the new proposal by its short ID and the **Added** entry. Check its command bodies, file paths, fingerprints, platforms and examples before choosing **Approve revision**.
 4. Review and trust the exact revision separately on each participating device. Refresh the companion's projects if needed. Run a [fresh verification](codex.md#verify-a-checkpoint). Include the module in the relevant suites' `requires` lists when missing it would invalidate the check.

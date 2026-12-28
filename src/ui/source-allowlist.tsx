@@ -289,11 +289,13 @@ export function SourceAllowlist({
   run,
   proposal,
   embedded,
+  changesOnly,
 }: {
   s: ViewState;
   run: Run;
   proposal?: Proposal;
   embedded?: boolean;
+  changesOnly?: boolean;
 }) {
   const [openVersion, setOpenVersion] = useState<number>();
   const project = s.project!;
@@ -301,13 +303,16 @@ export function SourceAllowlist({
   const pins = recipe.sourceAllowlist ?? [];
   const active = new Map(s.rules?.sourceAllowlist?.map((p) => [p.path, p.digest]));
   const removed = [...active.keys()].filter((path) => !pins.some((p) => p.path === path));
-  if (!project.authority && !pins.length && !removed.length) return null;
+  const visiblePins = changesOnly ? pins.filter((pin) => active.get(pin.path) !== pin.digest) : pins;
+  if ((changesOnly || !project.authority) && !visiblePins.length && !removed.length) return null;
   return (
     <section className={embedded ? 'source-pins embedded' : 'source-pins card'}>
       <div className="row">
         <div className="heading grow">
           <ListFilter /> Source allowlist
-          <span className="badge quiet">{pins.length}</span>
+          <span className="badge quiet">
+            {changesOnly ? visiblePins.length + removed.length + ' changed' : pins.length}
+          </span>
         </div>
         {project.authority && (
           <button onClick={() => setOpenVersion(project.version)}>
@@ -317,16 +322,18 @@ export function SourceAllowlist({
       </div>
       {project.authority && !proposal && s.proposals.length > 0 && (
         <small>
-          To keep a pending proposal’s checks, choose <b>Edit allowlist</b> on that proposal.
+          To keep a pending proposal’s checks, open its <b>Full plan</b> and choose <b>Edit allowlist</b>.
         </small>
       )}
-      {!!pins.length && <small>Snapshots can include these exact versions of normally excluded files.</small>}
-      {proposal && !project.authority && !!pins.length && (
+      {!!visiblePins.length && (
+        <small>Snapshots can include these exact versions of normally excluded files.</small>
+      )}
+      {proposal && !project.authority && !!visiblePins.length && (
         <small>
           Only paths and fingerprints are shared for review. Verify file contents on the coordinator.
         </small>
       )}
-      {pins.map((pin) => (
+      {visiblePins.map((pin) => (
         <div className="pin-entry" key={pin.path}>
           <div className="row">
             <code className="grow" dir="ltr">

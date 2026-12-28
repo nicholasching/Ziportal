@@ -1,7 +1,7 @@
 {
   "name": "ziportal",
   "author": "Ziportal contributors",
-  "version": "0.1.18",
+  "version": "0.1.19",
   "description": "Private device coordination for development checks, previews and offline workspaces",
   "private": true,
   "type": "module",

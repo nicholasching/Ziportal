@@ -70,6 +70,7 @@ function prepare() {
     required: { stage: ['verify'] },
     examples: [
       { name: 'Storage', paths: ['src/0000.js'], expected: ['verify'], expectedMilestone: 'full' },
+      { name: 'Editor', paths: ['src/0001.js'], expected: ['verify'] },
       { name: 'Release', paths: ['verify.cjs'], milestone: 'release', expected: ['verify', 'package'] },
     ],
   });
@@ -119,6 +120,63 @@ async function preview(level, expected) {
   assert.equal(displayedLevel, level);
   assert.match(snapshot, /^[a-f0-9]{8}$/);
   return snapshot;
+}
+
+async function reviewChanges(id) {
+  const propose = async (recipe) => {
+    const proposal = portal.policy.propose(id, recipe);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    const card = page.locator('section.proposal').filter({ hasText: proposal.id.slice(0, 8) });
+    await button(card, 'Changes').waitFor();
+    assert.equal(await button(card, 'Changes').getAttribute('aria-pressed'), 'true');
+    return card;
+  };
+  const rows = (card) => card.locator('.comparison:not(.headings)');
+  const recipe = portal.policy.policy(id);
+  // Storage changes level only, Editor gains a check, and Release stays identical.
+  delete recipe.verification.releaseOnly;
+  recipe.rules[0].minimum = 'stage';
+  recipe.examples[0].expectedMilestone = 'stage';
+  recipe.rules.push({ id: 'editor', paths: ['src/0001.js'], checks: ['package'] });
+  recipe.examples[1].expected.push('package');
+  await button(page.locator('nav'), 'Test rules').click();
+  await page.emulateMedia({ colorScheme: 'dark' });
+  const card = await propose(recipe);
+  const examples = rows(card);
+  assert.equal(await examples.count(), 2);
+  assert.match(await examples.filter({ hasText: 'Storage' }).innerText(), /Full.*Stage/s);
+  assert.match(await examples.filter({ hasText: 'Editor' }).innerText(), /package/);
+  const release = examples.filter({ hasText: 'Release' });
+  assert.equal(await release.count(), 0);
+  assert.equal(await card.locator('.review-script').count(), 0);
+  await card.scrollIntoViewIfNeeded();
+  await screenshot('proposal-changes');
+  await card.getByText('Review recipe changes').click();
+  const delta = JSON.parse(await card.locator('pre').last().innerText());
+  assert.deepEqual(
+    delta.rules.map((rule) => rule.id),
+    ['storage', 'editor'],
+  );
+  assert.equal(delta.suites, undefined);
+  await card.getByText('Review recipe changes').click();
+  await button(card, 'Full plan').click();
+  await release.waitFor();
+  assert.equal(await examples.count(), 3);
+  assert.equal(await card.locator('.review-script').count(), 2);
+  await card.scrollIntoViewIfNeeded();
+  await screenshot('proposal-full');
+
+  // A failed expectation must stay visible even with identical checks and levels.
+  const invalid = portal.policy.policy(id);
+  invalid.examples[0].expected = [];
+  const other = await propose(invalid);
+  assert.equal(await rows(other).count(), 1);
+  assert.match(await rows(other).innerText(), /Storage/);
+  assert.ok(await button(other, 'Approve revision').isDisabled());
+  assert.equal(await button(card, 'Full plan').getAttribute('aria-pressed'), 'true');
+  await button(card, 'Changes').click();
+  await release.waitFor({ state: 'detached' });
+  assert.equal(await examples.count(), 2);
 }
 
 try {
@@ -265,9 +323,11 @@ try {
   await dialog().getByText('src/0000.js', { exact: true }).waitFor();
   assert.equal(portal.queue.list(id).length, 1);
   await screenshot('promotion');
+  await button(dialog(), 'Close').click();
+  await reviewChanges(id);
   assert.deepEqual(errors, []);
   console.log(
-    'Desktop verification passed for Release inspection, Stage execution, Activity and Routine promotion.',
+    'Desktop verification passed for Release inspection, Stage execution, Activity, Routine promotion and proposal review.',
   );
 } catch (error) {
   if (page)

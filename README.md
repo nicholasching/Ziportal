@@ -2,7 +2,7 @@
 
 Ziportal queues development checks for your own machines, opens a live preview on a chosen desktop and keeps an optional source copy usable offline. A Mac or PC can coordinate work and run checks at the same time. The CLI, menu bar and system tray share the same local state.
 
-**Development preview · 0.1.18** · [What has been tested](docs/progress.md) · [Desktop builds](docs/packaging.md) · [Try the sample project](examples/README.md)
+**Development preview · 0.1.19** · [What has been tested](docs/progress.md) · [Desktop builds](docs/packaging.md) · [Try the sample project](examples/README.md)
 
 [Set up Codex](#set-up-codex) · [Copy the project prompt](#one-time-project-prompt) · [Choose a verification level](#choose-a-verification-level) · [Set up live preview](#set-up-live-preview) · [Maintain tests and previews](#everyday-development)
 
@@ -86,9 +86,13 @@ Open **Snapshots → Source and snapshots** to see each device's branch, local e
 
 ![Two Atlas devices on divergent commits, each in sync with its own tracking branch](docs/images/paired-snapshots.png)
 
+## Review a proposed revision
+
+Open **Test rules**. Each proposal starts on **Changes**, showing changes to checks, verification levels and the source allowlist. Failed examples stay visible. Expand **Review recipe changes** to compare changed settings, including rules that affect none of the examples. Choose **Full plan** to inspect every example, script and setting. [Approval applies to the entire revision](docs/policy.md), whichever view you use.
+
 ## Include a filtered source file
 
-If a source module such as `secrets.ts` is missing from a test workspace, open **Test rules → Source allowlist → Manage files** on the coordinator. For a pending test proposal, choose **Edit allowlist** on that proposal to keep its checks. Review the file locally before including it. Only its exact path and fingerprint can be approved for this project. [Review limits and how to renew or remove an entry](docs/storage.md#source-allowlist).
+If a source module such as `secrets.ts` is missing from a test workspace, open **Test rules → Source allowlist → Manage files** on the coordinator. For a pending test proposal, choose **Full plan → Edit allowlist** on that proposal to keep its checks. Review the file locally before including it. Only its exact path and fingerprint can be approved for this project. [Review limits and how to renew or remove an entry](docs/storage.md#source-allowlist).
 
 ## Stop tracking a project
 

@@ -1,5 +1,6 @@
 import { ProjectStatus, RepoLabel, hostName } from './project-status.js';
 import { Verification, VerificationRules, levels } from './verification.js';
+import { changedOutcome, recipeChanges } from './proposal-changes.js';
 import { PreviewHeading } from './preview-setup.js';
 import { PreviewButton } from './preview-button.js';
 import { createRoot } from 'react-dom/client';
@@ -1206,24 +1207,49 @@ function Snapshots({ s, run }: Screen) {
 function ProposalCard({ s, run, p }: Screen & { p: ViewState['proposals'][number] }) {
   const [ready, setReady] = useState(false);
   const project = s.project!;
+  const [full, setFull] = useState(false);
   const valid = p.comparisons.every((c) => c.matches);
+  const rows = full ? p.comparisons : p.comparisons.filter(changedOutcome);
+  const changes = recipeChanges(s.rules!, p.recipe);
   const approve = () => run({ kind: 'approve', id: p.id, version: p.baseVersion });
   return (
     <section className="card form proposal">
-      <div className="heading">
-        <GitBranch />
-        Proposed revision {p.baseVersion + 1}
-        <small>{short(p.id)}</small>
+      <div className="row wide proposal-heading">
+        <div className="heading">
+          <GitBranch />
+          Proposed revision {p.baseVersion + 1}
+          <small>{short(p.id)}</small>
+        </div>
+        <div className="segmented" role="group" aria-label="Proposal view">
+          <button aria-pressed={!full} onClick={() => setFull(false)}>
+            Changes
+          </button>
+          <button aria-pressed={full} onClick={() => setFull(true)}>
+            Full plan
+          </button>
+        </div>
       </div>
-      <ScriptReview s={s} recipe={p.recipe} proposalId={p.id} onReady={setReady} />
-      <SourceAllowlist s={s} run={run} proposal={p} embedded />
-      <div className="comparison headings">
-        <b>Example</b>
-        <b>Current checks</b>
-        <b>Proposed checks</b>
-      </div>
-      {p.comparisons.map((c) => (
-        <div className="comparison" key={c.name}>
+      <ScriptReview
+        s={s}
+        recipe={p.recipe}
+        proposalId={p.id}
+        onReady={setReady}
+        showSuites={full ? undefined : changes.scripts}
+      />
+      <SourceAllowlist s={s} run={run} proposal={p} embedded changesOnly={!full} />
+      {rows.length === 0 ? (
+        <small>
+          {changes.changed ? 'No changes to example outcomes.' : 'This proposal matches the current plan.'}
+        </small>
+      ) : (
+        <div className="comparison headings">
+          <b>Example</b>
+          <b>Current checks</b>
+          <b>Proposed checks</b>
+        </div>
+      )}
+      {rows.map((c, index) => (
+        <div className="comparison" key={index}>
           <span>{c.name}</span>
           <span>
             {c.beforeMilestone && <small>{levels[c.beforeMilestone]}</small>}
@@ -1237,7 +1263,11 @@ function ProposalCard({ s, run, p }: Screen & { p: ViewState['proposals'][number
               : 'None'}
           </span>
           <span>
-            {c.afterMilestone && <small>{levels[c.afterMilestone]}</small>}
+            {c.afterMilestone && (
+              <small className={c.afterMilestone !== c.beforeMilestone ? 'blue' : undefined}>
+                {levels[c.afterMilestone]}
+              </small>
+            )}
             {c.after.length
               ? c.after.map((id) => (
                   <span className={c.before.includes(id) ? '' : 'good'} key={id}>
@@ -1255,14 +1285,22 @@ function ProposalCard({ s, run, p }: Screen & { p: ViewState['proposals'][number
           </span>
         </div>
       ))}
-      <VerificationRules recipe={p.recipe} />
-      <details>
-        <summary>Review recipe changes</summary>
-        <div className="columns">
-          <pre>{JSON.stringify(s.rules, null, 2)}</pre>
-          <pre>{JSON.stringify(p.recipe, null, 2)}</pre>
-        </div>
-      </details>
+      {full && <VerificationRules recipe={p.recipe} />}
+      {(full || changes.changed) && (
+        <details>
+          <summary>{full ? 'Review full recipe' : 'Review recipe changes'}</summary>
+          <div className="columns">
+            <div>
+              <small>Current</small>
+              <pre>{JSON.stringify(full ? s.rules : changes.before, null, 2)}</pre>
+            </div>
+            <div>
+              <small>Proposed</small>
+              <pre>{JSON.stringify(full ? p.recipe : changes.after, null, 2)}</pre>
+            </div>
+          </div>
+        </details>
+      )}
       {project.authority ? (
         <button disabled={!valid} onClick={approve}>
           Approve revision

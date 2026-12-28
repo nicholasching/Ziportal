@@ -187,6 +187,9 @@ try {
   await host.keyboard.press('Escape');
   await screenshot(host, 'review');
   // Review an excluded module on top of a pending recipe without losing the test or smoke suite.
+  const firstProposal = host.locator('section.proposal');
+  assert.equal(await button(firstProposal, 'Edit allowlist').count(), 0);
+  await button(firstProposal, 'Full plan').click();
   await button(host, 'Edit allowlist').click();
   const editor = host.getByRole('dialog', { name: 'Source allowlist' });
   await button(editor, 'Review file').waitFor();
@@ -613,7 +616,13 @@ try {
   await go(peer, 'Overview');
   await poll(peer, () => button(peer, 'Review changes').isVisible(), 'pending proposal');
   await button(peer, 'Review changes').click();
-  await script(peer.locator('.proposal')).waitFor();
+  const pending = peer.locator('section.proposal');
+  await script(pending).waitFor();
+  assert.equal(await pending.locator('.comparison, .source-pins').count(), 0);
+  await button(pending, 'Full plan').click();
+  await pending.locator('.comparison.headings').waitFor();
+  await pending.locator('.pin-entry').first().waitFor();
+  await button(pending, 'Changes').click();
   assert.equal(await peer.getByText(moduleText, { exact: true }).count(), 0);
   assert.equal(await button(peer, 'Edit allowlist').count(), 0);
   await peer.emulateMedia({ colorScheme: 'dark' });

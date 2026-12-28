@@ -1,6 +1,10 @@
 # Development status
 
-Ziportal 0.1.18 is a local development build. The generic application, CLI and sample project work together. Packaging and hardware validation are separate. [The setup guide](../README.md) starts with a disposable project.
+Ziportal 0.1.19 is a local development build. The generic application, CLI and sample project work together. Packaging and hardware validation are separate. [The setup guide](../README.md) starts with a disposable project.
+
+## Changes in 0.1.19
+
+- Test rules opens each proposed revision in **Changes**. Switch to **Full plan** for every example and the complete recipe. A failed expectation remains visible even when its selected checks and level are unchanged.
 
 ## Changes in 0.1.18
 

@@ -16,11 +16,13 @@ export function ScriptReview({
   s,
   recipe,
   proposalId,
+  showSuites,
   onReady,
 }: {
   s: ViewState;
   recipe: Recipe;
   proposalId?: string;
+  showSuites?: ReadonlySet<string>;
   onReady?: (ready: boolean) => void;
 }) {
   const project = s.project!;
@@ -56,17 +58,24 @@ export function ScriptReview({
     onReady?.(ready);
   }, [ready, onReady]);
 
-  if (!scripts.length) return <p>This revision uses built-in checks only.</p>;
+  if (!scripts.length) return showSuites ? null : <p>This revision uses built-in checks only.</p>;
   const missing =
     !canRead || (commands && pins.some((suite) => !Object.hasOwn(commands, suite.scriptDigest!)));
   return (
     <>
       {scripts.map((suite) => {
+        const steps = suiteScripts(suite);
+        if (
+          showSuites &&
+          !showSuites.has(suite.id) &&
+          !(missing && steps.some((step) => !commands || !Object.hasOwn(commands, step.scriptDigest)))
+        )
+          return null;
         const before = suite.preparation?.steps?.length ?? 0;
         return (
           <div className="review-script" key={suite.id}>
             <ExecutionSummary suite={suite} />
-            {suiteScripts(suite).map(({ script, scriptDigest }, index) => {
+            {steps.map(({ script, scriptDigest }, index) => {
               const body = canRead && commands ? commands[scriptDigest] : undefined;
               return (
                 <div className="review-command" key={index}>

@@ -410,17 +410,36 @@ try {
   await peer.emulateMedia({ colorScheme: 'light' });
   await go(host, 'Overview');
   await host.getByLabel('Source session').selectOption({ label: 'Main checkout' });
-  await host.getByLabel('Open on').selectOption({ label: 'Test companion' });
+  const target = host.getByLabel('Open on');
+  const [targetId] = await target.selectOption({ label: 'Test companion' });
   await button(host, 'Sandbox').click();
-  // Keep the target selected through a real disconnection. Inspect the visible face, since
+  // Keep the target selected through a rename and a disconnection. Inspect the visible face, since
   // Chromium can keep an outdated clone of an option when its value stays the same.
   await button(host, 'Start preview').waitFor();
+  const targetLabel = target.locator('selectedcontent');
+  const deviceName = (page) => page.getByRole('textbox', { name: 'Device name', exact: true });
+  const renameDevice = async (page, name) => {
+    await go(page, 'Settings');
+    const input = deviceName(page);
+    const save = button(page, 'Save name');
+    assert.ok(await save.isDisabled(), 'unchanged device name');
+    await input.fill('   ');
+    assert.ok(await save.isDisabled(), 'blank device name');
+    await input.fill(name);
+    await save.click();
+    await poll(page, () => save.isDisabled(), 'saved device name');
+  };
+  await renameDevice(peer, 'Travel laptop');
+  await poll(host, async () => (await targetLabel.textContent()) === 'Travel laptop', 'renamed target');
+  assert.equal(await target.inputValue(), targetId);
   await peerApp.close();
   applications.splice(applications.indexOf(peerApp), 1);
-  const targetLabel = host.getByLabel('Open on').locator('selectedcontent');
   await poll(host, () => button(host, 'Offline').isVisible(), 'heartbeat expiry', 40_000);
-  assert.equal(await targetLabel.textContent(), 'Test companion · offline');
+  assert.equal(await targetLabel.textContent(), 'Travel laptop · offline');
   ({ page: peer, app: peerApp } = await open('peer', [], true));
+  await go(peer, 'Settings');
+  assert.equal(await deviceName(peer).inputValue(), 'Travel laptop');
+  await screenshot(peer, 'device-name');
   const action = host.locator('.preview-actions button');
   await poll(
     host,
@@ -430,7 +449,8 @@ try {
         .catch(() => false),
     'incoming previews enabled',
   );
-  assert.equal(await targetLabel.textContent(), 'Test companion');
+  assert.equal(await targetLabel.textContent(), 'Travel laptop');
+  assert.equal(await target.inputValue(), targetId);
   assert.equal(await action.count(), 1);
   await action.click();
   const visiblePreview = () => peerApp.windows().find((w) => w.url().startsWith('http://127.0.0.1:'));
@@ -491,6 +511,35 @@ try {
   ]);
   assert.equal(await connection(host).innerText(), 'Connected to network');
   await screenshot(host, 'devices');
+  await host.locator('.device-tree').getByText('Travel laptop', { exact: true }).waitFor();
+  await renameDevice(host, 'Studio Mac');
+  await host.emulateMedia({ colorScheme: 'dark' });
+  await host.locator('.device-settings').screenshot({
+    path: join(shots, 'device-name-card.png'),
+    animations: 'disabled',
+  });
+  await host.emulateMedia({ colorScheme: 'light' });
+  await peer.keyboard.press('Escape');
+  await poll(
+    peer,
+    () => peer.locator('[data-coordinator]').getByText('Studio Mac', { exact: true }).isVisible(),
+    'renamed coordinator',
+  );
+  await screenshot(peer, 'renamed-coordinator');
+  await peer.locator('.device-tree').screenshot({
+    path: join(shots, 'renamed-device-list.png'),
+    animations: 'disabled',
+  });
+  for (const [page, name] of [
+    [host, 'Travel laptop'],
+    [peer, 'Studio Mac'],
+  ]) {
+    await go(page, 'Snapshots');
+    await poll(page, () => comparison(page, name), 'renamed checkout on ' + name);
+    await page.locator('.checkout-list').getByText(name, { exact: true }).waitFor();
+    assert.deepEqual(await page.locator('.checkout-name').allTextContents(), ['This device', name]);
+    await go(page, 'Devices');
+  }
   await button(host, 'Revoke').click();
   await host.emulateMedia({ colorScheme: 'dark' });
   await screenshot(host, 'confirm-dark');
@@ -514,6 +563,7 @@ try {
   await button(host, 'Resume sharing').click();
   await host.getByText('Sharing enabled', { exact: true }).waitFor();
   await go(host, 'Settings');
+  assert.equal(await deviceName(host).inputValue(), 'Studio Mac');
   await screenshot(host, 'settings-multiple');
   await button(host, 'Remove').click();
   await button(host.getByRole('dialog'), 'Remove').click();

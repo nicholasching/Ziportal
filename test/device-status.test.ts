@@ -129,7 +129,76 @@ test('device status propagates unexpected storage failures', (t) => {
   assert.throws(() => host.bridge.devices.local(project.id, 'local'), /Unexpected storage error/);
 });
 
-test('device status authenticates the project and worker, and a fixture grant exchanges platform only', async (t) => {
+test('renames follow the same pairing across projects and survive offline use without sharing source', async (t) => {
+  const { host, peer, project, other, listen } = setup(t);
+  const ids = [project.id, other.id];
+  const { url } = await listen();
+  const { workerId } = await peer.pair(url, host.invite(ids, false).code, 'Travel laptop');
+  const client = peer.remote();
+  const previous = peer.credentials()!;
+  // A pre-upgrade grant has a pairing name but no device-wide preference.
+  peer.state.set('device-name', undefined);
+  assert.equal(peer.bridge.devices.local(project.id, 'fixture').name, undefined);
+  host.local(ids);
+  host.renameDevice('  Studio Mac  ');
+  peer.renameDevice('Portable · 工作');
+  assert.deepEqual(peer.credentials(), { ...previous, deviceName: 'Portable · 工作' });
+  const name = (id: string, worker: string) => host.queue.workers(id).find((w) => w.id === worker)?.name;
+  assert.equal(name(project.id, workerId), 'Travel laptop');
+  const exchange = async () => {
+    const report = peer.bridge.devices.local(project.id, 'fixture');
+    const reply = await client.request<DeviceStatus>(project.id, 'device.status', { report });
+    peer.bridge.devices.record(project.id, workerId, reply, false);
+    assert.equal(reply.workspace, undefined);
+  };
+  await exchange();
+  for (const id of ids) {
+    assert.equal(name(id, workerId), 'Portable · 工作');
+    assert.equal(name(id, host.state.hostId), 'Studio Mac');
+  }
+  assert.equal(peer.bridge.devices.read(project.id, workerId)?.name, 'Studio Mac');
+  peer.bridge.devices.record(project.id, workerId, { platform: 'macos', arch: 'arm64' }, false);
+  peer.bridge.devices.clear();
+  const offline = new DeviceDirectory(peer);
+  assert.equal(offline.system(workerId)?.name, 'Studio Mac');
+  assert.equal(offline.system('another-worker'), undefined);
+  host.renameDevice('Office Mac');
+  await exchange();
+  assert.equal(offline.system(workerId)?.name, 'Office Mac');
+  assert.equal(host.bridge.devices.read(project.id, workerId)?.workspace, undefined);
+  peer.disconnect();
+  assert.equal(peer.deviceName, 'Portable · 工作');
+});
+
+test('invalid and legacy reports cannot overwrite device names or rename another worker', async (t) => {
+  const { host, project, listen } = setup(t);
+  const { url } = await listen();
+  const id = project.id;
+  const first = remoteWorker(await pair(url, host.invite([id], false).code, 'First'));
+  const second = remoteWorker(await pair(url, host.invite([id], false).code, 'Second'));
+  const status = (name?: unknown) =>
+    first.request(id, 'device.status', {
+      workerId: second.workerId,
+      report: { name, workerId: second.workerId, platform: 'windows', arch: 'x64' },
+    });
+  await status(' New name ');
+  await status();
+  for (const name of ['  ', 'a\nb', '\u200b', 'a\u202eb', 'x'.repeat(121)]) {
+    assert.throws(() => host.renameDevice(name), /valid device name/);
+    await status(name);
+  }
+  await status({ name: 'Forged' });
+  assert.equal(host.deviceName, undefined);
+  assert.deepEqual(
+    host.queue.workers(id).map((w) => w.name),
+    ['New name', 'Second'],
+  );
+  host.queue.revoke(first.workerId);
+  await assert.rejects(status('Revoked rename'), ProtocolError);
+  assert.equal(host.queue.workers(id)[0].name, 'New name');
+});
+
+test('device status authenticates the project and worker, and a fixture grant omits workspace data', async (t) => {
   const { host, project, other, sessionId, listen } = setup(t);
   const { url } = await listen();
   const id = project.id;

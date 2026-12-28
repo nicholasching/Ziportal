@@ -62,6 +62,7 @@ export type Action =
   | { kind: 'propose'; recipe: Recipe; version: number }
   | { kind: 'starter'; script: string; smoke: boolean }
   | { kind: 'check-view'; view: CheckView }
+  | { kind: 'rename-device'; name: string }
   | { kind: 'configure'; settings: Partial<WorkerSettings> }
   | { kind: 'invite'; source: boolean; tailnet: boolean; also?: string[] }
   | { kind: 'pair'; name: string; code: string; url: string }
@@ -82,6 +83,7 @@ export interface Invite {
 }
 export interface ViewState {
   platform: string;
+  deviceName?: string;
   projects: Project[];
   project?: Project;
   profile: PreviewProfile;

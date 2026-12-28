@@ -103,7 +103,10 @@ export class Bridge {
     const shared = !!device.invitationId && state.get('source.' + device.invitationId) === true;
     const args = (body || {}) as Record<string, unknown>;
     if (path === 'device.status') {
-      this.devices.record(projectId, workerId, args.report, shared && p.trusted);
+      const report = this.devices.record(projectId, workerId, args.report, shared && p.trusted);
+      // The authenticated pairing owns exactly one display name across all its projects.
+      if (device.invitationId && report?.name && report.name !== device.name)
+        queue.renameWorker(workerId, report.name);
       return this.devices.local(projectId, shared ? 'source' : 'fixture');
     }
     if (path === 'catalog')

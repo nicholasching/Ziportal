@@ -9,6 +9,7 @@ import {
   Network,
 } from 'lucide-react';
 import type { ViewState, Action } from '../desktop/contract.js';
+import { defaultDeviceName } from '../device-name.js';
 import type { Workspace } from '../app/device-status.js';
 import type { GitStatus } from '../app/git-status.js';
 import { compareCheckouts } from './checkout-comparison.js';
@@ -23,13 +24,7 @@ type Device = {
   workspace?: Workspace;
 };
 export function hostName(s: ViewState) {
-  return s.host?.platform === 'macos'
-    ? 'Mac'
-    : s.host?.platform === 'windows'
-      ? 'Windows PC'
-      : s.host?.platform === 'linux'
-        ? 'Linux PC'
-        : 'Paired computer';
+  return s.host?.name ?? defaultDeviceName(s.host?.platform);
 }
 const dirty = (g: Repo) => g.conflicts || g.modified || g.staged || g.untracked;
 
@@ -260,7 +255,7 @@ export function ProjectStatus({ s, run }: { s: ViewState; run: (action: Action) 
               <div className="row">
                 <Icon aria-hidden="true" />
                 <div className="grow">
-                  <strong>{device.name}</strong>
+                  <strong title={device.name}>{device.name}</strong>
                   {git && git.state !== 'git' && (
                     <small>
                       {

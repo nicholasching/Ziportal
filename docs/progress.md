@@ -1,6 +1,10 @@
 # Development status
 
-Ziportal 0.1.11 is a local development build. The generic application, CLI and sample project work together. Packaging and hardware validation are separate. [The setup guide](../README.md) starts with a disposable project.
+Ziportal 0.1.12 is a local development build. The generic application, CLI and sample project work together. Packaging and hardware validation are separate. [The setup guide](../README.md) starts with a disposable project.
+
+## Changes in 0.1.12
+
+**Settings → This device → Device name** lets you rename a coordinator or companion. Connected devices refresh the label in Devices, Snapshots and the preview picker without changing the selected target. The desktop remembers the name across restarts and reconnects.
 
 ## Changes in 0.1.11
 

@@ -3,6 +3,7 @@ import { networkInterfaces } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { visibleDevices, type DeviceStatus } from '../app/device-status.js';
+import { deviceName } from '../device-name.js';
 import { gitStatus, requireGitCheckout } from '../app/git-status.js';
 import { Portal } from '../app/portal.js';
 import { Companion, liveWorkers, maintenance } from '../app/companion.js';
@@ -237,6 +238,7 @@ export class Controller {
           : undefined;
     return {
       platform: process.platform,
+      deviceName: portal.deviceName ?? deviceName(credentials?.deviceName),
       projects: policy.list(),
       project: p,
       settings,
@@ -360,6 +362,7 @@ export class Controller {
         'sample',
         'configure',
         'check-view',
+        'rename-device',
         'interrupt',
         'disconnect',
       ].includes(action.kind) &&
@@ -533,6 +536,9 @@ export class Controller {
         data.attempts = info.attempts;
         break;
       }
+      case 'rename-device':
+        portal.renameDevice(action.name);
+        break;
       case 'check-view':
         if (action.view !== 'status' && action.view !== 'hybrid') throw new Error('Select a check display.');
         state.set('check-view', action.view);

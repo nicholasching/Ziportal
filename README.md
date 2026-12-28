@@ -2,7 +2,7 @@
 
 Ziportal queues development checks for your own machines, opens a live preview on a chosen desktop and keeps an optional source copy usable offline. A Mac or PC can coordinate work and run checks at the same time. The CLI, menu bar and system tray share the same local state.
 
-**Development preview · 0.1.11** · [What has been tested](docs/progress.md) · [Desktop builds](docs/packaging.md) · [Try the sample project](examples/README.md)
+**Development preview · 0.1.12** · [What has been tested](docs/progress.md) · [Desktop builds](docs/packaging.md) · [Try the sample project](examples/README.md)
 
 [Set up Codex on your devices](#set-up-codex) · [Copy the project setup prompt](#one-time-project-prompt) · [Maintain test coverage](#everyday-development)
 
@@ -32,6 +32,8 @@ For your own project, use **Add project** and select the actual checkout. Review
 In **Settings → Latest checks**, choose **Status line** for four stages on every check, or **Hybrid** to include elapsed-time bars and retry branches. This choice applies to all projects on the current device. Hover over a symbol to see [what it means](docs/design-references.md#reading-the-cards).
 
 ## Compare devices
+
+To change [how a computer appears to peers](docs/queue.md#device-names), open **Settings → This device → Device name** on that computer. Enter a name and press Enter or choose **Save name**. Ziportal uses it across projects. Online peers refresh automatically. Offline peers update when they reconnect. The local row still says **This device**. Renaming keeps your pairing, test targets and operating system name intact.
 
 On **Overview**, choose a source, profile and destination. The preview button changes to **Stop preview** when the chosen window is running, including after a manual launch on the other computer. Remote control requires two updated desktops, source access, trust and permission on the receiving device.
 

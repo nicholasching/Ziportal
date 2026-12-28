@@ -24,6 +24,20 @@ If pairing succeeds while the first catalog transfer fails, run `ziportal projec
 
 Run `ziportal -p sample devices` on the coordinator to see current capabilities. A separate CLI process can query the live companion through an authenticated local socket or Windows named pipe. The companion registers its endpoint in the private application database during startup. Polling uses transient heartbeats without periodic presence writes. The process serving the heartbeat must be running.
 
+### Device names
+
+Choose a name that all paired devices may see, including those with fixture-only access. New pairings use the name entered at setup. To rename the current computer across projects, use **Settings → This device → Device name**. The name is saved locally and shared through the usual status exchange. Update both desktops to 0.1.12 or later for changes to appear in both directions.
+
+The coordinator accepts a name update only for the authenticated worker. The companion remembers the last coordinator name for that pairing while offline. Device IDs still determine job assignments, preview targets and access. Reusing a name does not transfer any of these to a new device.
+
+In this example the coordinator saves **Studio Mac** in Settings.
+
+![Saving Studio Mac as the device name](images/device-name.png)
+
+The companion then shows **Studio Mac** in Devices.
+
+![The companion's device list after the rename](images/renamed-device-list.png)
+
 ### Project removal
 
 Use `ziportal project remove NAME_OR_ID` or **Settings → Remove project**. The coordinator checks for active work and commits the changes to the registry, grants, enrollment codes, pending work, preview requests and notices in a single transaction. Existing terminal results remain in local history. Pending jobs close as interrupted so even an older local worker cannot claim them. Canceling an unused code affects the whole invitation. Existing grants for other projects survive.

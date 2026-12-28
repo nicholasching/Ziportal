@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite';
 import { atomic, initialize } from './db.js';
+import { deviceName } from '../device-name.js';
 import type {
   Assignment,
   Attempt,
@@ -380,8 +381,9 @@ export class Queue {
     });
   }
 
-  pair(code: string, deviceName: string): Omit<Credentials, 'url'> {
-    const name = validate.label(deviceName, 'device name');
+  pair(code: string, requestedName: string): Omit<Credentials, 'url'> {
+    const name = deviceName(requestedName);
+    ensure(name, 'Invalid device name');
     if (typeof code !== 'string' || code.length > 64) deny();
     const digest = hash(code.replace(/[ -]/g, '').toUpperCase());
     return atomic(this.#db, () => {
@@ -399,6 +401,14 @@ export class Queue {
       this.#grant(workerId, projectIds);
       return { workerId, deviceName: name, token, projectIds };
     });
+  }
+
+  renameWorker(workerId: string, value: string) {
+    const name = deviceName(value);
+    ensure(name, 'Invalid device name');
+    this.#db
+      .prepare('UPDATE queue_devices SET name=? WHERE id=? AND revoked_at IS NULL AND name<>?')
+      .run(name, identifier(workerId), name);
   }
 
   #grant(workerId: string, projects: string[]): void {

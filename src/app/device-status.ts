@@ -1,4 +1,5 @@
 import { lstatSync } from 'node:fs';
+import { deviceName } from '../device-name.js';
 import type { Portal } from './portal.js';
 import type { Project } from '../policy/index.js';
 import type { Platform, WorkerInfo } from '../queue/index.js';
@@ -20,6 +21,7 @@ export interface Workspace {
 }
 
 export interface DeviceStatus {
+  name?: string;
   platform: Platform;
   arch: string;
   workspace?: Workspace;
@@ -86,6 +88,10 @@ export class DeviceDirectory {
   local(projectId: string, scope: 'local' | 'source' | 'fixture'): DeviceStatus {
     const { platform, arch } = hostEnvironment();
     const report: DeviceStatus = { platform, arch, accepts: false, active: [] };
+    // Older companions' pairing labels are already known by that coordinator.
+    // Don't start broadcasting a legacy label to other peers on upgrade.
+    const name = this.portal.deviceName;
+    if (name) report.name = name;
     if (scope === 'fixture') return report;
     const p = this.portal.project(projectId);
     if (scope === 'source' && !p.trusted) return report;
@@ -110,6 +116,9 @@ export class DeviceDirectory {
     )
       return;
     const info: DeviceStatus = { platform: input.platform!, arch: input.arch, accepts: false, active: [] };
+    const coordinator = this.portal.credentials()?.workerId === worker;
+    const name = deviceName(input.name) ?? (coordinator ? this.system(worker)?.name : undefined);
+    if (name) info.name = name;
     if (shared && input.workspace && !Array.isArray(input.workspace) && typeof input.workspace === 'object') {
       const { git, snapshot, published, recovery } = input.workspace;
       info.workspace = {
@@ -129,9 +138,10 @@ export class DeviceDirectory {
     }
     this.peers.set(JSON.stringify([project, worker]), { at: this.now(), info });
     // Remember just the paired system label during outages. No workspace state is persisted.
-    if (this.portal.credentials()?.workerId === worker) {
-      this.portal.state.set('coordinator-system', { worker, platform: info.platform, arch: info.arch });
+    if (coordinator) {
+      this.portal.state.set('coordinator-system', { worker, name, platform: info.platform, arch: info.arch });
     }
+    return info;
   }
 
   read(project: string, worker: string) {
@@ -142,11 +152,11 @@ export class DeviceDirectory {
   }
 
   system(worker: string): DeviceStatus | undefined {
-    const saved = this.portal.state.get<Pick<DeviceStatus, 'platform' | 'arch'> & { worker: string }>(
-      'coordinator-system',
-    );
+    const saved = this.portal.state.get<
+      Pick<DeviceStatus, 'platform' | 'arch' | 'name'> & { worker: string }
+    >('coordinator-system');
     if (saved?.worker === worker)
-      return { platform: saved.platform, arch: saved.arch, active: [], accepts: false };
+      return { name: saved.name, platform: saved.platform, arch: saved.arch, active: [], accepts: false };
   }
 
   clear() {

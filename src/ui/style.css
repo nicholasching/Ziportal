@@ -722,6 +722,24 @@ button.link-row:hover:not(:disabled) {
 .settings-stack > .card {
   flex: 1 0 auto;
 }
+.device-name > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 96px;
+  gap: 8px;
+}
+.device-name button {
+  padding-inline: 6px;
+  transition:
+    background-color 160ms,
+    color 160ms,
+    border-color 160ms;
+}
+.device-name button.saved {
+  background: var(--good-bg);
+  color: var(--good);
+  border-color: transparent;
+  opacity: 1;
+}
 .check-display .segmented {
   flex: none;
 }

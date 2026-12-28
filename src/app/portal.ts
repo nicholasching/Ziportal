@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { deviceName } from '../device-name.js';
 import {
   Queue,
   Worker,
@@ -468,10 +469,31 @@ export class Portal {
     });
   }
 
-  async pair(url: string, code: string, name: string, allowTailnetHttp = false) {
+  get deviceName() {
+    return deviceName(this.state.get('device-name'));
+  }
+
+  renameDevice(value: string) {
+    const name = deviceName(value);
+    if (!name) throw new Error('Enter a valid device name.');
+    atomic(this.state.db, () => {
+      this.state.set('device-name', name);
+      this.queue.renameWorker(this.state.hostId, name);
+      const current = this.credentials();
+      if (current && current.deviceName !== name)
+        this.state.set('credentials', { ...current, deviceName: name });
+    });
+  }
+
+  async pair(url: string, code: string, requestedName: string, allowTailnetHttp = false) {
     if (this.credentials()) throw new Error('Disconnect the existing coordinator before pairing again.');
+    const name = deviceName(requestedName);
+    if (!name) throw new Error('Enter a valid device name.');
     const credentials = await pair(url, code, name, { allowTailnetHttp });
-    this.state.set('credentials', credentials);
+    atomic(this.state.db, () => {
+      this.state.set('credentials', credentials);
+      this.renameDevice(name);
+    });
     await this.bridge.refresh();
     return {
       workerId: credentials.workerId,
@@ -507,7 +529,11 @@ export class Portal {
     return serve(this.queue, { ...options, extension: this.bridge.receive });
   }
 
-  local(projects?: string[], id = this.state.hostId, name = 'This device') {
+  local(
+    projects?: string[],
+    id = this.state.hostId,
+    name = id === this.state.hostId ? this.deviceName : undefined,
+  ) {
     const ids =
       projects?.map((p) => this.project(p).id) ??
       this.policy
@@ -516,7 +542,7 @@ export class Portal {
         .map((p) => p.id);
     if (ids.some((id) => !this.project(id).authority))
       throw new Error('Use the paired worker for a remote project.');
-    return this.queue.localWorker(id, ids, name, this.bridge.receive);
+    return this.queue.localWorker(id, ids, name ?? 'This device', this.bridge.receive);
   }
 
   worker(client: WorkerClient, options: Partial<WorkerOptions> = {}) {

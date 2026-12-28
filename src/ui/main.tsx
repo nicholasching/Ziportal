@@ -39,6 +39,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import type { Action, Invite, Page, Reply, ViewState } from '../desktop/contract.js';
+import { defaultDeviceName, deviceName, deviceNameLimit } from '../device-name.js';
 import type { PreviewProfile } from '../storage/types.js';
 import { MiniCard, newOutcome, actionUpdate, type Update } from './cards.js';
 import { Branch, Steps, Mosaic } from './glyphs.js';
@@ -295,7 +296,7 @@ function Preview({ s, run }: Screen) {
             {/* Chromium clones the selected option. Replace it when its label changes
                 so a reconnect updates the face without closing or refocusing the picker. */}
             {remote.map((d) => (
-              <option value={d.id} key={`${d.id}:${d.online}`}>
+              <option value={d.id} key={`${d.id}:${d.online}:${d.name}`}>
                 {d.name}
                 {!d.online ? ' · offline' : ''}
               </option>
@@ -649,7 +650,7 @@ function Devices({ s, run }: Screen) {
             >
               <span className="device-point" aria-hidden="true" />
               <div className="grow">
-                <strong>{hostName(s)}</strong>
+                <strong title={hostName(s)}>{hostName(s)}</strong>
                 <small>
                   {[s.host && platformName[s.host.platform], s.host?.arch, 'Coordinator']
                     .filter(Boolean)
@@ -671,7 +672,7 @@ function Devices({ s, run }: Screen) {
               >
                 <span className="device-point" aria-hidden="true" />
                 <div className="grow">
-                  <strong>{d.name}</strong>
+                  <strong title={d.name}>{d.name}</strong>
                   <small>
                     {d.revoked
                       ? 'Access removed'
@@ -878,11 +879,12 @@ function Devices({ s, run }: Screen) {
               <Field label="This device">
                 <input
                   required
-                  maxLength={80}
+                  maxLength={deviceNameLimit}
                   name="name"
-                  defaultValue={platformName[s.platform] + ' companion'}
+                  defaultValue={s.deviceName ?? defaultDeviceName(s.platform)}
                 />
               </Field>
+              <small>This name appears on all paired devices.</small>
               <button type="submit">
                 Pair device
                 <ArrowRight />
@@ -1276,6 +1278,67 @@ function Rules({ s, run }: Screen) {
   );
 }
 
+function DeviceName({ s, run }: Screen) {
+  const current = s.deviceName ?? defaultDeviceName(s.platform);
+  const [draft, setDraft] = useState<string>();
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const value = draft ?? current;
+  const name = deviceName(value);
+  const changed = name && name !== current;
+  useEffect(() => {
+    if (!saved) return;
+    const timer = window.setTimeout(() => setSaved(false), 1800);
+    return () => window.clearTimeout(timer);
+  }, [saved]);
+  const save = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!name || !changed || saving) return;
+    setSaving(true);
+    const result = await run({ kind: 'rename-device', name });
+    setSaving(false);
+    if (result?.state.deviceName === name) {
+      setDraft(undefined);
+      setSaved(true);
+    }
+  };
+  return (
+    <form className="device-name field" onSubmit={save}>
+      <span>
+        <label htmlFor="device-name">Device name</label>
+      </span>
+      <div>
+        <input
+          id="device-name"
+          aria-describedby="device-name-hint"
+          autoComplete="off"
+          spellCheck={false}
+          maxLength={deviceNameLimit}
+          value={value}
+          readOnly={saving}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            setSaved(false);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setDraft(undefined);
+          }}
+        />
+        <button
+          type="submit"
+          aria-label="Save name"
+          disabled={!changed || saving}
+          className={saved ? 'saved' : changed ? 'primary' : ''}
+        >
+          {saved && <Check aria-hidden="true" />}
+          <span role="status">{saved ? 'Saved' : 'Save name'}</span>
+        </button>
+      </div>
+      <small id="device-name-hint">Shown to paired devices across all projects.</small>
+    </form>
+  );
+}
+
 function Settings({ s, run }: Screen) {
   const project = s.project;
   const capacity = (
@@ -1314,6 +1377,7 @@ function Settings({ s, run }: Screen) {
               <Laptop />
               This device
             </div>
+            <DeviceName s={s} run={run} />
             <Testing s={s} run={run} />
             <small>When testing is paused, you can still run previews and work offline.</small>
             {!!s.runningHere && s.settings.enabled && !s.settings.snooze && (

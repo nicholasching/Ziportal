@@ -449,9 +449,20 @@ try {
     [peer, 'reference'],
   ]) {
     const history = page.locator('.checkout-graph');
-    const shortArm = history.locator('.' + older);
-    assert.equal(await shortArm.locator('circle').count(), 1);
-    const junction = await shortArm.locator('.checkout-junction').boundingBox();
+    const shortArm = history.locator('g.' + older);
+    assert.equal(await shortArm.locator('circle').count(), 0);
+    const junction = await history.locator('.checkout-junction.' + older).boundingBox();
+    const fork = await history.locator('g:not(.' + older + ') path').evaluate((path) => {
+      const dot = path.ownerSVGElement.querySelector('.checkout-junction');
+      const start = path.getPointAtLength(0);
+      const edge = path.getPointAtLength(dot.r.baseVal.value);
+      return {
+        x: start.x - dot.cx.baseVal.value,
+        y: start.y - dot.cy.baseVal.value,
+        gap: Math.abs(edge.y - start.y),
+      };
+    });
+    assert.ok(fork.x === 0 && fork.y === 0 && fork.gap > 2, 'the curve separates at the junction dot');
     const arm = await shortArm.locator('path').boundingBox();
     assert.ok(
       arm.x + arm.width > junction.x + junction.width + 10,

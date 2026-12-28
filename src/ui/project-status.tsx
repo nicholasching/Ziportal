@@ -56,6 +56,7 @@ function CheckoutGraph({ devices }: { devices: Device[] }) {
   // The short arm labels the shared commit. Only the descendant arm
   // has new commits beyond the junction.
   const earlier = pair && joint.length === 2 && !same ? lanes.findIndex((lane) => lane.commits === 0) : -1;
+  const forkX = 50;
   const summary = same ? 'Same commit' : pair && !joint.length ? lanes[1].label : undefined;
   // Replay the drawing only when the tips or their known history change between polls.
   const drawing = JSON.stringify(repos.map((repo, i) => [repo.commit, lanes[i].commits]));
@@ -87,7 +88,7 @@ function CheckoutGraph({ devices }: { devices: Device[] }) {
             earlier === i
               ? `M8 ${row} H66`
               : earlier >= 0
-                ? `M45 ${y(earlier)} C70 ${y(earlier)}, 52 ${row}, 80 ${row} H136`
+                ? `M${forkX} ${y(earlier)} C${forkX + 13} ${y(earlier) + (row - y(earlier)) / 3}, 56 ${row}, 80 ${row} H136`
                 : known
                   ? `M24 ${origin} C41 ${origin}, 34 ${row}, 57 ${row} H136`
                   : `M108 ${row} H136`;
@@ -99,15 +100,6 @@ function CheckoutGraph({ devices }: { devices: Device[] }) {
                 d={curve}
                 style={earlier === i ? { animationDelay: '0ms', animationDuration: '100ms' } : undefined}
               />
-              {earlier === i && (
-                <circle
-                  className="checkout-junction"
-                  cx={40}
-                  cy={row}
-                  r={4.3}
-                  style={{ animationDelay: '65ms' }}
-                />
-              )}
               {Array.from({ length: count }, (_, n) => (
                 <circle
                   className={n ? undefined : 'checkout-tip'}
@@ -121,6 +113,15 @@ function CheckoutGraph({ devices }: { devices: Device[] }) {
             </g>
           );
         })}
+        {earlier >= 0 && (
+          <circle
+            className={earlier === 0 ? 'checkout-junction reference' : 'checkout-junction peer'}
+            cx={forkX}
+            cy={y(earlier)}
+            r={4.3}
+            style={{ animationDelay: '65ms' }}
+          />
+        )}
       </svg>
       {linked.map(({ name }, i) => (
         <div className={earlier === i ? 'checkout-lane earlier' : 'checkout-lane'} key={i}>

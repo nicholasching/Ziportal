@@ -1,4 +1,5 @@
 import type { DeviceStatus, Workspace } from '../app/device-status.js';
+import type { PlanCounts } from '../app/bridge.js';
 import type { DeviceQueue } from './device-queue.js';
 import type { Adapter, PreviewSetup } from '../preview/options.js';
 import type { Milestone, Plan, Project, Proposal, Recipe, Review } from '../policy/index.js';
@@ -143,6 +144,7 @@ export interface ViewState {
   capacity: Capacity;
   runtime: { environment: Environment; issue?: string };
   jobs: DisplayJob[];
+  planCounts?: PlanCounts;
   store?: StoreStatus;
   publication?: Publication;
   devices: Array<WorkerInfo & { role?: 'admin' | 'runner'; sourceAccess?: boolean }>;

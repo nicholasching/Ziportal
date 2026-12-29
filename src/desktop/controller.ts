@@ -285,6 +285,7 @@ export class Controller {
       deviceQueue: this.deviceQueue,
       store: local?.store,
       publication: p ? storage.latest(p.id, true) : undefined,
+      planCounts: p && (p.authority ? bridge.planCounts(p.id) : state.get('plan-counts.' + p.id)),
       jobs: (p?.authority ? portal.bridge.displayJobs(p.id, jobs, knownDevices) : jobs)
         .slice(0, 200)
         .map(

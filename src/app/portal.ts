@@ -116,6 +116,7 @@ export class Portal {
         'remote-approvals.',
         'preview-setup.',
         'last-plan.',
+        'plan-counts.',
         'jobs.',
         'sessions.',
         'shared.',

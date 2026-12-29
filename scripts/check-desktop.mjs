@@ -663,6 +663,15 @@ async function checkOutcomes(pages, fixture, worker, env) {
     });
   };
   await cleared();
+  const panel = pages[1];
+  const panelGeometry = () =>
+    panel.evaluate(() => [
+      innerHeight,
+      document.querySelector('.compact').getBoundingClientRect().height,
+      document.querySelector('.preview').getBoundingClientRect().top,
+      document.querySelector('.summary').getBoundingClientRect().top,
+    ]);
+  const initial = await panelGeometry();
   await both(async (page) => {
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await page.evaluate(() => {
@@ -684,20 +693,24 @@ async function checkOutcomes(pages, fixture, worker, env) {
     });
   });
   await complete('passed');
+  assert.deepEqual(await panelGeometry(), initial);
+  await panel.screenshot({ path: join(shots, 'tray-outcome.png'), animations: 'disabled' });
   await complete('failed'); // Replace the previous notification.
+  assert.deepEqual(await panelGeometry(), initial);
   await dismiss();
+  assert.deepEqual(await panelGeometry(), initial);
   await complete('passed');
   await cleared(); // Timeout.
+  assert.deepEqual(await panelGeometry(), initial);
   await both((page) => page.emulateMedia({ reducedMotion: 'reduce' }));
   await complete('failed');
   await dismiss();
   await both(async (page) => {
     const events = await page.evaluate(() => window.finishOutcomes());
-    const tray = page === pages[1];
     assert.deepEqual(events, [
       ['0', false],
-      ['0', tray],
-      ['0', tray],
+      ['0', false],
+      ['0', false],
     ]);
   });
 }

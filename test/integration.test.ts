@@ -304,6 +304,40 @@ test('CLI and desktop share explicit session choices and relinking retires the o
   assert.equal(client.selectedSession(id, extra.id), undefined);
 });
 
+test('tray totals follow only the last dispatched plan on both devices', async (t) => {
+  const { host, id, client } = scenario(t);
+  const server = await host.serve();
+  try {
+    await client.pair(server.url, host.invite([id], true).code, 'Tray');
+    const worker = host.local();
+    const caps = {
+      ...host.scriptRuntime().environment,
+      capacity: { cpu: 20, memoryMb: 32768 },
+      trusted: [{ checkId: 'atlas.notes', projectId: id, policyVersion: 2 }],
+    };
+    const check = async (issues: number, passed: number) => {
+      const jobs = await client.bridge.jobs(id);
+      assert.deepEqual(host.bridge.planCounts(id), { issues, passed });
+      assert.deepEqual(client.state.get('plan-counts.' + id), { issues, passed });
+      assert.deepEqual(await client.bridge.jobs(id), jobs);
+      assert.ok(Array.isArray(await client.remote().request(id, 'jobs')));
+    };
+    host.plan(id, { reserve: true, milestone: 'full' });
+    await worker.complete((await worker.claim(caps))!, { status: 'failed', summary: 'Old failure' });
+    host.plan(id, { milestone: 'release' });
+    await check(1, 0);
+    host.plan(id, { reserve: true, milestone: 'full' });
+    await check(0, 0);
+    await worker.complete((await worker.claim(caps))!, { status: 'passed', summary: 'Latest passed' });
+    await check(0, 1);
+    const next = host.plan(id, { reserve: true, milestone: 'full' });
+    host.cancelJob(id, next.jobs[0].id);
+    await check(0, 0);
+  } finally {
+    await server.close();
+  }
+});
+
 test('a limited activity window leaves out-of-view checks, evidence and notices intact', async (t) => {
   const { host, id, restart } = scenario(t);
   const old = host.plan(id, { reserve: true });
@@ -321,6 +355,7 @@ test('a limited activity window leaves out-of-view checks, evidence and notices 
   const visible = current.reconcile(id, 200);
   assert.equal(visible.length, 200);
   assert.ok(visible.every((job) => job.status === 'pending'));
+  assert.deepEqual(current.bridge.planCounts(id), { issues: 0, passed: 1 });
   assert.equal(current.gateStatus(id, old.plan.id, visible).verified, true);
   const [notice] = current.delivery.pendingLocal(id);
   assert.equal(notice.ref, old.plan.id);
@@ -351,12 +386,15 @@ test('a reserved plan survives restart without jobs and an exhausted plan offers
   assert.equal(blocked.verified, false);
   assert.match(blocked.blocked.join(' '), /Retry limit reached for atlas.notes/);
   assert.equal(blocked.pending.length, 1);
+  assert.deepEqual(host.bridge.planCounts(id), { issues: 1, passed: 0 });
   const fresh = host.plan(id, { reserve: true, milestone: 'full' });
+  assert.deepEqual(host.bridge.planCounts(id), { issues: 0, passed: 0 });
   assert.notEqual(fresh.jobs[0].id, task.jobs[0].id);
   const assigned = await client.claim(caps);
   assert.ok(assigned);
   await client.complete(assigned, { status: 'passed', summary: 'Simulated approval' });
   assert.equal(host.gate(id, fresh.plan.id).verified, true);
+  assert.deepEqual(host.bridge.planCounts(id), { issues: 0, passed: 1 });
   assert.equal(host.gate(id, task.plan.id).verified, false);
   const verified = host.plan(id, { reserve: true });
   assert.equal(verified.jobs.length, 0);
@@ -388,6 +426,7 @@ test('upgrading a policy retires only queued checks and replans the current sour
   const app = restart();
   const retired = app.queue.inspect(id, job.id)!;
   assert.equal(retired.status, 'superseded');
+  assert.deepEqual(app.bridge.planCounts(id), { issues: 0, passed: 0 });
   assert.equal(retired.supersededBy, 4);
   assert.equal(retired.resources.memoryMb, 2048);
   assert.equal(retired.policyVersion, 3);

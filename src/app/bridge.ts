@@ -71,7 +71,12 @@ function publicJob({ origin, dedupeKey, ...job }: Job, retirements: boolean): Jo
   return job;
 }
 
-type View = Catalog | Job[];
+export interface PlanCounts {
+  issues: number;
+  passed: number;
+}
+type History = Job[] | { jobs: Job[]; counts: PlanCounts };
+type View = Catalog | History;
 type Unchanged = { unchanged: string; shared?: boolean };
 
 /** Bind the exact public representation to its operation, project and authenticated device. */
@@ -85,7 +90,7 @@ function conditional(req: ExtensionRequest, match: unknown, value: View): View |
   // A v1 caller without a matching validator always receives the original unwrapped payload.
   if (typeof match !== 'string' || match !== validator(req.workerId, req.projectId, req.path, value))
     return value;
-  return Array.isArray(value) ? { unchanged: match } : { unchanged: match, shared: value.shared };
+  return 'shared' in value ? { unchanged: match, shared: value.shared } : { unchanged: match };
 }
 
 /** Runs only after transport authentication and the project membership check. */
@@ -118,6 +123,25 @@ export class Bridge {
 
   receive = (req: ExtensionRequest): unknown =>
     req.path === 'policy.approve' ? atomic(this.portal.state.db, () => this.route(req)) : this.route(req);
+
+  // Membership includes reused jobs and checks outside the 200-row Activity window.
+  // Only a dispatched plan sets last-plan. An inspection must not clear the tray.
+  planCounts(project: string): PlanCounts | undefined {
+    const { state } = this.portal;
+    const plan = state.get<string>('last-plan.' + project);
+    if (!plan) return;
+    const row = state.db
+      .prepare(
+        `
+      SELECT count(*) FILTER (WHERE status IN ('failed','exhausted') AND retirement IS NULL) issues,
+             count(*) FILTER (WHERE status='passed') passed
+      FROM zp_plan_jobs p JOIN queue_jobs j ON j.id=p.job AND j.project_id=p.project
+      WHERE p.project=? AND p.plan=?
+    `,
+      )
+      .get(project, plan)!;
+    return { issues: Number(row.issues), passed: Number(row.passed) };
+  }
 
   displayJobs(project: string, jobs: Job[], workers: WorkerInfo[]) {
     const head = nextWaiting(jobs, workers);
@@ -175,14 +199,13 @@ export class Bridge {
         // Older companions compute their validator from the original catalog fields.
         review: shared && args.review === true ? this.approvals.index(p, workerId) : undefined,
       });
-    if (path === 'jobs')
-      return conditional(
-        req,
-        args.ifNoneMatch,
-        this.displayJobs(projectId, queue.list(projectId, 200), workers).map((job) =>
-          publicJob(job, args.retirements === true),
-        ),
+    if (path === 'jobs') {
+      const jobs = this.displayJobs(projectId, queue.list(projectId, 200), workers).map((job) =>
+        publicJob(job, args.retirements === true),
       );
+      const counts = args.planCounts === true && this.planCounts(projectId);
+      return conditional(req, args.ifNoneMatch, counts ? { jobs, counts } : jobs);
+    }
     if (path === 'inspect') {
       const job = queue.inspect(projectId, String(args.jobId));
       return (
@@ -289,6 +312,7 @@ export class Bridge {
         policy.distrust(project);
         for (const key of [
           'shared.',
+          'plan-counts.',
           'sessions.',
           'session.',
           'remote-preview.',
@@ -361,7 +385,7 @@ export class Bridge {
       const body =
         path === 'catalog'
           ? { review: true, previewInfo: true, ifNoneMatch: match }
-          : { retirements: true, ifNoneMatch: match };
+          : { retirements: true, planCounts: true, ifNoneMatch: match };
       const reply = await this.request<T | Unchanged>(client, project, path, body, retry);
       if (!reply || typeof reply !== 'object') return deny();
       if ('unchanged' in reply) {
@@ -369,7 +393,7 @@ export class Bridge {
           !cached ||
           !match ||
           reply.unchanged !== match ||
-          (!Array.isArray(cached) && reply.shared !== cached.shared)
+          ('shared' in cached && reply.shared !== cached.shared)
         )
           return deny();
         // Another CLI or companion may have replaced or removed the cache during this request.
@@ -753,21 +777,33 @@ export class Bridge {
     if (this.portal.project(projectId).authority) return this.portal.reconcile(projectId);
     const client = this.portal.remote();
     const key = 'jobs.' + projectId;
+    const totals = 'plan-counts.' + projectId;
     const valid = (rows?: Job[]) =>
       Array.isArray(rows) && rows.length <= 200 && rows.every((job) => job?.projectId === projectId);
-    return this.poll<Job[]>(
+    const history = await this.poll<History>(
       client,
       projectId,
       'jobs',
       () => {
         const rows = this.portal.state.get<Job[]>(key);
-        return valid(rows) ? rows : undefined;
+        if (!rows || !valid(rows)) return;
+        const counts = this.portal.state.get<PlanCounts>(totals);
+        return counts ? { jobs: rows, counts } : rows;
       },
-      (rows) => {
+      (data) => {
+        const rows = Array.isArray(data) ? data : data.jobs;
+        const counts = Array.isArray(data) ? undefined : data.counts;
+        if (
+          !Array.isArray(data) &&
+          (!counts || ![counts.issues, counts.passed].every((n) => Number.isSafeInteger(n) && n >= 0))
+        )
+          return deny();
         if (!valid(rows)) return deny();
         this.portal.state.set(key, rows);
+        this.portal.state.set(totals, counts);
       },
     );
+    return Array.isArray(history) ? history : history.jobs;
   }
 
   async inspect(projectId: string, jobId: string): Promise<Inspection | null> {

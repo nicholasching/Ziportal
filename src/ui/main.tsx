@@ -47,6 +47,7 @@ import type { PreviewProfile } from '../storage/types.js';
 import { Outcome, newOutcome, actionUpdate, type Update } from './cards.js';
 import { Branch, Steps, Mosaic } from './glyphs.js';
 import { Checks, ActivityPage } from './tracking.js';
+import { groupJobs, issue } from './timeline.js';
 import { ScriptReview } from './script-review.js';
 import { SourceAllowlist } from './source-allowlist.js';
 import { Dropdown } from './dropdown.js';
@@ -554,7 +555,10 @@ function Panel({ s, run, children }: Screen & { children?: ReactNode }) {
     return () => observer.disconnect();
   }, []);
   const count = s.jobs.filter((j) => ['pending', 'running'].includes(j.status)).length;
-  const failures = s.jobs.filter((j) => ['failed', 'exhausted'].includes(j.status)).length;
+  // Older coordinators send only history. Standalone projects use their newest snapshot.
+  const recent = s.planCounts ? [] : groupJobs(s.jobs, s.jobs.find((j) => j.planId)?.id);
+  const failures = s.planCounts?.issues ?? recent.filter(issue).length;
+  const passed = s.planCounts?.passed ?? recent.filter((j) => j.status === 'passed').length;
   return (
     <main className="compact" ref={content}>
       <header>
@@ -589,9 +593,7 @@ function Panel({ s, run, children }: Screen & { children?: ReactNode }) {
             )}
             <strong className="clip">{count ? count + ' active in project' : 'Check activity'}</strong>
             <span>
-              {failures
-                ? failures + ' issue' + (failures === 1 ? '' : 's')
-                : s.jobs.filter((j) => j.status === 'passed').length + ' completed'}
+              {failures ? failures + ' issue' + (failures === 1 ? '' : 's') : passed + ' completed'}
             </span>
             <ChevronRight />
           </button>
@@ -1972,7 +1974,6 @@ function App() {
   const feedback = (
     <Outcome
       value={error || notice}
-      compact={compact}
       dismiss={() => {
         setError('');
         setNotice(undefined);

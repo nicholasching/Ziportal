@@ -4,6 +4,7 @@ Ziportal 0.1.22 is a local development build. The generic application, CLI and s
 
 ## Changes in 0.1.22
 
+- The tray counts issues and completions for the latest verification plan. Notifications fade without resizing the panel.
 - Snapshots distinguishes a shared line of development from diverged branches, compares longer histories through merges and spells out upstream commit counts.
 - Policy upgrades retire obsolete queued checks and preserve attempts and results. Activity shows the superseding version and offers a fresh plan on the coordinator.
 - Plan inspection reports overlapping queued and running checks. Agents can [preview and cancel waiting checks](queue.md#policy-changes-and-cancellation) by job, plan or project. Starting a new run never cancels another run.

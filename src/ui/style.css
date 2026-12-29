@@ -1679,18 +1679,25 @@ html:has(.compact) {
   margin-right: 1px;
 }
 .compact .outcome-slot {
-  overflow: clip;
+  /* The native tray follows the panel's measured size. Keep animation out of layout. */
+  position: relative;
+  z-index: 4;
+  height: 0;
   margin-top: calc(-1 * var(--panel-gap));
 }
 .compact .outcome {
-  width: 100%;
-  position: static;
-  padding-top: var(--panel-gap);
+  position: absolute;
+  inset: var(--panel-gap) -4px auto;
+  width: auto;
+}
+/* Keep the first control visible when navigating underneath a notification. */
+[data-keyboard] .compact:has(.access-review :focus, .preview :focus) .outcome {
+  position: fixed;
+  inset: auto 14px 10px;
 }
 .compact .outcome .mini-card {
   background: var(--wash);
-  border: 0;
-  box-shadow: none;
+  box-shadow: 0 3px 12px #00000014;
   border-radius: 12px;
 }
 .sr-only {

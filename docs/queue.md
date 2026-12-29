@@ -34,7 +34,9 @@ Choose **Replan** on an affected coordinator check or inspect `ziportal replan P
 
 Open the menu bar or system tray pop-up and look under **Automated tests**. **Idle** means this device is running zero checks across all projects. **1 check running** means a local worker has taken a check. The pending count is separate. An idle device can still have queued work or show activity on another device in the selected project.
 
-The desktop counts pending checks across all enrolled projects after matching project grants, device ID, operating system, [worker prerequisites](#matching-preparation-requirements), [time limits](#device-time-limits) and local trust. Running and completed checks leave the count. An **Any device** check can appear on multiple eligible machines until one takes it. The Activity link in the pop-up shows project-wide work, including checks on other devices.
+The desktop counts pending checks across all enrolled projects after matching project grants, device ID, operating system, [worker prerequisites](#matching-preparation-requirements), [time limits](#device-time-limits) and local trust. Running and completed checks leave the count. An **Any device** check can appear on multiple eligible machines until one takes it.
+
+The Activity link shows active work across the selected project. Its **issues** count covers failed checks and exhausted retries in the latest verification plan you or an agent started. Cancelled and retired checks are excluded. With no issues it shows **completed** for that plan. Inspecting a plan leaves these counts alone. Projects with only standalone checks use the latest snapshot.
 
 On macOS the count sits beside the menu bar icon. Windows shows a blue count, capped at **99+**. Both restore the normal icon when the count is zero. When no checks are running locally and work is held, the Mac adds a reason such as **RAM**, and the Windows badge turns amber. Hover for the exact count and leading cause. Open quick controls for grouped reasons. **Automated tests** also shows this information in Overview and Settings.
 

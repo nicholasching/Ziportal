@@ -109,45 +109,18 @@ export interface Update {
   error?: boolean;
 }
 
-/** Keep outgoing feedback mounted and inert until it has left. The tray follows the
- * measured height, including its row gap, through both exits and replacements. */
-export function Outcome({
-  value,
-  compact,
-  dismiss,
-}: {
-  value?: Update | string;
-  compact: boolean;
-  dismiss: () => void;
-}) {
+/** Keep the feedback layer mounted and inert through dismissal and replacements. */
+export function Outcome({ value, dismiss }: { value?: Update | string; dismiss: () => void }) {
   const [shown, setShown] = useState(value);
-  const slot = useRef<HTMLDivElement>(null);
   const card = useRef<HTMLDivElement>(null);
-  const height = useRef(0);
-  const resize = useRef<Animation | undefined>(undefined);
   const fade = useRef<Animation | undefined>(undefined);
   const leaving = shown !== value;
-  const empty = !value;
   // Multiple results can arrive during the same exit. Show only the most recent one.
   const replace = useEffectEvent(() => setShown(value));
   useLayoutEffect(() => {
     const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
     const node = card.current;
-    const duration = leaving ? 180 : 230;
-    if (compact) {
-      const box = slot.current!;
-      const start =
-        resize.current?.playState === 'running' ? box.getBoundingClientRect().height : height.current;
-      const end = empty ? 0 : (node?.offsetHeight ?? 0);
-      height.current = end;
-      resize.current?.cancel();
-      if (!reduced && start !== end)
-        resize.current = box.animate([{ height: start + 'px' }, { height: end + 'px' }], {
-          duration,
-          easing: 'cubic-bezier(0.2, 0.78, 0.24, 1)',
-          fill: empty ? 'forwards' : 'none',
-        });
-    }
+    const duration = leaving ? 210 : 230;
     const interrupted = node && fade.current?.playState === 'running' && getComputedStyle(node);
     const start = interrupted && { opacity: interrupted.opacity, transform: interrupted.transform };
     fade.current?.cancel();
@@ -155,18 +128,18 @@ export function Outcome({
       if (leaving) replace();
       return;
     }
-    const hidden = { opacity: 0, transform: 'translateY(-8px) scale(0.98)' };
+    const hidden = { opacity: 0, transform: 'translateY(-6px)' };
     const visible = { opacity: 1, transform: 'none' };
     fade.current = node.animate([start || (leaving ? visible : hidden), leaving ? hidden : visible], {
       duration,
-      easing: leaving ? 'ease-in' : 'cubic-bezier(0.2, 0.78, 0.24, 1)',
+      easing: leaving ? 'ease-in-out' : 'cubic-bezier(0.2, 0.78, 0.24, 1)',
       fill: 'forwards',
     });
     if (leaving) fade.current.onfinish = replace;
-  }, [shown, leaving, empty, compact]);
+  }, [shown, leaving]);
 
   return (
-    <div ref={slot} className="outcome-slot">
+    <div className="outcome-slot">
       {shown && (
         <div
           ref={card}

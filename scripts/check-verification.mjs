@@ -355,6 +355,7 @@ try {
   assert.equal(result.status, 'passed', result.diagnostics);
   assert.equal(result.environment.desktop, true);
   await until(() => trayState('Idle on this device'), 'tray returned to idle');
+  await panel.locator('.summary').getByText('1 completed', { exact: true }).waitFor();
   assert.equal(job.snapshotId.slice(0, 8), snapshot);
   assert.equal(portal.policy.getPlan(id, job.planId).milestone, 'stage');
   assert.equal(portal.queue.list(id).length, 1);

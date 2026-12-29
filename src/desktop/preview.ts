@@ -94,6 +94,7 @@ export class PreviewWindows implements PreviewAdapter {
     private routing: () => PreviewRouting,
     private hidden: boolean,
     private runtime: ScriptRuntime = portal.scriptRuntime(),
+    private refresh: () => void = () => {},
   ) {}
 
   private shared(id: string, workerId: string, incoming = false) {
@@ -162,10 +163,12 @@ export class PreviewWindows implements PreviewAdapter {
               check,
               req.expiresAt ?? Date.now() + 30000,
               this.opening.signal,
-              (revision) => {
-                const map = this.portal.bridge.devices.revisions;
-                if (revision) map.set(req.id, revision);
+              (update) => {
+                const map = this.portal.bridge.devices.liveUpdates;
+                const wasRestarting = !!map.get(req.id)?.restarting;
+                if (update) map.set(req.id, update);
                 else map.delete(req.id);
+                if (wasRestarting !== !!update?.restarting) this.refresh();
               },
               setup.restricted && req.profile === 'sandbox',
             )

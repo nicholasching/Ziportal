@@ -34,8 +34,11 @@ export function PreviewButton({
     : !s.project?.authority && !s.connected;
   const matches = (item: { profile: string; sessionId: string }) =>
     item.profile === s.profile && item.sessionId === s.selected;
-  const localState = s.selectedDevice ? undefined : s.active.find(matches)?.state;
-  const active = s.selectedDevice ? !!peer?.active.some(matches) : localState === 'running';
+  const local = s.selectedDevice ? undefined : s.active.find(matches);
+  const remote = peer?.active.find(matches);
+  const localState = local?.state;
+  const active = s.selectedDevice ? !!remote : localState === 'running';
+  const restarting = active && (remote ?? local)?.restarting;
   const request = s.previewStatus;
   const queued = request && ['pending', 'received'].includes(request.status);
   const busy = pending || queued || localState === 'starting' || localState === 'stopping';
@@ -153,7 +156,8 @@ export function PreviewButton({
   const ok = !unavailable && ((feedback === 'started' && active) || (feedback === 'stopped' && !active));
   const issue = feedback === 'unconfirmed' || feedback === 'expired' || feedback === 'failed';
   const waiting = missing && !offline;
-  const label = active ? 'Stop preview' : 'Start preview';
+  const label =
+    restarting && compact ? 'Restarting… · Stop preview' : active ? 'Stop preview' : 'Start preview';
   const [Icon, description] = busy
     ? ([LoaderCircle, stop ? 'Stopping…' : 'Starting…'] as const)
     : offline
@@ -173,7 +177,7 @@ export function PreviewButton({
                       ? 'Unconfirmed'
                       : 'Try again',
                 ] as const)
-              : ([active ? Square : Play, label] as const);
+              : ([restarting && compact ? LoaderCircle : active ? Square : Play, label] as const);
   const help = offline
     ? 'Waiting for the other device to reconnect.'
     : waiting

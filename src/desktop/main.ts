@@ -172,9 +172,21 @@ function trackQueue(normal: Electron.NativeImage) {
   badgeTimer = setInterval(refresh, 1000);
 }
 
+// A native window can restart between two regular polls. Refresh open
+// controls on both edges without creating windows or moving focus.
+function previewChanged() {
+  if (closing) return;
+  for (const { window } of Object.values(windows)) {
+    if (live(window) && (hidden || window.isVisible())) window.webContents.send('preview-changed');
+  }
+}
+
 async function launch() {
   if (darwin) app.dock?.hide();
-  controller = new Controller({ manage, closePanel, quit: () => setImmediate(() => app.quit()) }, hidden);
+  controller = new Controller(
+    { manage, closePanel, previewChanged, quit: () => setImmediate(() => app.quit()) },
+    hidden,
+  );
   starting = controller.start();
   await starting;
   if (closing) return;

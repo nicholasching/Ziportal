@@ -127,8 +127,11 @@ export function launchNative(
       clearTimeout(timeout);
       started.resolve();
       live?.watch(rebuild, () => void stop());
-    } else if (message?.kind === 'rebuilt') pending?.resolve();
-    else if (message?.kind === 'error') fail(failures[message.stage ?? ''] ?? failures.launch);
+    } else if (message?.kind === 'restarting' && pending && !stopping) live?.setRestarting(true);
+    else if (message?.kind === 'rebuilt' && pending) {
+      live?.setRestarting(false);
+      pending.resolve();
+    } else if (message?.kind === 'error') fail(failures[message.stage ?? ''] ?? failures.launch);
   });
   child.once('close', async () => {
     pending?.reject(new Error('Native preview exited during restart.'));

@@ -40,6 +40,7 @@ async function folder(title: string) {
   return result.canceled ? undefined : result.filePaths[0];
 }
 interface WindowActions {
+  previewChanged(): void;
   manage(page: Page | 'preview-setup'): void;
   closePanel(): void;
   quit(): void;
@@ -67,7 +68,13 @@ export class Controller {
     private windows: WindowActions,
     private hidden = false,
   ) {
-    this.previews = new PreviewWindows(this.portal, () => this.routing, hidden, this.runtime);
+    this.previews = new PreviewWindows(
+      this.portal,
+      () => this.routing,
+      hidden,
+      this.runtime,
+      windows.previewChanged,
+    );
   }
 
   async start() {
@@ -278,7 +285,7 @@ export class Controller {
             sessionId,
             profile,
             state,
-            revision: state === 'running' ? portal.bridge.devices.revisions.get(id) : undefined,
+            ...(state === 'running' && portal.bridge.devices.liveUpdates.get(id)),
           }))
         : [],
       runningHere: this.companion.activeCount,

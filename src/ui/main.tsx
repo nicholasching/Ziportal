@@ -1945,11 +1945,13 @@ function App() {
       }
     };
     window.addEventListener('focus', refresh);
+    window.addEventListener('ziportal-preview-changed', refresh);
     window.addEventListener('keydown', escape);
     return () => {
       unlisten();
       window.clearInterval(interval);
       window.removeEventListener('focus', refresh);
+      window.removeEventListener('ziportal-preview-changed', refresh);
       window.removeEventListener('keydown', escape);
     };
   }, []);

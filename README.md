@@ -2,7 +2,7 @@
 
 Ziportal queues development checks for your own machines, opens a live preview on a chosen desktop and keeps an optional source copy usable offline. A Mac or PC can coordinate work and run checks at the same time. The CLI, menu bar and system tray share the same local state.
 
-**Development preview · 0.1.22** · [What has been tested](docs/progress.md) · [Desktop builds](docs/packaging.md) · [Try the sample project](examples/README.md)
+**Development preview · 0.1.23** · [What has been tested](docs/progress.md) · [Desktop builds](docs/packaging.md) · [Try the sample project](examples/README.md)
 
 [Set up Codex](#set-up-codex) · [Copy the project prompt](#one-time-project-prompt) · [Choose a verification level](#choose-a-verification-level) · [Set up live preview](#set-up-live-preview) · [Maintain tests and previews](#everyday-development)
 
@@ -84,7 +84,7 @@ For an existing setup, stop its preview, select **This device → Manage**, turn
 
 With Electron Vite, you can [share live source](docs/preview-host.md#share-live-source) from the coordinator. Pair with source access, trust the project on both devices and link the Windows checkout. Review the main session on both desktops. Enable **Share live source with paired devices** on the Mac and **Run live source from the coordinator** on Windows. These choices are optional and remain off after an upgrade from 0.1.15.
 
-All paired devices with source access to the project can then request the eligible source tree, including uncommitted edits. Review what you share first. Start **Sandbox** on Windows or [allow remote requests](docs/preview-host.md#remote-control) to start it from the Mac. Keep **Limit remote controls to Sandbox** enabled for local-only Default starts. Selecting an existing profile enforces this automatically. Look for **Live source** on Windows. While connected, it follows the selected Mac checkout on disk. Saving an eligible tracked edit is enough, even before a commit or push. Edits in another worktree only appear after they reach that checkout or you select that worktree. New untracked files require a separate opt-in. Renderer edits update live. Save your work before editing main or preload code because the app can restart.
+All paired devices with source access to the project can then request the eligible source tree, including uncommitted edits. Review what you share first. Start **Sandbox** on Windows or [allow remote requests](docs/preview-host.md#remote-control) to start it from the Mac. Keep **Limit remote controls to Sandbox** enabled for local-only Default starts. Selecting an existing profile enforces this automatically. Look for **Live source** on Windows. While connected, it follows the selected Mac checkout on disk. Saving an eligible tracked edit is enough, even before a commit or push. Edits in another worktree only appear after they reach that checkout or you select that worktree. New untracked files require a separate opt-in. Renderer edits update live. Unrelated notes and tests keep the preview window open. Save your work before changing the native build or `package.json`. Ziportal shows **Restarting…** while it replaces the app window.
 
 ## Compare devices
 

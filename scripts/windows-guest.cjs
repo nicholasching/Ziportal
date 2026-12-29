@@ -19,7 +19,10 @@ if (process.argv[2] === 'status') {
   try {
     const state = JSON.parse(readFileSync(status, 'utf8'));
     if (state.stopped) process.exit(72);
-    if (state.ready && Date.now() - state.at < 6000) process.exit(73);
+    if (Date.now() - state.at < 6000) {
+      if (state.ready) process.exit(73);
+      if (state.restarting) process.exit(75);
+    }
   } catch {
     /* waiting for first window */
   }
@@ -80,11 +83,16 @@ const child = fork(join(home, 'native-preview.cjs'), [], {
 child.stdout.resume();
 child.stderr.resume();
 let ready = false,
+  restarting = false,
   stopped = false,
   generation = initial.generation;
-const report = () => writeFileSync(status, JSON.stringify({ ready, stopped, at: Date.now() }));
+const report = () => writeFileSync(status, JSON.stringify({ ready, restarting, stopped, at: Date.now() }));
 child.on('message', (msg) => {
-  if (msg?.kind === 'ready' || msg?.kind === 'rebuilt') ready = true;
+  if (msg?.kind === 'restarting') restarting = true;
+  if (msg?.kind === 'ready' || msg?.kind === 'rebuilt') {
+    restarting = false;
+    ready = true;
+  }
   if (msg?.kind === 'error') stopped = true;
   report();
 });

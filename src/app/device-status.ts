@@ -1,5 +1,6 @@
 import { lstatSync } from 'node:fs';
 import type { NativeReport } from '../preview/options.js';
+import type { LiveUpdate } from '../preview/live-client.js';
 import { previewSettings, previewSetup } from '../preview/setup.js';
 import { deviceName } from '../device-name.js';
 import type { Portal } from './portal.js';
@@ -10,10 +11,9 @@ import { hasCode, keyOf } from '../storage/files.js';
 import type { PreviewProfile, StoreStatus } from '../storage/types.js';
 import { peekComparison, peekGitStatus, sanitizeGitStatus, type GitStatus } from './git-status.js';
 
-export interface LivePreview {
+export interface LivePreview extends Partial<LiveUpdate> {
   sessionId: string;
   profile: PreviewProfile;
-  revision?: string;
 }
 
 export interface Workspace {
@@ -48,7 +48,7 @@ export function visibleDevices(devices: WorkerInfo[], now = Date.now()) {
 
 /** Live, per-project reports. Never treat a past request receipt as proof that a window still exists. */
 export class DeviceDirectory {
-  readonly revisions = new Map<string, string>();
+  readonly liveUpdates = new Map<string, LiveUpdate>();
   private peers = new Map<string, { at: number; info: DeviceStatus }>();
   constructor(
     private portal: Portal,
@@ -133,7 +133,7 @@ export class DeviceDirectory {
         .map(({ id, sessionId, profile }) => ({
           sessionId,
           profile,
-          ...(this.revisions.has(id) && { revision: this.revisions.get(id) }),
+          ...this.liveUpdates.get(id),
         }));
     }
     return report;
@@ -199,8 +199,10 @@ export class DeviceDirectory {
             info.active.push({
               sessionId: i.sessionId,
               profile: i.profile,
-              ...(typeof i.revision === 'string' &&
-                /^[a-f0-9]{64}$/.test(i.revision) && { revision: i.revision }),
+              ...(digest(i.revision) && {
+                revision: i.revision,
+                ...(i.restarting === true && { restarting: true }),
+              }),
             });
         }
       }

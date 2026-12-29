@@ -279,6 +279,12 @@ test('reports discard private and foreign fields, expire independently, and neve
   assert.ok(!JSON.stringify(read()).includes('private'));
   assert.equal(directory.read(other.id, 'laptop'), undefined);
   assert.equal(directory.read(project.id, 'elsewhere'), undefined);
+  const revision = 'a'.repeat(64);
+  const live = { sessionId, profile: 'sandbox', revision };
+  directory.record(project.id, 'laptop', { ...report, active: [{ ...live, restarting: true }] }, true);
+  assert.deepEqual(read()?.active, [{ ...live, restarting: true }]);
+  directory.record(project.id, 'laptop', { ...report, active: [{ ...live, restarting: 'private' }] }, true);
+  assert.deepEqual(read()?.active, [live]);
   now += 15_999;
   directory.record(other.id, 'laptop', report, true);
   assert.deepEqual(directory.read(other.id, 'laptop')?.active, [{ sessionId: foreign, profile: 'default' }]);

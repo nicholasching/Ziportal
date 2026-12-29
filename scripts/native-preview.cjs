@@ -1,6 +1,7 @@
 // Runs under standalone Node in a private directory. Only the reviewed checkout
 // supplies Electron, electron-vite, Vite and the code those packages load.
 const { spawn } = require('node:child_process');
+const { createHash } = require('node:crypto');
 const { once } = require('node:events');
 const {
   mkdirSync,
@@ -25,6 +26,7 @@ let options, modules, electron, retired, renderer, listener, rebuildTimeout;
 let stage = 'launch';
 let closing = false;
 let ready = false;
+let runningBuild;
 
 function inside(base, path) {
   const rel = relative(base, path);
@@ -98,7 +100,7 @@ async function stop(failure) {
   process.exit(code);
 }
 
-async function build(vite, config, name) {
+async function build(vite, config, name, artifacts) {
   const outDir = join(output, name);
   // Rollup output.dir can override even an absolute Vite outDir. Keep every
   // artifact in memory until we know its final destination is private.
@@ -109,10 +111,27 @@ async function build(vite, config, name) {
   for (const bundle of [result].flat()) {
     for (const item of bundle.output) {
       const file = inside(outDir, resolve(outDir, item.fileName));
-      mkdirSync(dirname(file), { recursive: true });
-      writeFileSync(file, item.type === 'chunk' ? item.code : item.source, { flag: 'wx' });
+      if (artifacts.has(file)) throw new Error();
+      artifacts.set(file, item.type === 'chunk' ? item.code : item.source);
     }
   }
+}
+
+// A mirror change is only a reason to check the build. Notes and tests can
+// change alongside the UI without changing anything loaded by Electron.
+function fingerprint(artifacts, pkg) {
+  const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
+  return JSON.stringify([
+    digest(pkg),
+    [...artifacts.keys()].sort().map((file) => [file, digest(artifacts.get(file))]),
+  ]);
+}
+
+function rebuilt() {
+  clearTimeout(rebuildTimeout);
+  rebuildTimeout = undefined;
+  ready = true;
+  return notify({ kind: 'rebuilt' });
 }
 
 async function configure() {
@@ -222,9 +241,9 @@ function open(main, rendererUrl, rebuilding) {
     if (msg?.kind === 'error') void stop(msg.stage === 'window' ? 'window' : 'launch');
     if (msg?.kind === 'closed' && ready) void stop();
     if (msg?.kind === 'window-ready' && !ready) {
-      clearTimeout(rebuildTimeout);
+      if (rebuilding) return void rebuilt();
       ready = true;
-      void notify({ kind: rebuilding ? 'rebuilt' : 'ready' });
+      void notify({ kind: 'ready' });
     }
   });
   child.send({ kind: 'start', main, rendererKey, externalProfile }, (error) => {
@@ -237,11 +256,8 @@ async function launch(rebuilding) {
   const hosted = kind === 'host';
   stage = hosted ? 'server' : 'launch';
   if (rebuilding) {
-    if (!ready || hosted) throw new Error();
-    ready = false;
+    if (!ready || hosted || adapter !== 'electron-vite' || rebuildTimeout) throw new Error();
     rebuildTimeout = setTimeout(() => stop(stage), 30000);
-    await retire();
-    if (closing) return;
   }
   modules = dependencies(options.modules);
   delete process.env.ELECTRON_RENDERER_URL;
@@ -269,17 +285,35 @@ async function launch(rebuilding) {
   const { vite, config } = await configure();
   if (hosted) return notify({ kind: 'serving', port: await serve(vite, config.renderer, true) });
 
-  if (rebuilding) {
-    rmSync(output, { recursive: true, force: true, maxRetries: 3 });
-  } else {
-    const { type } = JSON.parse(readFileSync(local(join(root, 'package.json')), 'utf8'));
+  if (closing) return;
+  const pkg = readFileSync(local(join(root, 'package.json')), 'utf8');
+  if (!rebuilding) {
+    const { type } = JSON.parse(pkg);
     writeFileSync(join(__dirname, 'package.json'), JSON.stringify({ type }), { flag: 'wx' });
     const link = join(__dirname, 'node_modules');
     symlinkSync(modules, link, 'junction');
     process.once('exit', () => unlinkSync(link));
   }
-  await build(vite, config.main, 'main');
-  if (config.preload) await build(vite, config.preload, 'preload');
+  const artifacts = new Map();
+  await build(vite, config.main, 'main', artifacts);
+  if (config.preload) await build(vite, config.preload, 'preload', artifacts);
+  if (closing) return;
+  if (!artifacts.has(inside(join(output, 'main'), resolve(__dirname, main)))) throw new Error();
+  const next = fingerprint(artifacts, pkg);
+  if (rebuilding) {
+    if (next === runningBuild) return rebuilt();
+    await notify({ kind: 'restarting' });
+    if (closing) return;
+    ready = false;
+    await retire();
+    if (closing) return;
+    rmSync(output, { recursive: true, force: true, maxRetries: 3 });
+  }
+  for (const [file, bytes] of artifacts) {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, bytes, { flag: 'wx' });
+  }
+  runningBuild = next;
   const entry = inside(join(output, 'main'), realpathSync.native(resolve(__dirname, main)));
   let origin = rendererUrl;
   if (!origin) {

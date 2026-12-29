@@ -167,7 +167,9 @@ export function launchWindows(
         (e: NodeJS.ErrnoException) => Number(e.code),
       );
       if (status === 72) break;
+      if (status === 75 && ready && !stopping) live?.setRestarting(true);
       if (status === 73 && !stopping) {
+        live?.setRestarting(false);
         ready = true;
         lastSeen = Date.now();
         started.resolve();

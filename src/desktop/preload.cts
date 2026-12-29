@@ -1,4 +1,5 @@
 const { contextBridge, ipcRenderer } = require('electron') as typeof import('electron');
+ipcRenderer.on('preview-changed', () => window.dispatchEvent(new Event('ziportal-preview-changed')));
 
 // A newly recreated manager can finish loading before React subscribes.
 let pendingPage: string | undefined;

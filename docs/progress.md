@@ -1,6 +1,11 @@
 # Development status
 
-Ziportal 0.1.22 is a local development build. The generic application, CLI and sample project work together. Packaging and hardware validation are separate. [The setup guide](../README.md) starts with a disposable project.
+Ziportal 0.1.23 is a local development build. The generic application, CLI and sample project work together. Packaging and hardware validation are separate. [The setup guide](../README.md) starts with a disposable project.
+
+## Changes in 0.1.23
+
+- Live Electron Vite previews keep their window open while rebuilding. A saved note or test that leaves the native build and package manifest unchanged no longer restarts the app.
+- When a new native window is needed, Overview and quick controls show **Restarting…** until the replacement is visible.
 
 ## Changes in 0.1.22
 

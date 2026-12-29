@@ -383,15 +383,31 @@ async function hostedUpdates() {
             writeFileSync(script, render('updated'));
             await waitFor(() => read('result') === 'proof:preloaded/2/updated', 'proxied hot update');
 
+            const notes = join(destination, '.devcontext', 'stages');
+            mkdirSync(notes, { recursive: true });
+            writeFileSync(join(notes, 'release.md'), 'Onboarding progress');
+            child.send({ kind: 'rebuild' });
+            await expect({ kind: 'rebuilt' });
+            writeFileSync(script, render('again'));
+            await waitFor(() => read('result') === 'proof:preloaded/3/again', 'window retained after notes');
+
             writeFileSync(
               entry,
-              readFileSync(entry, 'utf8').replace("mark('url', url)", "mark('main', 'rebuilt')"),
+              "import note from '../../.devcontext/stages/release.md?raw';\n" +
+                readFileSync(entry, 'utf8').replace("mark('url', url)", "mark('main', note)"),
             );
             writeFileSync(preload, readFileSync(preload, 'utf8').replace('preloaded', 'rebuilt'));
             child.send({ kind: 'rebuild' });
+            await expect({ kind: 'restarting' });
             await expect({ kind: 'rebuilt' });
-            assert.equal(read('main'), 'rebuilt');
-            await waitFor(() => read('result') === 'proof:rebuilt/1/updated', 'restarted preload');
+            assert.equal(read('main'), 'Onboarding progress');
+            await waitFor(() => read('result') === 'proof:rebuilt/1/again', 'restarted preload');
+            // The exact same note now feeds the main bundle, so an edit must restart.
+            writeFileSync(join(notes, 'release.md'), 'Included in build');
+            child.send({ kind: 'rebuild' });
+            await expect({ kind: 'restarting' });
+            await expect({ kind: 'rebuilt' });
+            assert.equal(read('main'), 'Included in build');
             writeFileSync(entry, 'invalid on purpose!');
             child.send({ kind: 'rebuild' });
             await expect({ kind: 'error', stage: 'build' });

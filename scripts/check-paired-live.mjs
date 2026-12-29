@@ -78,6 +78,7 @@ const make = (folder, value) => {
   );
   write(folder, 'src/renderer/app.js', page(value));
   write(folder, 'src/preload/index.ts', preload(value));
+  write(folder, '.devcontext/stages/release.md', 'Progress');
   write(folder, '.env', 'EXCLUDED=1');
   write(
     folder,
@@ -130,14 +131,15 @@ async function origin() {
       return open.id;
     }
     if (req.body.step === 1) write(source, 'src/renderer/app.js', page('updated'));
-    if (req.body.step === 2) write(source, 'src/preload/index.ts', preload('rebuilt'));
-    if (req.body.step === 3) {
+    if (req.body.step === 2) write(source, '.devcontext/stages/release.md', 'Layout complete');
+    if (req.body.step === 3) write(source, 'src/preload/index.ts', preload('rebuilt'));
+    if (req.body.step === 4) {
       const pkg = JSON.parse(read(join(source, 'package.json')));
       write(source, 'package.json', JSON.stringify({ ...pkg, scripts: { test: 'node test.js' } }));
       assert.ok(previewSetup(host, id, sessionId).ready);
     }
-    if (req.body.step === 4) routes.revoke(req.workerId);
-    if (req.body.step === 5) complete = true;
+    if (req.body.step === 5) routes.revoke(req.workerId);
+    if (req.body.step === 6) complete = true;
     return true;
   };
   service = await host.serve({ host: address, allowTailnetHttp: !!address });
@@ -149,6 +151,7 @@ async function companion({ id, version, sessionId, url, code }) {
   peer.link(id, { checkout: dest });
   peer.policy.trust(id, version);
   peer.allowPreviewRequests(id, true);
+  peer.state.set('profile.' + id, 'sandbox');
   configure(peer, id, sessionId, true);
   const executablePath = process.env.ZIPORTAL_EXECUTABLE;
   const env = {
@@ -178,29 +181,63 @@ async function companion({ id, version, sessionId, url, code }) {
       );
     }, 'coordinator source in destination window');
     console.log('Hosted renderer and native preload confirmed.');
+    const manager = app.windows().find((w) => w.url().startsWith('file:') && !w.url().includes('panel=1'));
+    const activeStream = () =>
+      manager.evaluate(async () => (await window.ziportal.invoke({ kind: 'state' })).state.active[0]);
+    const revision = async () => (await activeStream())?.revision;
+    const first = await revision();
+    assert.match(first, /^[a-f0-9]{64}$/);
+    await manager.evaluate(() => {
+      window.restartCount = 0;
+      let restarting = false;
+      new MutationObserver(() => {
+        const current = document.querySelector('.preview-heading .badge')?.textContent === 'Restarting…';
+        if (current && !restarting) window.restartCount++;
+        restarting = current;
+      }).observe(document.body, { subtree: true, childList: true, characterData: true });
+    });
     await step(1);
     await wait(() => proof().includes('proof:origin/2/updated'), 'hot update in the same window');
+    await wait(async () => (await revision()) !== first, 'renderer transferred');
     console.log('Renderer update retained window state.');
+    const afterRenderer = await revision();
     await step(2);
+    await wait(async () => {
+      const stream = await activeStream();
+      return stream?.revision && stream.revision !== afterRenderer && !stream.restarting;
+    }, 'notes transferred');
+    assert.equal(proof().split('shown').length, 2);
+    assert.equal(await manager.evaluate(() => window.restartCount), 0);
+    console.log('Progress note synced without a window restart.');
+    await step(3);
     await wait(
       () => proof().includes('proof:rebuilt/1/updated') && proof().split('shown').length === 3,
       'new visible native shell with original profile',
     );
+    await wait(
+      () =>
+        manager.evaluate(
+          () =>
+            window.restartCount === 1 &&
+            document.querySelector('.preview-heading .badge')?.textContent.startsWith('Live source · '),
+        ),
+      'restart indicator and return to live source',
+    );
     assert.equal(read(join(dest, 'src/preload/index.ts')), preload('destination'));
     assert.equal(read(join(dest, 'src/renderer/app.js')), page('destination'));
     console.log('Native restart preserved the destination checkout.');
-    await step(3);
+    await step(4);
     await wait(() => proof().split('shown').length === 4, 'live package edit without renewed approval');
     assert.ok(previewSetup(peer, id, sessionId).ready);
     assert.equal(JSON.parse(read(join(dest, 'package.json'))).scripts, undefined);
     console.log('Package script edit retained both approvals and the live preview profile.');
-    await step(4);
+    await step(5);
     await wait(
       () => !peer.previews.active(id).length && !existsSync(profile),
       'revocation and sandbox cleanup',
     );
     console.log('Revocation stopped the preview and cleaned the sandbox.');
-    await step(5);
+    await step(6);
   } catch (e) {
     console.log('Preview states', observed, 'fixture events', profile ? proof().slice(-240) : 'none');
     throw e;

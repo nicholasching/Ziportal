@@ -1,4 +1,4 @@
-import type { DeviceStatus, Workspace } from '../app/device-status.js';
+import type { DeviceStatus, LivePreview, Workspace } from '../app/device-status.js';
 import type { PlanCounts } from '../app/bridge.js';
 import type { DeviceQueue } from './device-queue.js';
 import type { Adapter, PreviewSetup } from '../preview/options.js';
@@ -135,7 +135,7 @@ export interface ViewState {
   host?: DeviceStatus;
   reports: Record<string, DeviceStatus>;
   previewStatus?: { id: string; action: 'open' | 'stop'; status: string };
-  active: Array<Pick<PreviewInstance, 'sessionId' | 'profile' | 'state'> & { revision?: string }>;
+  active: Array<LivePreview & Pick<PreviewInstance, 'state'>>;
   runningHere: number;
   deviceQueue: DeviceQueue;
   settings: WorkerSettings;

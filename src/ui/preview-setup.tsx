@@ -82,9 +82,9 @@ export function PreviewHeading({
     : [s.reports[s.selectedDevice!]?.native, ...(s.reports[s.selectedDevice!]?.otherNative ?? [])].some(
         (n) => n?.sessionId === s.selected && n?.live,
       );
-  const revision = (local ? s.active : s.reports[s.selectedDevice!]?.active)?.find(
+  const stream = (local ? s.active : s.reports[s.selectedDevice!]?.active)?.find(
     (i) => i.profile === s.profile && i.sessionId === s.selected,
-  )?.revision;
+  );
   const open = () => {
     if (compact) return run({ kind: 'manage', page: 'overview' });
     if (!setup) return;
@@ -132,11 +132,14 @@ export function PreviewHeading({
         {native && (
           <span
             className="badge quiet"
+            role="status"
             title={issue ?? (streaming ? 'Updates from the coordinator' : 'Runs the destination checkout')}
           >
-            {streaming
-              ? 'Live source' + (revision ? ' · ' + revision.slice(0, 8) : '')
-              : adapterName[adapter]}
+            {stream?.restarting
+              ? 'Restarting…'
+              : streaming
+                ? 'Live source' + (stream?.revision ? ' · ' + stream.revision.slice(0, 8) : '')
+                : adapterName[adapter]}
           </span>
         )}
         {!local && issue && (

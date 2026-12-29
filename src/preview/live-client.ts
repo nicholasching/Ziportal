@@ -93,6 +93,11 @@ async function sync(
   });
 }
 
+export interface LiveUpdate {
+  revision: string;
+  restarting: boolean;
+}
+
 export async function receiveLive(
   portal: Portal,
   project: string,
@@ -101,7 +106,7 @@ export async function receiveLive(
   validate: () => void,
   deadline: number,
   closing: AbortSignal,
-  report: (revision?: string) => void,
+  report: (update?: LiveUpdate) => void,
   restricted = false,
 ) {
   const client = portal.remote(),
@@ -133,6 +138,10 @@ export async function receiveLive(
       portal.policy.trustedSources(project),
     );
     const mirror = tree;
+    let restarting = false;
+    const publish = () => {
+      if (!abort.signal.aborted && mirror.id) report({ revision: mirror.id, restarting });
+    };
     const update = async (signal: AbortSignal) => {
       for (let i = 0; i < 3; i++) {
         try {
@@ -177,21 +186,26 @@ export async function receiveLive(
       files: () => mirror.files,
       modules: join(checkout, 'node_modules'),
       close,
+      setRestarting(value: boolean) {
+        if (restarting === value) return;
+        restarting = value;
+        publish();
+      },
       watch(rebuild: () => Promise<void>, fail: () => void, stage?: () => Promise<void>) {
-        report(mirror.id);
+        publish();
         const tick = async () => {
           if (abort.signal.aborted) return;
           try {
             const before = mirror.id;
-            const restart = await update(abort.signal);
+            const needsBuild = await update(abort.signal);
             if (!abort.signal.aborted && before !== mirror.id) {
               validate();
               staging = stage?.();
               await staging;
-              if (!abort.signal.aborted && restart) await rebuild();
+              if (!abort.signal.aborted && needsBuild) await rebuild();
+              publish();
             }
             if (!abort.signal.aborted) {
-              report(mirror.id);
               timer = setTimeout(tick, 500).unref();
             }
           } catch {
